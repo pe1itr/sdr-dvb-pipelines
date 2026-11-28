@@ -1,0 +1,172 @@
+#include "wbfm.h"
+#include "decoder_monitor.h"
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <glib.h>
+#include <samplerate.h>
+#define SDL_MAIN_HANDLED
+#include <SDL2/SDL.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+enum { MPX_RATE=240000, AUDIO_RATE=48000, PERIOD=240, TAPS=193, BLOCK=4096 };
+typedef struct {
+    float previous_i,previous_q;
+    double pilot_s,pilot_c,filtered_s,filtered_c,dc;
+    double sine[PERIOD];
+    float taps[TAPS],sum[2*TAPS],difference[2*TAPS];
+    int phase,pos,decimation;
+    double audio[2],alpha,blend_sum;
+} Stereo;
+
+static void stereo_init(Stereo *s,int emphasis) {
+    for (int k=0;k<PERIOD;k++) s->sine[k]=sin(2*G_PI*k/PERIOD);
+    // Filter both matrix components identically before decimating to 48 kHz.
+    double gain=0;
+    for (int k=0;k<TAPS;k++) {
+        int n=k-TAPS/2;
+        double w=2*G_PI*k/(TAPS-1);
+        double cutoff=16000.0/MPX_RATE;
+        s->taps[k]=(n ? sin(2*G_PI*cutoff*n)/(G_PI*n) : 2*cutoff)*
+            (.42-.5*cos(w)+.08*cos(2*w));
+        gain+=s->taps[k];
+    }
+    for (int k=0;k<TAPS;k++) s->taps[k]/=gain;
+    s->alpha=emphasis ? -expm1(-1e6/(emphasis*AUDIO_RATE)) : 1;
+}
+
+static int decode(Stereo *s,const float *iq,int count,float *pcm) {
+    int out=0;
+    for (int n=0;n<count;n++) {
+        float i=iq[2*n],q=iq[2*n+1];
+        double m=atan2f(q*s->previous_i-i*s->previous_q,i*s->previous_i+q*s->previous_q)
+            *(MPX_RATE/(2*G_PI*75000));
+        s->previous_i=i; s->previous_q=q;
+        s->dc+=.0002*(m-s->dc);
+        m-=s->dc;
+        // Quadrature detection tracks the phase of the 19 kHz pilot. Squaring
+        // its phasor gives the phase of the suppressed 38 kHz stereo carrier.
+        int phase=s->phase;
+        s->phase=(phase+19)%PERIOD;
+        const double beta=.0026;
+        s->pilot_s+=beta*(m*s->sine[phase]-s->pilot_s);
+        s->pilot_c+=beta*(m*s->sine[(phase+PERIOD/4)%PERIOD]-s->pilot_c);
+        s->filtered_s+=beta*(s->pilot_s-s->filtered_s);
+        s->filtered_c+=beta*(s->pilot_c-s->filtered_c);
+        double a=s->filtered_s,b=s->filtered_c,power=a*a+b*b;
+        double blend=CLAMP((power-.0001)/.0003,0.,1.);
+        double carrier=((a*a-b*b)*s->sine[(2*phase)%PERIOD]+
+            2*a*b*s->sine[(2*phase+PERIOD/4)%PERIOD])/MAX(power,1e-10);
+        int p=s->pos;
+        s->sum[p]=s->sum[p+TAPS]=m;
+        s->difference[p]=s->difference[p+TAPS]=2*m*carrier*blend;
+        s->pos=(p+1)%TAPS;
+        if (++s->decimation!=MPX_RATE/AUDIO_RATE) continue;
+        s->decimation=0;
+        s->blend_sum+=blend;
+        float sum=0,diff=0;
+        for (int k=0;k<TAPS;k++) {
+            sum+=s->taps[k]*s->sum[s->pos+k];
+            diff+=s->taps[k]*s->difference[s->pos+k];
+        }
+        for (int ch=0;ch<2;ch++) {
+            double sample=sum+(ch ? -diff : diff);
+            s->audio[ch]+=s->alpha*(sample-s->audio[ch]);
+            pcm[out++]=CLAMP(s->audio[ch],-1.,1.);
+        }
+    }
+    return out;
+}
+
+int wbfm_worker(int argc,char **argv) {
+    if (argc!=4) return 2;
+    int rate=atoi(argv[1]),emphasis=atoi(argv[3]);
+    gboolean u8=!strcmp(argv[2],"u8");
+    if (rate<WBFM_MIN_RATE || rate>WBFM_MAX_RATE || (!u8 && strcmp(argv[2],"s16")) ||
+        (emphasis!=0 && emphasis!=50 && emphasis!=75)) return 2;
+#ifdef _WIN32
+    _setmode(_fileno(stdin),_O_BINARY);
+#endif
+    SDL_SetMainReady();
+    SDL_AudioSpec spec={.freq=AUDIO_RATE,.format=AUDIO_F32SYS,.channels=2,.samples=1024};
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO)<0) {
+        fprintf(stderr,"WBFM audio: %s\n",SDL_GetError()); return 1;
+    }
+    SDL_AudioDeviceID device=SDL_OpenAudioDevice(NULL,0,&spec,NULL,0);
+    if (!device) { fprintf(stderr,"WBFM audio: %s\n",SDL_GetError()); SDL_Quit(); return 1; }
+    gboolean playing=FALSE;
+    int error=0;
+    SRC_STATE *filter=src_new(SRC_SINC_FASTEST,2,&error);
+    Stereo stereo={0};
+    stereo_init(&stereo,emphasis);
+    float input[2*BLOCK],iq[2*BLOCK],pcm[2*BLOCK];
+    unsigned char raw[4*BLOCK];
+    const char *mute_file=g_getenv("LINRAD_WBFM_MUTE");
+    gboolean muted=FALSE;
+    gint64 next_check=0;
+    const char *port_text=g_getenv("LINRAD_DECODER_MONITOR_PORT");
+    int port=port_text ? atoi(port_text) : 0;
+    struct sockaddr_in destination={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),
+        .sin_port=htons(port)};
+    int monitor=port>0 && port<=65535 ? socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0) : -1;
+    DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM};
+    int measured_frames=0;
+    while (!error) {
+        int bytes=u8 ? 2 : 4;
+        size_t n=fread(raw,1,BLOCK*bytes,stdin);
+        if (ferror(stdin) || n%bytes) { error=-1; break; }
+        for (size_t k=0;k<2*n/bytes;k++)
+            input[k]=u8 ? (raw[k]-127.5f)/128.f :
+                (int16_t)(raw[2*k] | raw[2*k+1]<<8)/32768.f;
+        SRC_DATA block={.data_in=input,.input_frames=(long)n/bytes,.data_out=iq,
+            .output_frames=BLOCK,.src_ratio=(double)MPX_RATE/rate,.end_of_input=feof(stdin)};
+        do {
+            error=src_process(filter,&block);
+            if (error) break;
+            int samples=decode(&stereo,iq,block.output_frames_gen,pcm);
+            measured_frames+=samples/2;
+            if (measured_frames>=AUDIO_RATE/10) {
+                // Average the decoder's stereo blend, with hysteresis for weak pilots.
+                report.stereo=stereo.blend_sum>measured_frames*(report.stereo ? .25 : .75);
+                if (monitor>=0) sendto(monitor,&report,sizeof(report),0,
+                    (struct sockaddr *)&destination,sizeof(destination));
+                stereo.blend_sum=0;
+                measured_frames=0;
+            }
+            gint64 now=g_get_monotonic_time();
+            if (mute_file && now>=next_check) {
+                char *value=NULL;
+                if (g_file_get_contents(mute_file,&value,NULL,NULL)) muted=value[0]=='1';
+                g_free(value); next_check=now+100000;
+            }
+            if (muted) memset(pcm,0,samples*sizeof(float));
+            while (SDL_GetQueuedAudioSize(device)>AUDIO_RATE*2*sizeof(float)/10) SDL_Delay(5);
+            if (samples && SDL_QueueAudio(device,pcm,samples*sizeof(float))<0) { error=-1; break; }
+            if (!playing && SDL_GetQueuedAudioSize(device)>=3*spec.samples*2*sizeof(float)) {
+                SDL_PauseAudioDevice(device,0);
+                playing=TRUE;
+            }
+            block.data_in+=2*block.input_frames_used;
+            block.input_frames-=block.input_frames_used;
+        } while (block.input_frames || (block.end_of_input && block.output_frames_gen==BLOCK));
+        if (feof(stdin)) break;
+    }
+    if (error) fprintf(stderr,"WBFM: %s\n",error>0 ? src_strerror(error) : "IQ input or audio output failed");
+    else {
+        if (!playing) SDL_PauseAudioDevice(device,0);
+        while (SDL_GetQueuedAudioSize(device)) SDL_Delay(5);
+    }
+    if (monitor>=0) close(monitor);
+    if (filter) src_delete(filter);
+    SDL_CloseAudioDevice(device);
+    SDL_Quit();
+    return !!error;
+}

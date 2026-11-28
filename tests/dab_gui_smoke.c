@@ -48,7 +48,7 @@ static void exercise_mode_window_size(App *a) {
     int large_width,large_height,small_width,small_height,width,height;
     show_mode(NULL,a);
     mode_window_size(a,&large_width,&large_height);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),0);
+    select_standard(a->standard_box,0);
     mode_window_size(a,&small_width,&small_height);
     g_assert_cmpint(small_height,<,large_height);
     g_assert_cmpint(small_width,<=,large_width);
@@ -59,7 +59,7 @@ static void exercise_mode_window_size(App *a) {
     mode_window_size(a,&width,&height);
     g_assert_cmpint(height,==,small_height);
     g_assert_cmpint(width,==,small_width);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),4);
+    select_standard(a->standard_box,4);
     mode_window_size(a,&width,&height);
     g_assert_cmpint(height,>=,large_height);
     gtk_widget_hide(a->mode_dialog);
@@ -119,7 +119,7 @@ static gboolean exercise_dab_lifecycle(gpointer data) {
 static gboolean exercise_dab(gpointer data) {
     App *a=data;
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),2);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),4);
+    select_standard(a->standard_box,4);
     g_assert_cmpint(a->sr,==,1536000);
     g_assert_null(receiver_offset_problem(a));
     g_assert_true(gtk_widget_get_visible(a->dab.info));
@@ -279,9 +279,61 @@ static gboolean exercise_dab(gpointer data) {
     g_assert_false(gtk_style_context_has_class(gtk_widget_get_style_context(a->dab.tii_button),"information-ready"));
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->decoder_view.country)),==,"—");
     g_assert_cmpint(gtk_image_get_storage_type(GTK_IMAGE(a->dab.image)),==,GTK_IMAGE_EMPTY);
+    GtkComboBox *modes=GTK_COMBO_BOX(a->standard_box);
+    GtkTreeModel *model=gtk_combo_box_get_model(modes);
+    const char *expected[]={"DVB-S","DVB-S2","DVB-T","DVB-T2","FM-ATV",NULL,"DAB","WBFM"};
+    g_assert_cmpint(gtk_tree_model_iter_n_children(model,NULL),==,G_N_ELEMENTS(expected));
+    for (unsigned i=0;i<G_N_ELEMENTS(expected);++i) {
+        GtkTreeIter iter;
+        gtk_tree_model_iter_nth_child(model,&iter,NULL,i);
+        char *id=NULL;
+        gtk_tree_model_get(model,&iter,gtk_combo_box_get_id_column(modes),&id,-1);
+        g_assert_cmpstr(id,==,expected[i]);
+        g_assert_cmpint(gtk_combo_box_get_row_separator_func(modes)(model,&iter,NULL),==,!expected[i]);
+        g_free(id);
+    }
+    select_standard(a->standard_box,0);
+    int width,height;
+    mode_window_size(a,&width,&height);
+    GtkWidget *service_frame=a->decoder_view.service_frame;
+    int dvb_width=gtk_widget_get_allocated_width(service_frame);
+    int dvb_height=gtk_widget_get_allocated_height(service_frame);
+    select_standard(a->standard_box,STANDARD_WBFM);
+    mode_window_size(a,&width,&height);
+    g_assert_true(gtk_widget_get_mapped(service_frame));
+    g_assert_cmpint(gtk_widget_get_allocated_width(service_frame),==,dvb_width);
+    g_assert_cmpint(gtk_widget_get_allocated_height(service_frame),==,dvb_height);
+    GtkLabel *lamp=GTK_LABEL(a->decoder_view.stereo_lamp);
+    g_assert_true(gtk_widget_get_mapped(GTK_WIDGET(lamp)));
+    g_assert_nonnull(strstr(gtk_label_get_label(lamp),"#888888"));
+    a->decoder_view.wbfm_stereo_time=g_get_monotonic_time();
+    decoder_view_tick(&a->decoder_view,TRUE,"WBFM");
+    g_assert_nonnull(strstr(gtk_label_get_label(lamp),"#36d866"));
+    a->decoder_view.wbfm_stereo_time-=2*G_USEC_PER_SEC;
+    decoder_view_tick(&a->decoder_view,TRUE,"WBFM");
+    g_assert_nonnull(strstr(gtk_label_get_label(lamp),"#888888"));
+    decoder_view_tick(&a->decoder_view,FALSE,"WBFM");
+    show_mode(NULL,a);
+    g_assert_true(gtk_widget_get_visible(a->wbfm_controls));
+    g_assert_false(gtk_widget_get_visible(a->video_frame));
+    g_assert_false(gtk_widget_get_visible(a->fec_box));
+    filter_apply(a,51000,TRUE);
+    filter_step(a,-1);
+    g_assert_cmpint(a->iq_view.bandwidth,==,50000);
+    g_assert_true(a->iq_view.enabled);
+    g_assert_null(pipeline_problem(a));
+    filter_apply(a,49000,TRUE);
+    g_assert_cmpint(a->iq_view.bandwidth,==,50000);
+    filter_apply(a,50000,FALSE);
+    GtkComboBox *emphasis=GTK_COMBO_BOX(gtk_grid_get_child_at(GTK_GRID(a->wbfm_controls),1,0));
+    g_assert_cmpint(gtk_combo_box_get_active(emphasis),==,1);
+    gtk_combo_box_set_active(emphasis,2);
+    g_assert_cmpint(g_key_file_get_integer(a->config,"wbfm","deemphasis_us",NULL),==,75);
+    select_standard(a->standard_box,4);
+    g_assert_false(gtk_widget_get_visible(a->wbfm_controls));
     exercise_mode_window_size(a);
     for (int mode=0; mode<4; ++mode) {
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),mode);
+        select_standard(a->standard_box,mode);
         g_assert_null(strstr(gtk_label_get_text(GTK_LABEL(a->frequency_display))," · "));
         g_assert_true(gtk_widget_get_sensitive(a->frequency_box));
         g_assert_false(gtk_widget_get_visible(a->dab_controls));
@@ -291,10 +343,10 @@ static gboolean exercise_dab(gpointer data) {
         show_mode(NULL,a);
         g_assert_false(gtk_widget_get_visible(a->dab_controls));
         gtk_widget_hide(a->mode_dialog);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),4);
+        select_standard(a->standard_box,4);
         g_assert_true(gtk_widget_get_visible(a->dab_controls));
     }
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),0);
+    select_standard(a->standard_box,0);
     g_assert_true(gtk_widget_get_visible(a->decoder_view.service_frame));
     g_assert_false(gtk_widget_get_visible(a->dab.tii_button));
     g_assert_true(gtk_widget_get_visible(a->scatter_box));
@@ -302,7 +354,7 @@ static gboolean exercise_dab(gpointer data) {
     g_assert_false(gtk_widget_get_visible(a->dab.tii_dialog));
     decoder_view_tick(&a->decoder_view,FALSE,"DVB-S");
     g_assert_false(gtk_widget_get_visible(a->decoder_view.country));
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),4);
+    select_standard(a->standard_box,4);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->dab_lo_box),FALSE);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->dab_mixer_box),FALSE);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->dab_profile_box),0);

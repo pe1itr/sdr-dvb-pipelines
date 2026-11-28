@@ -7,7 +7,7 @@
  * Separate messages let status continue during constellation/acquisition gaps. */
 #define DECODER_MONITOR_MAGIC 0x4c444d31u
 #define DECODER_POINTS 768
-enum { DECODER_STATUS = 1, DECODER_CONSTELLATION = 2, DECODER_BUFFER = 3, DECODER_DVBT_HEALTH = 4 };
+enum { DECODER_STATUS = 1, DECODER_CONSTELLATION = 2, DECODER_BUFFER = 3, DECODER_DVBT_HEALTH = 4, DECODER_WBFM = 5 };
 enum { DECODER_OFDM = 1, DECODER_FEC = 2, DECODER_TS = 4, DECODER_SERVICE = 8 };
 typedef struct {
     uint32_t magic, type;
@@ -35,6 +35,9 @@ typedef struct {
     float lna_gain_db, rf_input_dbm;
     int8_t bch_flag; /* -1 until DVB-S2 packet delineator lock */
 } DecoderMtStatus;
+typedef struct {
+    uint32_t magic, type, stereo;
+} DecoderWbfm;
 typedef struct {
     uint32_t magic, type, count;
     float iq[DECODER_POINTS * 2];

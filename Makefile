@@ -119,7 +119,8 @@ GUI_SOURCES += src/status_http.c src/program_view.c src/srt_output.c src/dab_vie
 GUI_HEADERS += src/sdr_rx_status.h src/status_http.h src/program_view.h src/srt_output.h src/dab_view.h components/dab/channels.h components/dab/country.h
 GUI_HEADERS += src/decoder_margin.h src/hackrf_gain.h
 GUI_HEADERS += src/signal_meter.h components/mt_express/scan.h
-GUI_SOURCES += src/fmatv_view.c components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
+GUI_HEADERS += src/wbfm.h
+GUI_SOURCES += src/wbfm.c src/fmatv_view.c components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
 GTK_CFLAGS += $(shell pkg-config --cflags sdl2)
 GTK_LIBS += $(shell pkg-config --libs sdl2)
 GUI_HEADERS += $(wildcard components/fmatv/*.h components/fmatv/analog/*.h components/fmatv/analog/nicam_core/*.h components/fmatv/analog/nicam_core/*.c) src/fmatv_view.h src/reception_log.h src/maidenhead.h
@@ -194,6 +195,11 @@ $(BUILD_DIR)/dab_gui_smoke: tests/dab_gui_smoke.c src/linrad_dvb.c $(GUI_SOURCES
 
 $(BUILD_DIR)/video_smoke: tests/video_smoke.c src/video_view.c src/video_view.h src/dsmcc_messages.c src/dsmcc_output.c src/scatter_backend.c src/scatter_backend.h src/ts_info.c src/ts_info.h $(SCATTER_OBJECTS) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(JSON_CFLAGS) -Isrc $(GTK_CFLAGS) $(SCATTER_CFLAGS) tests/video_smoke.c src/video_view.c src/dsmcc_messages.c src/dsmcc_output.c src/scatter_backend.c src/ts_info.c $(SCATTER_OBJECTS) -o $@ $(LDFLAGS) -Wl,--wrap=libvlc_audio_set_volume,--wrap=libvlc_new $(GTK_LIBS) $(SCATTER_LIBS) $(JSON_LIBS) -pthread -lm $(LDLIBS)
+
+test: test-wbfm
+.PHONY: test-wbfm
+test-wbfm: $(BUILD_DIR)/linrad_dvb $(BUILD_DIR)/iq_file_to_stdout
+	python3 tests/test_wbfm.py
 
 test: all $(BUILD_DIR)/gui_smoke $(BUILD_DIR)/dab_gui_smoke $(BUILD_DIR)/video_smoke
 	python3 tests/test_linrad.py

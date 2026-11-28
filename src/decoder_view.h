@@ -12,6 +12,8 @@ typedef struct {
     int fd, port;
     gint64 status_time, points_time, buffer_time;
     gboolean active, hardware_ts;
+    GtkWidget *stereo_lamp;
+    gint64 wbfm_stereo_time;
     DecoderStatus status;
     gboolean mt_valid;
     int mt_bch_flag;

@@ -550,7 +550,7 @@ static gboolean edit_converter_range(gpointer data) {
 static void exercise_receiver_offset(App *a) {
     int source=a->source, standard=a->standard, sr=a->sr;
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),SOURCE_FCDPP);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),2);
+    select_standard(a->standard_box,2);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),2); /* DVB-T 40 kHz */
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box),144600);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
@@ -595,13 +595,13 @@ static void exercise_receiver_offset(App *a) {
     g_assert_true(g_str_has_prefix(command,"record 144550000 "));
     a->record_pending=FALSE; a->recording=FALSE;
     close(fds[0]); close(fds[1]); a->tune_fd=-1; a->running=FALSE; record_refresh(a);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),0); /* 125 ksym/s no longer fits */
+    select_standard(a->standard_box,0); /* 125 ksym/s no longer fits */
     g_assert_nonnull(receiver_offset_problem(a));
     start_pipeline(a); g_assert_false(a->running); a->exit_code=0;
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),0);
     g_assert_null(receiver_offset_problem(a));
     pipeline=describe(a); g_assert_null(strstr(pipeline,"--receiver-offset")); g_free(pipeline);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),2);
+    select_standard(a->standard_box,2);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),2);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),-50);
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"144.500000 MHz");
@@ -639,7 +639,7 @@ static void exercise_receiver_offset(App *a) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),source);
     g_assert_cmpfloat(receiver_offset(a),==,0);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),standard);
+    select_standard(a->standard_box,standard);
     a->sr=sr; populate_rates(a); refresh_preview(a);
 }
 
@@ -1825,7 +1825,7 @@ static void exercise_s2_automatic(App *a) {
     g_key_file_set_string(a->config,"leandvb","backend","embedded");
     g_assert_cmpint(gtk_combo_box_get_active(GTK_COMBO_BOX(a->ldpc_latency_box)),==,0);
     g_assert_cmpint(gtk_combo_box_get_active(GTK_COMBO_BOX(a->s2_acquisition_box)),==,0);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),1);
+    select_standard(a->standard_box,1);
     g_assert_false(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a->s2_gpu_box)));
 #ifndef _WIN32
     g_assert_true(gtk_widget_get_sensitive(a->s2_gpu_box));
@@ -1864,7 +1864,7 @@ static void exercise_s2_automatic(App *a) {
     g_assert_nonnull(strstr(command,"'--fastlock'"));
     g_assert_nonnull(strstr(command,"'--ldpc-batch' '1'")); g_free(command);
     g_key_file_set_string(a->config,"leandvb","backend",backend); g_free(backend);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),standard);
+    select_standard(a->standard_box,standard);
     a->sr=sr; populate_rates(a); refresh_preview(a);
 }
 
@@ -1887,7 +1887,7 @@ static void exercise_t2_mode(App *a) {
     scatter_refresh(a);
     /* A compatible source lets the preview validate the complete T2 path. */
     a->source=2;
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),3);
+    select_standard(a->standard_box,3);
     g_assert_cmpint(a->sr,==,8000000);
     g_assert_false(gtk_widget_get_sensitive(a->fec_box));
     g_assert_false(gtk_widget_get_sensitive(a->gi_box));
@@ -1908,9 +1908,9 @@ static void exercise_t2_mode(App *a) {
     pipeline=describe(a);
     g_assert_nonnull(strstr(pipeline,"'--ldpc' 'gpu'"));
     g_free(pipeline);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),1);
+    select_standard(a->standard_box,1);
     g_assert_false(gtk_widget_get_sensitive(a->t2_gpu_box));
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),3);
+    select_standard(a->standard_box,3);
     g_assert_true(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a->t2_gpu_box)));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->t2_gpu_box),FALSE);
     /* Live filtering must never send a saved narrowband width to T2. */
@@ -1971,7 +1971,7 @@ static void exercise_t2_mode(App *a) {
     filter_refresh(a);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->t2_plp_box),-1);
     a->source=source;
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),standard);
+    select_standard(a->standard_box,standard);
     a->sr=sr; a->fec=fec; a->gi=gi;
     populate_rates(a); populate_fecs(a); refresh_preview(a);
 }
@@ -2057,14 +2057,14 @@ static gboolean exercise(gpointer data) {
     g_assert_cmpint(++ticks, <, 100);
     if (phase == 0) {
         int original_mode = a->standard;
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), STANDARD_FMATV);
+        select_standard(a->standard_box, STANDARD_FMATV);
         show_mode(NULL,a);
         g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->mode_summary)), ==, "FM-ATV");
         g_assert_true(gtk_widget_get_mapped(a->video_frame));
         g_assert_false(gtk_widget_get_visible(a->fec_box));
         g_assert_false(gtk_widget_get_sensitive(a->power_button));
         g_assert_cmpint(a->stage_count, ==, 0);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), original_mode);
+        select_standard(a->standard_box, original_mode);
         gtk_widget_hide(a->mode_dialog);
         g_assert_cmpstr(gtk_frame_get_label(GTK_FRAME(a->video_frame)), !=, "FM-ATV · PAL");
         g_assert_true(gtk_widget_get_visible(a->video_frame));
@@ -2382,7 +2382,7 @@ static gboolean exercise(gpointer data) {
         g_assert_cmpfloat(gtk_spin_button_get_value(GTK_SPIN_BUTTON(a->frequency_box)), ==, 1252000);
         g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->gain_display)), ==, "LNA 32 / VGA 12 dB");
         g_assert_cmpint(gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(a->rate_box)), ==, 12000000);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), 1);
+        select_standard(a->standard_box, 1);
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box), G_N_ELEMENTS(sat_rates)-1);
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->fec_box), 2);
         g_assert_cmpint(a->sr, ==, 5000000);
@@ -2401,7 +2401,7 @@ static gboolean exercise(gpointer data) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box), 0);
         g_assert_false(gtk_widget_get_sensitive(a->frequency_box));
         g_assert_false(gtk_widget_get_sensitive(a->gi_box));
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), 2);
+        select_standard(a->standard_box, 2);
         g_assert_cmpint(a->sr, ==, 150000);
         g_assert_false(gtk_widget_get_sensitive(a->constellation_box));
         g_assert_cmpint(a->fec, ==, 0); /* DVB-T cannot retain 9/10. */
@@ -2412,9 +2412,9 @@ static gboolean exercise(gpointer data) {
         g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->fec_box), "11"));
         pipeline=describe(a);
         g_assert_nonnull(strstr(pipeline,"'--fec' '7/8'")); g_free(pipeline);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), 1);
+        select_standard(a->standard_box, 1);
         g_assert_false(gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->fec_box), "11"));
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), 2);
+        select_standard(a->standard_box, 2);
         g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->fec_box), "0"));
         g_assert_true(gtk_widget_get_sensitive(a->gi_box));
         g_assert_cmpint(gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(a->sr_box)),NULL), ==, 6);
@@ -2564,7 +2564,7 @@ static gboolean exercise(gpointer data) {
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->scatter_box), FALSE);
         g_assert_false(gtk_widget_get_visible(a->scatter_view.frame));
         g_assert_null(a->scatter_backend);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), 1);
+        select_standard(a->standard_box, 1);
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->renderer_box), RENDER_EMBEDDED);
         g_assert_true(apply_renderer(a));
         g_assert_cmpint(a->sr, ==, 250000);
@@ -2858,14 +2858,14 @@ static gboolean exercise_presets(gpointer data) {
         g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(a->preset_buttons[0])),==,"PI6EHV");
         g_assert_cmpint(a->active_preset,==,0); /* Saving alone does not select. */
         preset_one=preset_snapshot(a);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),1);
+        select_standard(a->standard_box,1);
         g_key_file_set_double(a->config,"b210","gain",53);
         g_key_file_set_string(a->config,"b210","args","type=b200");
         a->iq_view.floor=-142;a->iq_view.meter.span=70;
         gtk_entry_set_text(GTK_ENTRY(a->preset_labels[1]),"Satellite");
         gtk_button_clicked(GTK_BUTTON(gtk_grid_get_child_at(GTK_GRID(grid),2,2)));
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),2);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),4);
+        select_standard(a->standard_box,4);
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->dab_channel_box),0);
         gtk_entry_set_text(GTK_ENTRY(a->preset_labels[9]),"DAB 5A");
         gtk_button_clicked(GTK_BUTTON(gtk_grid_get_child_at(GTK_GRID(grid),2,10)));
@@ -2908,12 +2908,12 @@ static gboolean exercise_presets(gpointer data) {
     g_assert_true(gtk_style_context_has_class(gtk_widget_get_style_context(a->hdmi_power),"receiver-off"));
     g_assert_cmpint(a->pending_preset,==,0);g_assert_cmpint(a->active_preset,==,2);
     g_assert_cmpint(a->standard,==,1);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),0);
+    select_standard(a->standard_box,0);
     presets_refresh(a);g_assert_cmpint(a->active_preset,==,0);
     g_assert_false(gtk_style_context_has_class(gtk_widget_get_style_context(a->preset_buttons[1]),"preset-active"));
     g_assert_false(gtk_widget_get_state_flags(a->hdmi_preset_rows[1]) & GTK_STATE_FLAG_SELECTED);
     /* Going back manually must not reactivate a preset. */
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box),1);
+    select_standard(a->standard_box,1);
     presets_refresh(a);g_assert_cmpint(a->active_preset,==,0);
     char *path=g_strconcat(a->config_path,".presets.ini",NULL);GKeyFile *stored=g_key_file_new();
     g_assert_true(g_key_file_load_from_file(stored,path,G_KEY_FILE_NONE,NULL));
@@ -3057,7 +3057,7 @@ static gboolean exercise_fmatv(gpointer data) {
     g_assert_cmpint(++ticks,<,150);
     if (!phase) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box), SOURCE_FILE);
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), 0);
+        select_standard(a->standard_box, 0);
         g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"digital");
         /* The original FM-ATV layout used the digital service page with no output button. */
         gtk_widget_hide(a->video_view.output_button);
@@ -3070,7 +3070,7 @@ static gboolean exercise_fmatv(gpointer data) {
         gtk_widget_show(analog_page);
         g_key_file_set_string(a->config,"logging","my_callsign","PA0TEST");
         g_key_file_set_string(a->config,"logging","my_locator","JO21QK");
-        gtk_combo_box_set_active(GTK_COMBO_BOX(a->standard_box), STANDARD_FMATV);
+        select_standard(a->standard_box, STANDARD_FMATV);
         g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"fmatv");
         decoder_tick(a);
         g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(a->analog_service.lamps[0])),"#888888"));

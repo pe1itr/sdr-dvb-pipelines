@@ -183,6 +183,7 @@ void decoder_view_stop(DecoderView *v) {
     v->history_next=0;
     memset(&v->queue,0,sizeof(v->queue));
     v->mt_valid=FALSE;
+    v->wbfm_stereo_time=0;
     memset(&v->status,0,sizeof(v->status)); memset(&v->points,0,sizeof(v->points));
 }
 
@@ -201,7 +202,7 @@ gboolean decoder_view_start(DecoderView *v) {
 
 static void receive_frames(DecoderView *v) {
     if (v->fd<0 || !v->port) return;
-    union { DecoderMtStatus mt; DecoderStatus status; DecoderConstellation points; DecoderBuffer queue; DecoderDvbtHealth health; } frame;
+    union { DecoderMtStatus mt; DecoderStatus status; DecoderConstellation points; DecoderBuffer queue; DecoderDvbtHealth health; DecoderWbfm wbfm; } frame;
     /* Bound GUI work even if a backend produces too many updates. MSG_TRUNC
      * ensures oversized datagrams cannot masquerade as a valid frame. */
     for (int i=0;i<64;++i) {
@@ -245,6 +246,8 @@ static void receive_frames(DecoderView *v) {
             v->history[v->history_next]=frame.points;
             v->history_time[v->history_next]=v->points_time;
             v->history_next=(v->history_next+1)%DECODER_HISTORY_FRAMES;
+        } else if (frame.wbfm.type==DECODER_WBFM && n==sizeof(DecoderWbfm)) {
+            v->wbfm_stereo_time=frame.wbfm.stereo==1 ? g_get_monotonic_time() : 0;
         } else if (frame.health.type==DECODER_DVBT_HEALTH && n==sizeof(DecoderDvbtHealth)) {
             v->health=frame.health; v->health.outer_state[sizeof(v->health.outer_state)-1]=0;
             v->health_time=g_get_monotonic_time();
@@ -302,6 +305,15 @@ static void update_margin(DecoderView *v, gboolean fresh, const char *mode) {
 void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     v->active=active;
     receive_frames(v);
+    if (!strcmp(mode,"WBFM")) {
+        gboolean stereo=active && v->wbfm_stereo_time &&
+            g_get_monotonic_time()-v->wbfm_stereo_time<G_USEC_PER_SEC;
+        const char *markup=stereo ? "<span foreground='#36d866'>●</span> Stereo" :
+                                    "<span foreground='#888888'>●</span> Stereo";
+        if (v->stereo_lamp && strcmp(gtk_label_get_label(GTK_LABEL(v->stereo_lamp)),markup))
+            gtk_label_set_markup(GTK_LABEL(v->stereo_lamp),markup);
+        return;
+    }
     if (!v->area) return;
     gboolean fresh=active && v->status_time && g_get_monotonic_time()-v->status_time<(v->hardware_ts ? 2*G_USEC_PER_SEC : STATUS_AGE);
     DecoderStatus *s=&v->status;
