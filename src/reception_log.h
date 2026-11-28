@@ -10,9 +10,10 @@
 #include "maidenhead.h"
 
 enum { LOG_TIME, LOG_FREQUENCY, LOG_SERVICE, LOG_PROVIDER, LOG_MODE, LOG_TII, LOG_SOURCE,
-       LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_ATV_POINTS, LOG_ATV_DIRECTION, LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_COLUMNS };
+       LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_ATV_POINTS, LOG_ATV_DIRECTION, LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_RDS_PI, LOG_RDS_PS, LOG_COLUMNS };
 static const char reception_log_legacy_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction\r\n";
-static const char reception_log_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator\r\n";
+static const char reception_log_station_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator\r\n";
+static const char reception_log_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator,rds_pi,rds_ps\r\n";
 
 static gboolean reception_atv_valid(const char *points, const char *direction, GError **error) {
     gboolean valid=!*direction || !strcmp(direction,"ONE-WAY") || !strcmp(direction,"TWO-WAY");
@@ -57,8 +58,9 @@ static GPtrArray *reception_log_load(const char *path, char **etag, GError **err
     }
     if (!size) { g_free(contents); return rows; }
     gboolean legacy=g_str_has_prefix(contents,reception_log_legacy_header);
-    const char *header=legacy ? reception_log_legacy_header : reception_log_header;
-    unsigned columns=legacy ? LOG_MY_CALLSIGN : LOG_COLUMNS;
+    gboolean station=g_str_has_prefix(contents,reception_log_station_header);
+    const char *header=legacy ? reception_log_legacy_header : station ? reception_log_station_header : reception_log_header;
+    unsigned columns=legacy ? LOG_MY_CALLSIGN : station ? LOG_RDS_PI : LOG_COLUMNS;
     if (strlen(contents)!=size || !g_utf8_validate(contents,size,NULL) ||
         !g_str_has_prefix(contents,header)) goto invalid;
     const char *p=contents+strlen(header);
@@ -134,7 +136,8 @@ static gboolean reception_log_append(const char *path, const char *timestamp,
         double frequency, const char *service, const char *provider,
         const char *mode, const char *tii, const char *source,
         const char *symbol_rate, const char *bandwidth, const char *fec,
-        const char *points, const char *direction, const char *callsign, const char *locator, GError **error) {
+        const char *points, const char *direction, const char *callsign, const char *locator,
+        const char *pi, const char *ps, GError **error) {
     if (!reception_atv_valid(points,direction,error) || !reception_station_valid(callsign,locator,error)) return FALSE;
     char *etag=NULL;
     GPtrArray *rows=reception_log_load(path,&etag,error);
@@ -142,7 +145,7 @@ static gboolean reception_log_append(const char *path, const char *timestamp,
     char hz[G_ASCII_DTOSTR_BUF_SIZE];
     g_ascii_formatd(hz,sizeof(hz),"%.0f",frequency);
     const char *row[]={timestamp,hz,service,provider,mode,tii,source,symbol_rate,bandwidth,fec,
-        points,direction,callsign,locator,NULL};
+        points,direction,callsign,locator,pi,ps,NULL};
     g_ptr_array_add(rows,g_strdupv((char **)row));
     gboolean ok=reception_log_write(path,rows,etag,error);
     g_ptr_array_unref(rows); g_free(etag);
@@ -227,6 +230,8 @@ static char *reception_log_adif(GPtrArray *rows, GError **error) {
             reception_adif_field(out,"MODE","ATV");
         const char *names[]={"TIMESTAMP_UTC","FREQUENCY_HZ","SERVICE","PROVIDER","MODE","TII","SOURCE"};
         for (unsigned j=0;j<G_N_ELEMENTS(names);++j) reception_adif_app(out,names[j],row[j]);
+        reception_adif_app(out,"RDS_PI",row[LOG_RDS_PI]);
+        reception_adif_app(out,"RDS_PS",row[LOG_RDS_PS]);
         reception_adif_field(out,"APP_VERON_ATV_POINTS",row[LOG_ATV_POINTS]);
         reception_adif_field(out,"APP_VERON_ATV_DIRECTION",row[LOG_ATV_DIRECTION]);
         char *comment=g_strdup_printf("Service: %s; Provider: %s; Mode: %s; TII: %s; Source: %s; SR (baud): %s; BW (Hz): %s; FEC: %s",

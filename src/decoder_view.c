@@ -349,6 +349,20 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
             g_get_monotonic_time()-v->wbfm_stereo_time<G_USEC_PER_SEC;
         const char *markup=stereo ? "<span foreground='#36d866'>●</span> Stereo" :
                                     "<span foreground='#888888'>●</span> Stereo";
+        if (v->wbfm_signal) {
+            float db=v->wbfm_report.signal_dbfs;
+            char level[32]="—", snr[32]="—";
+            if (active && v->wbfm_report_time && g_get_monotonic_time()-v->wbfm_report_time<G_USEC_PER_SEC) {
+                if (isfinite(v->wbfm_report.snr_db))
+                    g_snprintf(snr,sizeof(snr),"%.1f dB",v->wbfm_report.snr_db);
+                if (isfinite(db)) g_snprintf(level,sizeof(level),"%.1f dBFS",db);
+                else if (db==-INFINITY) g_strlcpy(level,"−∞ dBFS",sizeof(level));
+            }
+            if (v->wbfm_snr && strcmp(gtk_label_get_text(GTK_LABEL(v->wbfm_snr)),snr))
+                gtk_label_set_text(GTK_LABEL(v->wbfm_snr),snr);
+            if (strcmp(gtk_label_get_text(GTK_LABEL(v->wbfm_signal)),level))
+                gtk_label_set_text(GTK_LABEL(v->wbfm_signal),level);
+        }
         if (v->rds_lamp) update_rds(v,active);
         if (v->stereo_lamp && strcmp(gtk_label_get_label(GTK_LABEL(v->stereo_lamp)),markup))
             gtk_label_set_markup(GTK_LABEL(v->stereo_lamp),markup);

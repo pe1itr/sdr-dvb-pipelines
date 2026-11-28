@@ -39,6 +39,8 @@ typedef struct {
 typedef struct {
     uint32_t magic, type, stereo, generation, sequence;
     RdsInfo rds;
+    float signal_dbfs; /* Mean channel IQ power before FM demodulation. */
+    float snr_db; /* In-channel RF SNR estimate, NAN when unavailable. */
 } DecoderWbfm;
 typedef struct {
     uint32_t magic, type, count;

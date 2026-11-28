@@ -24,7 +24,8 @@ typedef struct {
     double sine[PERIOD];
     float taps[TAPS],sum[2*TAPS],difference[2*TAPS];
     int phase,pos,decimation;
-    double audio[2],alpha,blend_sum;
+    double audio[2],alpha,blend_sum,iq_power_sum,iq_power_squared_sum;
+    unsigned iq_power_count;
 } Stereo;
 
 static void stereo_init(Stereo *s,int emphasis) {
@@ -45,8 +46,12 @@ static void stereo_init(Stereo *s,int emphasis) {
 
 static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds) {
     int out=0;
+    s->iq_power_count+=count;
     for (int n=0;n<count;n++) {
         float i=iq[2*n],q=iq[2*n+1];
+        double iq_power=(double)i*i+(double)q*q;
+        s->iq_power_sum+=iq_power;
+        s->iq_power_squared_sum+=iq_power*iq_power;
         double m=atan2f(q*s->previous_i-i*s->previous_q,i*s->previous_i+q*s->previous_q)
             *(MPX_RATE/(2*G_PI*75000));
         s->previous_i=i; s->previous_q=q;
@@ -118,7 +123,7 @@ int wbfm_worker(int argc,char **argv) {
     struct sockaddr_in destination={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),
         .sin_port=htons(port)};
     int monitor=port>0 && port<=65535 ? socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0) : -1;
-    DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM};
+    DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.signal_dbfs=NAN,.snr_db=NAN};
     RdsDecoder *rds=rds_create();
     if (!rds) error=-1;
     char *tuned=argc==5 ? g_build_filename(argv[4],"tuned",NULL) : NULL;
@@ -151,7 +156,7 @@ int wbfm_worker(int argc,char **argv) {
             src_reset(filter);
             memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis);
             rds_reset(rds); measured_frames=0;
-            report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested};
+            report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested,.signal_dbfs=NAN,.snr_db=NAN};
         }
         consumed+=n;
         n-=skip;
@@ -173,6 +178,17 @@ int wbfm_worker(int argc,char **argv) {
             if (heartbeat) {
                 // Average the decoder's stereo blend, with hysteresis for weak pilots.
                 report.stereo=stereo.blend_sum>measured_frames*(report.stereo ? .25 : .75);
+                // M2M4 estimate for constant-envelope FM in additive complex Gaussian noise.
+                double mean=stereo.iq_power_sum/stereo.iq_power_count;
+                double fourth=stereo.iq_power_squared_sum/stereo.iq_power_count;
+                double coherent=sqrt(MAX(0.,2*mean*mean-fourth));
+                double noise=mean-coherent;
+                report.snr_db=coherent>0 && noise>0 ? 10*log10(coherent/noise) : NAN;
+                stereo.iq_power_squared_sum=0;
+                report.signal_dbfs=stereo.iq_power_sum>0 ?
+                    10*log10(stereo.iq_power_sum/stereo.iq_power_count) : -INFINITY;
+                stereo.iq_power_sum=0;
+                stereo.iq_power_count=0;
                 stereo.blend_sum=0;
                 measured_frames=0;
             }

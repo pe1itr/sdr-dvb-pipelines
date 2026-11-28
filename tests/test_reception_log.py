@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ["timestamp_utc", "frequency_hz", "service_name", "provider_name", "mode", "tii", "source",
-          "symbol_rate_baud", "bandwidth_hz", "fec", "atv_points", "atv_direction", "my_callsign", "my_locator"]
+          "symbol_rate_baud", "bandwidth_hz", "fec", "atv_points", "atv_direction", "my_callsign", "my_locator", "rds_pi", "rds_ps"]
 
 
 def read_adif(path):
@@ -137,7 +137,7 @@ class ReceptionLogTests(unittest.TestCase):
                     "DVB-S", "", "b210", "125000", "", "1/2", "", ""]
         with self.log.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(HEADER[:-2])
+            writer.writerow(HEADER[:-4])
             writer.writerow(original)
         before = self.log.read_bytes()
         self.run_export()
@@ -147,10 +147,25 @@ class ReceptionLogTests(unittest.TestCase):
         with self.log.open(newline="", encoding="utf-8") as f:
             header, old, new = list(csv.reader(f))
         self.assertEqual(header, HEADER)
-        self.assertEqual(old, original + ["", ""])
-        self.assertEqual(new[-2:], ["PE1ITR", "JO21QK"])
+        self.assertEqual(old, original + [""] * 4)
+        self.assertEqual(new[12:14], ["PE1ITR", "JO21QK"])
         self.run_export()
         self.assertEqual(len(read_adif(self.out)), 2)
+
+    def test_previous_header_and_wbfm_export(self):
+        with self.log.open("w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(HEADER[:-2])
+            writer.writerow(["2026-11-06T12:00:00Z", "88600000", "", "", "WBFM"] +
+                            [""] * 7 + ["PE1ITR", "JO21QK"])
+        self.run_export()
+        self.assertEqual(read_adif(self.out)[0]["MY_GRIDSQUARE"], "JO21QK")
+        self.write([["2026-11-06T12:00:00Z", "88600000", "", "", "WBFM"] +
+                    [""] * 9 + ["0823", "Café····"]])
+        self.run_export()
+        row, = read_adif(self.out)
+        self.assertEqual(row["APP_LINRADDVB_RDS_PI"], "0823")
+        self.assertEqual(base64.b64decode(row["APP_LINRADDVB_RDS_PS_UTF8_B64"]).decode(), "Café····")
 
     def test_invalid_station_does_not_modify_log(self):
         self.write([["2026-11-06T12:00:00Z", "437000000", "S", "P", "DVB-S", "", "b210"]])
@@ -196,7 +211,7 @@ class ReceptionLogTests(unittest.TestCase):
             writer = csv.writer(f)
             writer.writerow(HEADER)
             writer.writerow(rows[1][:2] + ['Updated, "TV" é', "Provider\nTwo"] + rows[1][4:] +
-                            ["", "8000000", "2/3", "321", "ONE-WAY", "PE1ITR", "JO21QK"])
+                            ["", "8000000", "2/3", "321", "ONE-WAY", "PE1ITR", "JO21QK", "", ""])
         failed = subprocess.run([self.probe, "--stale-edit", self.log, "1", replacement], capture_output=True)
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(self.log.read_bytes(), original)

@@ -245,7 +245,7 @@ static gboolean exercise_dab(gpointer data) {
     // A saved code on another ensemble must not hide this new transmitter.
     char *log_path=reception_log_path(a);
     g_assert_true(reception_log_append(log_path,"2026-11-06T12:00:00Z",206352000,
-        "Other ensemble","","DAB","1904","file","","1536000","auto","","","","",NULL));
+        "Other ensemble","","DAB","1904","file","","1536000","auto","","","","","","",NULL));
     dab_view_refresh_tii(&a->dab);
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(tii_cell_at(a,4,1))),==,"New");
     gtk_button_clicked(GTK_BUTTON(tii_cell_at(a,5,1)));
@@ -255,7 +255,7 @@ static gboolean exercise_dab(gpointer data) {
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(tii_cell_at(a,4,2))),==,"New");
     // Reopening reads saved history, including a pre-existing spaced TII code.
     g_assert_true(reception_log_append(log_path,"2026-11-06T12:00:00Z",206352000,
-        "Test ensemble","","DAB","46 15","file","","1536000","auto","","","","",NULL));
+        "Test ensemble","","DAB","46 15","file","","1536000","auto","","","","","","",NULL));
     gtk_dialog_response(GTK_DIALOG(a->dab.tii_dialog),GTK_RESPONSE_CLOSE);
     gtk_button_clicked(GTK_BUTTON(a->dab.tii_button));
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(tii_cell_at(a,4,2))),==,"✓ Logged");
@@ -315,15 +315,29 @@ static gboolean exercise_dab(gpointer data) {
     DecoderView *v=&a->decoder_view;
     v->wbfm_report_time=g_get_monotonic_time();
     v->wbfm_pi_unix=g_get_real_time()/G_USEC_PER_SEC;
+    v->wbfm_report.signal_dbfs=-27.5f;
+    v->wbfm_report.snr_db=14.5f;
     v->wbfm_report.rds=(RdsInfo){.detected=1,.pi=0x0823,.ps_length=8,.rt_length=4,
         .ps={'D','X'},.rt={'C','a','f',0x82}};
     decoder_view_tick(v,TRUE,"WBFM");
     g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(v->rds_lamp)),"#36d866"));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_snr)),==,"14.5 dB");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_signal)),==,"-27.5 dBFS");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[0])),==,"0823");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[1])),==,"DX······");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[2])),==,"Café");
+    a->running=TRUE;
+    show_reception_log(NULL,a);
+    ReceptionEntry *entry=g_object_get_data(G_OBJECT(a->reception_dialog),"reception-entry");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_RDS_PI])),==,"0823");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_RDS_PS])),==,"DX······");
+    gtk_dialog_response(GTK_DIALOG(a->reception_dialog),GTK_RESPONSE_CANCEL);
+    a->running=FALSE;
+    v->wbfm_report_time-=2*G_USEC_PER_SEC;
     v->wbfm_report.rds.detected=0;
     decoder_view_tick(v,TRUE,"WBFM");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_snr)),==,"—");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_signal)),==,"—");
     g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[0])),"UTC"));
     g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(v->rds_lamp)),"#888888"));
     decoder_view_stop(v);

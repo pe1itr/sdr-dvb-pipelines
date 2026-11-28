@@ -1613,7 +1613,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_null(test.reception_dialog);
     GError *error=NULL;
     g_assert_true(reception_log_append(path,"2026-11-06T12:34:56.000000Z",227360000,
-        "DAB service","Provider\nTwo","DAB+","12:03; 21:07","rtlsdr","","1536000","","","","","",&error));
+        "DAB service","Provider\nTwo","DAB+","12:03; 21:07","rtlsdr","","1536000","","","","","","","",&error));
     g_assert_no_error(error);
 
     show_logbook(NULL,&test);
@@ -1663,7 +1663,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
 
     char *invalid=g_build_filename(a->directory,"unrelated.csv",NULL);
     g_assert_true(g_file_set_contents(invalid,"unrelated data\n",-1,NULL));
-    g_assert_false(reception_log_append(invalid,"time",1,"s","p","DVB-T","","file","","8000000","auto","","","","",&error));
+    g_assert_false(reception_log_append(invalid,"time",1,"s","p","DVB-T","","file","","8000000","auto","","","","","","",&error));
     g_assert_error(error,G_FILE_ERROR,G_FILE_ERROR_INVAL); g_clear_error(&error);
     char *contents=NULL;
     g_assert_true(g_file_get_contents(invalid,&contents,NULL,NULL));

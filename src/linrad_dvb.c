@@ -2282,7 +2282,7 @@ static void dab_log_reception(const DabReception *entry,gpointer data) {
     char *stamp=g_date_time_format(when,"%Y-%m-%dT%H:%M:%SZ");
     char hz[G_ASCII_DTOSTR_BUF_SIZE];g_ascii_formatd(hz,sizeof(hz),"%.0f",entry->frequency);
     char *row[LOG_COLUMNS+1]={stamp,hz,(char *)entry->ensemble,"","DAB",(char *)entry->tii,
-        (char *)sources[a->source],"","1536000","auto","","","","",NULL};
+        (char *)sources[a->source],"","1536000","auto","","","","","","",NULL};
     show_reception_editor(a,row,-1);g_free(stamp);g_date_time_unref(when);
 }
 
@@ -2334,7 +2334,7 @@ static void reception_response(GtkDialog *dialog, gint response, gpointer data) 
         else saved=reception_log_append(entry->path,row[LOG_TIME],g_ascii_strtod(row[LOG_FREQUENCY],NULL),
             row[LOG_SERVICE],row[LOG_PROVIDER],row[LOG_MODE],row[LOG_TII],row[LOG_SOURCE],
             row[LOG_SYMBOL_RATE],row[LOG_BANDWIDTH],row[LOG_FEC],row[LOG_ATV_POINTS],row[LOG_ATV_DIRECTION],
-            row[LOG_MY_CALLSIGN],row[LOG_MY_LOCATOR],&error);
+            row[LOG_MY_CALLSIGN],row[LOG_MY_LOCATOR],row[LOG_RDS_PI],row[LOG_RDS_PS],&error);
         for (int j=0;j<LOG_COLUMNS;++j) g_free(row[j]);
         if (!saved) {
             gtk_label_set_text(GTK_LABEL(entry->error),error->message);
@@ -2375,7 +2375,7 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     gtk_container_set_border_width(GTK_CONTAINER(grid),12);
     gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),grid);
     const char *labels[]={"Time (UTC)","Frequency (MHz)","Service name","Provider name","Mode","TII","Source",
-        "Symbol rate (baud)","Bandwidth (Hz)","FEC","ATV points (optional)","ATV direction (optional)","My Callsign","My Locator"};
+        "Symbol rate (baud)","Bandwidth (Hz)","FEC","ATV points (optional)","ATV direction (optional)","My Callsign","My Locator","RDS PI","RDS PS"};
     for (int i=0;i<LOG_COLUMNS;++i) {
         GtkWidget *field;
         if (i==LOG_FREQUENCY) {
@@ -2404,6 +2404,7 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->points),"Leave empty for ordinary reception");
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->fields[LOG_TII]),"DAB only, when known");
     const char *hint=!strcmp(row[LOG_SOURCE],"file") ? "IQ replay: time is the logging time, not the original reception time." :
+        !strcmp(row[LOG_MODE],"WBFM") ? "PI and PS are captured when you click Log. Dots mark missing PS characters." :
         !strcmp(row[LOG_SOURCE],"linrad") ? "Check the frequency against Linrad. Service and provider together identify the station." :
         "Service and provider together identify the station. Complete missing names before saving.";
     GtkWidget *help=gtk_label_new(hint);
@@ -2441,6 +2442,17 @@ static void show_reception_log(GtkWidget *widget, gpointer data) {
         if (!*ensemble) ensemble=dab_view_text(&a->dab,"ensemble");
         g_strlcpy(service,ensemble,sizeof(service));provider[0]=0;
     }
+    char pi[5]="", ps[sizeof(a->decoder_view.wbfm_report.rds.ps)*4+1]="";
+    if (a->standard==STANDARD_WBFM) {
+        const RdsInfo *r=&a->decoder_view.wbfm_report.rds;
+        if (r->pi) {
+            g_snprintf(pi,sizeof(pi),"%04X",r->pi);
+            char *out=ps;
+            for (unsigned i=0;i<MIN(r->ps_length,sizeof(r->ps));++i)
+                out+=g_unichar_to_utf8(rds_character(r->ps[i]),out);
+            *out=0;
+        }
+    }
     const char *source=sources[a->source];
     double hz=g_key_file_get_double(a->config,source,"frequency",NULL)+effective_offset(a);
     if (hardware_source(a)) hz+=g_key_file_get_double(a->config,source,"lo_offset",NULL);
@@ -2453,7 +2465,7 @@ static void show_reception_log(GtkWidget *widget, gpointer data) {
     GDateTime *now=g_date_time_new_now_utc();
     char *timestamp=g_date_time_format(now,"%Y-%m-%dT%H:%M:%S.%fZ");
     char *row[LOG_COLUMNS+1]={timestamp,frequency,service,provider,(char *)standards[a->standard],"",(char *)source,
-        a->standard<2 ? rate : "",a->standard>=2 ? rate : "",(char *)fec,"","","","",NULL};
+        a->standard<2 ? rate : "",a->standard>=2 ? rate : "",(char *)fec,"","","","",pi,ps,NULL};
     show_reception_editor(a,row,-1);
     g_free(timestamp); g_date_time_unref(now);
 }
@@ -2580,7 +2592,7 @@ static void show_logbook(GtkWidget *widget, gpointer data) {
         a->logbook_view=gtk_tree_view_new_with_model(GTK_TREE_MODEL(a->logbook_store));
         g_object_unref(a->logbook_store); /* owned by the view */
         const char *columns[]={"Time (UTC)","Frequency (Hz)","Service name","Provider name","Mode","TII","Source",
-            "SR (baud)","BW (Hz)","FEC","ATV points","ATV direction","My Callsign","My Locator"};
+            "SR (baud)","BW (Hz)","FEC","ATV points","ATV direction","My Callsign","My Locator","RDS PI","RDS PS"};
         for (int i=0;i<LOG_COLUMNS;++i) {
             GtkCellRenderer *cell=gtk_cell_renderer_text_new();
             GtkTreeViewColumn *column=gtk_tree_view_column_new_with_attributes(columns[i],cell,"text",i,NULL);
@@ -5754,7 +5766,7 @@ static void gui(App *a, gboolean start_usb) {
     a->reception_button=gtk_button_new_with_label("Log");
     gtk_widget_set_name(a->reception_button,"spectrum-log");
     gtk_box_pack_start(GTK_BOX(a->iq_view.filter_controls),a->reception_button,FALSE,FALSE,0);
-    gtk_widget_set_tooltip_text(a->reception_button,"Add the current digital service and provider to the reception log");
+    gtk_widget_set_tooltip_text(a->reception_button,"Log the current reception, including PI and PS for WBFM");
     g_signal_connect(a->reception_button,"clicked",G_CALLBACK(show_reception_log),a);
     gtk_widget_set_hexpand(view, TRUE); gtk_widget_set_vexpand(view, TRUE);
     gtk_grid_attach(GTK_GRID(a->dashboard), view, 0, 0, 1, 1);
@@ -5831,6 +5843,20 @@ static void gui(App *a, gboolean start_usb) {
         gtk_label_set_max_width_chars(GTK_LABEL(value),22);
         gtk_grid_attach(GTK_GRID(radio),value,1,i+1,1,1);
     }
+    GtkWidget *strength=gtk_label_new("Signal strength");
+    gtk_label_set_xalign(GTK_LABEL(strength),0);
+    gtk_grid_attach(GTK_GRID(radio),strength,0,4,1,1);
+    a->decoder_view.wbfm_signal=gtk_label_new("—");
+    gtk_label_set_xalign(GTK_LABEL(a->decoder_view.wbfm_signal),0);
+    gtk_widget_set_tooltip_text(a->decoder_view.wbfm_signal,"Mean received channel power relative to SDR full scale, averaged over 100 ms");
+    gtk_grid_attach(GTK_GRID(radio),a->decoder_view.wbfm_signal,1,4,1,1);
+    GtkWidget *snr_caption=gtk_label_new("SNR (est.)");
+    gtk_label_set_xalign(GTK_LABEL(snr_caption),0);
+    gtk_grid_attach(GTK_GRID(radio),snr_caption,0,5,1,1);
+    a->decoder_view.wbfm_snr=gtk_label_new("—");
+    gtk_label_set_xalign(GTK_LABEL(a->decoder_view.wbfm_snr),0);
+    gtk_widget_set_tooltip_text(a->decoder_view.wbfm_snr,"Estimated RF signal-to-noise ratio in the received FM channel. Multipath, interference and narrow filters affect this estimate.");
+    gtk_grid_attach(GTK_GRID(radio),a->decoder_view.wbfm_snr,1,5,1,1);
     gtk_stack_add_named(GTK_STACK(a->analog_service.stack),radio,"wbfm");
     decoder_view_tick(&a->decoder_view,FALSE,"WBFM");
     gtk_box_pack_start(GTK_BOX(service_column),a->decoder_view.service_frame,FALSE,FALSE,0);

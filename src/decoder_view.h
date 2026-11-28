@@ -12,7 +12,7 @@ typedef struct {
     int fd, port;
     gint64 status_time, points_time, buffer_time;
     gboolean active, hardware_ts;
-    GtkWidget *stereo_lamp,*rds_lamp,*rds_fields[3];
+    GtkWidget *wbfm_signal,*wbfm_snr,*stereo_lamp,*rds_lamp,*rds_fields[3];
     uint32_t wbfm_generation;
     DecoderWbfm wbfm_report;
     gint64 wbfm_report_time,wbfm_pi_unix;

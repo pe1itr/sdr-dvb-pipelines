@@ -4,6 +4,7 @@ import cmath
 import configparser
 import math
 import os
+import random
 from pathlib import Path
 import struct
 import socket
@@ -63,6 +64,56 @@ class BroadcastRadioTests(unittest.TestCase):
                 if not transitions or transitions[-1] != stereo:
                     transitions.append(stereo)
             self.assertEqual(transitions, states)
+
+    def test_channel_strength_after_retune(self):
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.setblocking(False)
+            # A complex carrier with constant magnitude at a quarter of the input rate.
+            def carrier(amplitude):
+                return struct.pack("<8h", amplitude, 0, 0, amplitude, -amplitude, 0, 0, -amplitude) * 36000
+            first, second = carrier(16384), carrier(4096)
+            Path(directory, "tuned").write_text(f"1 88600000 {len(first)}\n")
+            env = dict(os.environ, SDL_AUDIODRIVER="dummy", LINRAD_DECODER_MONITOR_PORT=str(sock.getsockname()[1]))
+            subprocess.run([WORKER, "--decoder-worker=wbfm", "240000", "s16", "50", directory],
+                           input=first+second, env=env, check=True, timeout=10)
+            seen = set()
+            while True:
+                try:
+                    packet = sock.recv(256)
+                except BlockingIOError:
+                    break
+                generation, = struct.unpack_from("=I", packet, 12)
+                level, = struct.unpack_from("=f", packet, len(packet)-8)
+                self.assertAlmostEqual(level, [-6.02, -18.06][generation], delta=.1)
+                seen.add(generation)
+            self.assertEqual(seen, {0, 1})
+
+    def test_in_channel_snr(self):
+        rng = random.Random(9581)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.setblocking(False)
+            env = dict(os.environ, SDL_AUDIODRIVER="dummy", LINRAD_DECODER_MONITOR_PORT=str(sock.getsockname()[1]))
+            for target in (6, 18):
+                # Rotate a constant-amplitude carrier and add independent Gaussian I/Q noise.
+                sigma = 8000 / math.sqrt(2 * 10**(target/10))
+                iq = array("h")
+                for k in range(96000):
+                    phase = math.tau*k/24
+                    iq.extend(round(8000*x + rng.gauss(0, sigma)) for x in (math.cos(phase), math.sin(phase)))
+                subprocess.run([WORKER, "--decoder-worker=wbfm", "240000", "s16", "50"],
+                               input=iq.tobytes(), env=env, check=True, timeout=10)
+                levels = []
+                while True:
+                    try:
+                        levels.append(struct.unpack_from("=f", sock.recv(256)[-4:])[0])
+                    except BlockingIOError:
+                        break
+                self.assertGreaterEqual(len(levels), 3)
+                # The resampler removes part of the broadband input noise.
+                for level in levels:
+                    self.assertAlmostEqual(level, target, delta=1.5)
 
     def test_rds_tuning_boundary(self):
         def radio(pi):
