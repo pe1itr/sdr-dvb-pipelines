@@ -135,7 +135,7 @@ def main():
         copy(archive, Path("source") / archive.name)
     for name in ["LICENSE", "NOTICE"]:
         copy(ROOT / name, name)
-    for name in ["credits.md", "windows.md"]:
+    for name in ["credits.md", "windows.md", "usage.md"]:
         copy(ROOT / "docs" / name, Path("docs") / name)
     for path in (ROOT / "docs/licenses").glob("*"):
         copy(path, Path("docs/licenses") / path.name)
@@ -181,6 +181,7 @@ def main():
         "WSL, MSYS2 en een compiler zijn niet nodig. DLL's en plugins moeten bij de EXE blijven.\n"
         "Kies Input, Mode en Start SDR. W bewaart instellingen in linrad-dvb.ini.\n"
         "De eerste start maakt linrad-dvb.ini uit het voorbeeld; updates behouden een bestaande INI.\n"
+        "Zie docs/usage.md voor de bediening, waaronder WBFM en Splatterkiller.\n"
         "Zie docs/windows.md voor drivers, beperkingen en teststatus.\n")
     print(f"Verified {len(checked)} PE files; runtime staged in {stage}")
     if args.stage_only:

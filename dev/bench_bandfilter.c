@@ -1,5 +1,5 @@
 /* Build with the same flags as the production helper:
- * cc -O2 -Isrc dev/bench_bandfilter.c src/iq_bandfilter.c -lfftw3f -lm -o /tmp/bench-bandfilter
+ * cc -O2 -Isrc dev/bench_bandfilter.c src/iq_bandfilter.c src/wbfm_splatter.c -lfftw3f -lm -o /tmp/bench-bandfilter
  * Usage: /tmp/bench-bandfilter [rate [bandwidth [seconds [u8]]]]
  * Measures filtering only, without SDR, decoder or pipe overhead. */
 #define _POSIX_C_SOURCE 200809L

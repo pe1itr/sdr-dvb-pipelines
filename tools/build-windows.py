@@ -59,9 +59,9 @@ def main():
     gui_sources += [f"components/tsscatterfix/src/{name}.c" for name in ["recovery", "media", "rank_model", "psi", "ts_packet"]]
     programs = {
         "linrad_dvb": gui_sources,
-        "linrad_udp_to_stdout": [f"src/{s}.c" for s in ["linrad_udp_to_stdout", "iq_bandfilter", "iq_monitor", "usb_tap", "iq_record", "iq_output"]],
-        "iq_file_to_stdout": [f"src/{s}.c" for s in ["iq_file_to_stdout", "iq_file", "iq_bandfilter", "iq_monitor", "usb_tap"]],
-        "sdr_to_stdout": [f"src/{s}.c" for s in ["sdr_to_stdout", "afedri", "lime_rx", "pluto_rx", "iq_output", "iq_record", "iq_bandfilter", "iq_monitor", "usb_tap"]] + ["src/win32/funcube.c"],
+        "linrad_udp_to_stdout": [f"src/{s}.c" for s in ["linrad_udp_to_stdout", "iq_bandfilter", "wbfm_splatter", "iq_monitor", "usb_tap", "iq_record", "iq_output"]],
+        "iq_file_to_stdout": [f"src/{s}.c" for s in ["iq_file_to_stdout", "iq_file", "iq_bandfilter", "wbfm_splatter", "iq_monitor", "usb_tap"]],
+        "sdr_to_stdout": [f"src/{s}.c" for s in ["sdr_to_stdout", "afedri", "lime_rx", "pluto_rx", "iq_output", "iq_record", "iq_bandfilter", "wbfm_splatter", "iq_monitor", "usb_tap"]] + ["src/win32/funcube.c"],
         "ldpc_tool": ["third_party/ldpc/ldpc_tool.cc", "third_party/ldpc/tables_handler.cc"],
     }
     for program in ("iq_file_to_stdout", "linrad_udp_to_stdout", "sdr_to_stdout"):

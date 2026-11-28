@@ -3167,6 +3167,35 @@ static gboolean exercise_fmatv(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean exercise_splatter_button(gpointer data) {
+    App *a=data;
+    g_assert_false(gtk_widget_get_visible(a->wbfm_splatter_button));
+    a->standard=STANDARD_WBFM;
+    const char *source=sources[a->source];
+    g_key_file_set_double(a->config,source,"sample_rate",240000);
+    scatter_refresh(a);
+    g_assert_true(gtk_widget_get_visible(a->wbfm_splatter_button));
+    g_assert_false(gtk_widget_is_sensitive(a->wbfm_splatter_button));
+    g_key_file_set_double(a->config,source,"sample_rate",600000);
+    scatter_refresh(a);
+    GList *bar=gtk_container_get_children(GTK_CONTAINER(a->iq_view.filter_controls));
+    g_assert_true(bar->data==a->filter_box && bar->next->data==a->wbfm_splatter_button);
+    g_list_free(bar);
+    g_assert_true(gtk_widget_is_sensitive(a->wbfm_splatter_button));
+    int fd=g_file_open_tmp("linrad-test-toggle-XXXXXX",&a->wbfm_splatter_control,NULL);
+    g_assert_cmpint(fd,>=,0); close(fd);
+    for (int i=0;i<2;i++) {
+        gtk_button_clicked(GTK_BUTTON(a->wbfm_splatter_button));
+        char *value=NULL;
+        g_assert_true(g_file_get_contents(a->wbfm_splatter_control,&value,NULL,NULL));
+        g_assert_cmpstr(value,==,i ? "0" : "1"); g_free(value);
+        g_assert_cmpint(g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL),==,!i);
+    }
+    g_unlink(a->wbfm_splatter_control); g_clear_pointer(&a->wbfm_splatter_control,g_free);
+    gtk_main_quit();
+    return G_SOURCE_REMOVE;
+}
+
 int main(int argc, char **argv) {
     if (argc>1 && !strcmp(argv[1],"--test-bonding")) {gtk_init(&argc,&argv);exercise_bonding();return 0;}
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=bonding")) return dvbt_bonding_main(argc-1,argv+1);
@@ -3176,11 +3205,12 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--decoder-worker=dvbt"))
         return dvbt_backend_main(argc-1, argv+1);
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=fmatv")) return fmatv_worker(argc-1,argv+1);
+    gboolean splatter_test=argc==3 && !strcmp(argv[1],"--test-splatter");
     gboolean fmatv_test=argc==3 && !strcmp(argv[1],"--test-fmatv");
     gboolean preset_test=argc==3 && !strcmp(argv[1],"--test-presets");
     gboolean moon_test=argc==3 && !strcmp(argv[1],"--test-moon");
     gboolean network_test=argc==3 && !strcmp(argv[1],"--test-network-info");
-    if (fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
+    if (splatter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
     g_assert_cmpint(argc, ==, 2);
     App a = {.sr = 125000, .tune_fd = -1};
     a.config = g_key_file_new();
@@ -3188,7 +3218,7 @@ int main(int argc, char **argv) {
     a.directory = g_path_get_dirname(a.config_path);
     g_assert_true(g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL));
     signal(SIGPIPE, SIG_IGN);
-    g_timeout_add(fmatv_test ? 50 : 150, fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
+    g_timeout_add(fmatv_test ? 50 : 150, splatter_test ? exercise_splatter_button : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
     gui(&a,FALSE);
     g_assert_false(a.running);
     g_assert_cmpint(a.exit_code, ==, 0);

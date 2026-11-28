@@ -614,6 +614,7 @@ int main(int argc, char **argv) {
             !rx_bandwidth_fits(source,rate,shift.offset,fmax(channel_bandwidth,bandwidth)))) {
             fprintf(stderr,"[moon] Cannot track within the selected SDR bandwidth\n"); goto done;
         }
+        iq_bandfilter_capture(filter,source,shift.offset);
         if (shifted) {
             /* Raw spectrum/audio/recording are tapped above. Preserve float
              * headroom through mixing + filtering; quantize only at output. */

@@ -1,3 +1,4 @@
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -7,9 +8,9 @@ PROBE = Path(__file__).resolve().parents[1] / 'build/iq_shift_probe'
 
 
 class ShiftTests(unittest.TestCase):
-    def run_shift(self, iq, offset, width=0, block=2048, rate=192000, u8=False):
+    def run_shift(self, iq, offset, width=0, block=2048, rate=192000, u8=False, env=None):
         p = subprocess.run([PROBE, str(rate), str(offset), str(width), str(block), str(int(u8))],
-                           input=iq.tobytes(), capture_output=True, timeout=10)
+                           input=iq.tobytes(), capture_output=True, timeout=10, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(len(p.stdout), iq.nbytes//(2 if u8 else 1))
         return np.frombuffer(p.stdout, 'u1' if u8 else '<i2').reshape(-1, 2)
@@ -21,6 +22,25 @@ class ShiftTests(unittest.TestCase):
     @staticmethod
     def complex(iq):
         return iq[:, 0].astype(float) + 1j*iq[:, 1]
+
+    def test_splatter_only_when_neighbour_fits_capture(self):
+        env = dict(os.environ, LINRAD_WBFM_SPLATTER="1")
+        for rate, offset, spacing, fits in [
+            (384000, 0, 100000, False), (400000, 0, 100000, True),
+            (500000, 80000, 100000, False), (500000, 80000, -100000, True),
+            (500000, -80000, -100000, False), (500000, -80000, 100000, True),
+            (600000, 0, -200000, True), (600000, 0, 200000, True),
+        ]:
+            with self.subTest(rate=rate, offset=offset, spacing=spacing):
+                time = np.arange(rate//10)/rate
+                neighbour = np.exp(2j*np.pi*spacing*time)
+                iq = self.pack((800+12000*neighbour)*np.exp(2j*np.pi*offset*time))
+                output = self.complex(self.run_shift(iq, offset, rate=rate, env=env))
+                amplitude = abs(np.mean((output*np.conj(neighbour))[rate//20:]))
+                if fits:
+                    self.assertLess(amplitude, 300)
+                else:
+                    self.assertAlmostEqual(amplitude, 12000, delta=3)
 
     def test_zero_offset_bit_exact_including_full_scale(self):
         iq = np.random.default_rng(92).integers(-32768, 32768, (20001, 2), dtype=np.int16)

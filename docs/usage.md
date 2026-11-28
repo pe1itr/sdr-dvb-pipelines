@@ -583,6 +583,16 @@ DVB-S, 125 ksym/s, FEC 1/2 een voorlopige instelling.
 Druk in de GUI op **Play file**. Via **Input → File (IQ) → Browse** kun je een
 andere opname kiezen. Bewaar de `.raw.json` naast de bijbehorende `.raw`.
 
+### Splatterkiller voor WBFM-omroepontvangst
+
+**Splatterkiller is bedoeld om een naastgelegen FM-zender te onderdrukken die sterker binnenkomt dan de gewenste zender en daardoor in het luisterkanaal stoort.** Stem in **WBFM** af op de zender die je wilt horen. Klik tijdens het luisteren op **Splatterkiller**, direct naast **BW** in het spectrum. Klik nogmaals om de onderdrukking uit te schakelen en op dezelfde frequentie te vergelijken.
+
+De ontvanger controleert beide kanten van de afgestemde frequentie en kan aan elke kant één sterke buur onderdrukken, ook tegelijk. Luister je bijvoorbeeld op **106,5 MHz**, dan kunnen zowel **106,4 MHz** als **106,6 MHz** storen. Je hoeft geen van beide stoorfrequenties in te stellen.
+
+De SDR moet de stoorzender mét zijn zijbanden ontvangen. Voor buren op **100 kHz afstand** controleert de ontvanger vanaf **400 kS/s**. Voor **200 kHz afstand** geldt **600 kS/s** als minimum. De bruikbare SDR-doorlaatband en een eventuele ontvanger-offset bepalen per kant of er genoeg ruimte is. Als geen buur binnen die band past, is de knop grijs. De onderdrukking gebeurt vóór het met **BW** ingestelde luisterfilter.
+
+Het idee voor deze vorm van splatteronderdrukking komt van **Leif Åsbrink (SM5BSZ)**. Hij introduceerde het in Linrad als experimentele functie. **Rob Hardenberg (PE1ITR)** paste die aanpak toe voor FM-DX met twee gekoppelde Linrad-instanties. De eerste was speciaal gecompileerd en stond afgestemd op de sterke buur, de tweede op de zender die hij wilde horen. De huidige WBFM-ontvanger automatiseert de keuze van de buur aan beide kanten van de luisterfrequentie. [De oorspronkelijke beschrijving van SM5BSZ](https://sm5bsz.com/lir/fm/fmqrm.htm) · [Het FM-DX-experiment van PE1ITR](https://pe1itr.com/fmdx/splatter-killer-for-wideband-fm.htm)
+
 ### USB/FM/FM-DATA-monitor voor bakens, spraak en packet
 
 Naast **Teletekst** staan **USB**, **FM** en **FM-DATA**. Met **U/u**, **F/f**

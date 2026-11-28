@@ -171,6 +171,7 @@ int main(int argc, char **argv) {
             reported_second=sent/r.rate;
             fprintf(stderr,"[iq-file] sample_utc=%.6f\n",utc);
         }
+        iq_bandfilter_capture(r.filter,"file",r.shift.offset);
         if (offset || moon.tx) {
             for (size_t i=0; i<count*2; ++i)
                 shifted[i]=u8 ? ((int)out[i]-128)*256 : (int16_t)(out[2*i] | (out[2*i+1]<<8));

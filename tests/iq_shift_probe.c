@@ -11,6 +11,7 @@ int main(int argc, char **argv) {
     if (iq_shift_init(&shift,rate,offset) || !iq_shift_fits(rate,offset,width)) return 2;
     IQBandFilter *filter=iq_bandfilter_create(rate,width);
     if (!filter) return 2;
+    iq_bandfilter_capture(filter,"file",offset);
     int16_t *iq=malloc(block*4);
     if (!iq) return 1;
     float *work=malloc(block*2*sizeof(float));

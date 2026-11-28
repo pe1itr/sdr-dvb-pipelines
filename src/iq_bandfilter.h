@@ -9,6 +9,7 @@
 typedef struct IQBandFilter IQBandFilter;
 int iq_bandfilter_valid(double rate, double bandwidth);
 IQBandFilter *iq_bandfilter_create(double rate, double bandwidth);
+void iq_bandfilter_capture(IQBandFilter *filter,const char *source,double offset);
 int iq_bandfilter_set(IQBandFilter *filter, double bandwidth);
 void iq_bandfilter_process(IQBandFilter *filter, uint8_t *iq, size_t samples, int u8);
 /* Interleaved float IQ; no quantization or clipping before the final output. */

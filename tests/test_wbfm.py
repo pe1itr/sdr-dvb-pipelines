@@ -43,6 +43,57 @@ def tones(samples, frequency):
 
 
 class BroadcastRadioTests(unittest.TestCase):
+    def test_splatter_killer_adjacent_fm(self):
+        rate = 600000
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            config = configparser.ConfigParser(interpolation=None)
+            config.read(WORKER.parents[1] / "linrad-dvb.example.ini")
+            config["paths"]["iq_file"] = str(WORKER.with_name("iq_file_to_stdout"))
+            recording = folder / "adjacent.iq"
+            config["file"].update(path=str(recording), input_format="s16", format="s16",
+                                  sample_rate=str(rate), header_bytes="0", start_next_minute="false",
+                                  filter_enabled="true", filter_bandwidth="150000")
+            config["wbfm"]["deemphasis_us"] = "0"
+            for sides in [(), (-1,), (1,), (-1, 1)]:
+                # Exactly periodic FM signals. Each neighbour is 19 dB above
+                # the wanted station and has an independent modulation tone.
+                period = bytearray()
+                for n in range(rate // 1000):
+                    angle = math.tau * 1000*n/rate
+                    iq = .045 * cmath.exp(-22j * math.cos(angle))
+                    for side in sides:
+                        tone = 9 if side < 0 else 11
+                        iq += .4 * cmath.exp(1j*(side*100*angle - 65/tone*math.cos(tone*angle)))
+                    period.extend(struct.pack("<hh", round(30000*iq.real), round(30000*iq.imag)))
+                recording.write_bytes(period * 450)
+                quality = []
+                for enabled in (False, True):
+                    config["wbfm"]["splatter_killer"] = str(enabled).lower()
+                    ini = folder / "radio.ini"
+                    with ini.open("w") as stream:
+                        config.write(stream)
+                    pcm = folder / "audio.raw"
+                    env = dict(os.environ, SDL_AUDIODRIVER="disk", SDL_DISKAUDIOFILE=str(pcm),
+                               SDL_DISKAUDIODELAY="21")
+                    subprocess.run([WORKER, "--run", "--status-port", "0", "--standard", "WBFM",
+                                    "--source", "file", "--config", ini], env=env, check=True,
+                                   capture_output=True, timeout=10)
+                    audio = array("f")
+                    audio.frombytes(pcm.read_bytes())
+                    first = next(i for i in range(0, len(audio), 2) if abs(audio[i]) > .01)
+                    segment = audio[first+9600:first+19200]
+                    self.assertEqual(len(segment), 9600)
+                    tone_power = tones(segment, 1000)[0]**2 / 2
+                    total = sum(x*x for x in segment[::2]) / (len(segment)//2)
+                    quality.append(10*math.log10(tone_power/max(1e-12, total-tone_power)))
+                with self.subTest(sides=sides):
+                    if sides:
+                        self.assertGreater(quality[1], quality[0]+10, quality)
+                        self.assertGreater(quality[1], 0, quality)
+                    else:
+                        self.assertGreater(min(quality), 35, quality)
+
     def test_stereo_pilot_reports(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as monitor:
             monitor.bind(("127.0.0.1", 0))

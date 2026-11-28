@@ -329,6 +329,7 @@ only where applicable; hover over a control for its tooltip.
 | **Start SDR / Stop SDR** | Start or stop reception. The label changes for Linrad input and IQ-file playback. |
 | **Record IQ** | Start/stop raw sample recording during live reception, with metadata for replay. This is different from saving decoded MPEG-TS through Renderer. |
 | **BW** | Enable/bypass the IQ channel filter. The bracket keys adjust its width; DVB-T2 requires the full 8 MHz channel. |
+| **Splatterkiller** | Based on the experimental Linrad method by Leif Åsbrink (SM5BSZ). In WBFM, toggle suppression of adjacent FM stations received more strongly than the station you are listening to. It checks both sides and keeps the listening frequency fixed. [WBFM operating guide](docs/usage.md#splatterkiller-voor-wbfm-omroepontvangst) |
 | **TSscatterFix** | Enable/disable separate picture reconstruction during DVB reception and show/hide its panel. |
 | **Programs / DAB station list** | Click a DVB programme to switch the embedded player, or a DAB+ station to switch audio. Programs occupies the reconstruction-panel position when TSscatterFix is off. External DVB players select their own programme. |
 | **EIT** | Toggle the programme details window. On HDMI, opening the window also shows the Nu / Straks overlay and its programme progress line. Closing the window hides the overlay. IQ replay uses the recorded sample time. |

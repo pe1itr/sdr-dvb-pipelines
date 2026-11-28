@@ -1,4 +1,6 @@
 #include "iq_bandfilter.h"
+#include "wbfm_splatter.h"
+#include <stdio.h>
 #include <fftw3.h>
 #include <math.h>
 #include <stdlib.h>
@@ -12,6 +14,11 @@
 #define PI 3.14159265358979323846
 struct IQBandFilter {
     double rate, bandwidth;
+    const char *splatter_control;
+    WbfmSplatter *splatter;
+    int next_control;
+    unsigned channels;
+    float *scratch;
     fftwf_complex *time, *freq, *response, *history;
     fftwf_plan forward, inverse;
 };
@@ -21,6 +28,7 @@ int iq_bandfilter_valid(double rate, double bandwidth) {
 }
 void iq_bandfilter_destroy(IQBandFilter *f) {
     if (!f) return;
+    wbfm_splatter_destroy(f->splatter); free(f->scratch);
     if (f->forward) fftwf_destroy_plan(f->forward);
     if (f->inverse) fftwf_destroy_plan(f->inverse);
     fftwf_free(f->time); fftwf_free(f->freq); fftwf_free(f->response); fftwf_free(f->history); free(f);
@@ -53,6 +61,12 @@ IQBandFilter *iq_bandfilter_create(double rate, double bandwidth) {
     IQBandFilter *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
     f->rate = rate;
+    if (rate>=400000) f->splatter_control=getenv("LINRAD_WBFM_SPLATTER");
+    if (f->splatter_control) {
+        iq_bandfilter_capture(f,"file",0);
+        f->scratch=malloc(2*BLOCK*sizeof(float));
+        if (!f->scratch) goto fail;
+    }
     f->time = fftwf_alloc_complex(NFFT); f->freq = fftwf_alloc_complex(NFFT);
     f->response = fftwf_alloc_complex(NFFT); f->history = fftwf_alloc_complex(HISTORY);
     if (!f->time || !f->freq || !f->response || !f->history) goto fail;
@@ -94,15 +108,15 @@ static void unpack(float *out, const uint8_t *in, size_t count, int u8, int floa
         out[i]=(float)v;
     }
 }
-static void pack(uint8_t *out, const float *in, size_t count, int u8, int floats) {
+static void pack(uint8_t *out, const float *in, size_t count, int u8, int floats, float gain) {
     if (floats) {
         float *values=(float *)out;
-        for (size_t i=0;i<count;++i) values[i]=in[i]/NFFT;
+        for (size_t i=0;i<count;++i) values[i]=in[i]*gain;
         return;
     }
     size_t i=0;
 #if defined(__SSE2__)
-    const __m128 scale=_mm_set1_ps(1.0f/NFFT);
+    const __m128 scale=_mm_set1_ps(gain);
     const __m128 low=_mm_set1_ps(u8 ? -128 : -32768), high=_mm_set1_ps(u8 ? 127 : 32767);
     for (;i+8<=count;i+=8) {
         __m128 a=_mm_mul_ps(_mm_loadu_ps(in+i),scale);
@@ -120,13 +134,13 @@ static void pack(uint8_t *out, const float *in, size_t count, int u8, int floats
     }
 #endif
     for (;i<count;++i) {
-        float v=in[i]/NFFT;
+        float v=in[i]*gain;
         int value=(int)lrintf(fmaxf(u8 ? -128 : -32768, fminf(u8 ? 127 : 32767,v)));
         if (u8) out[i]=(uint8_t)(value+128);
         else {out[2*i]=(uint16_t)value & 255;out[2*i+1]=(uint16_t)value >> 8;}
     }
 }
-static void process(IQBandFilter *f, uint8_t *iq, size_t samples, int u8, int floats) {
+static void channel_filter(IQBandFilter *f, uint8_t *iq, size_t samples, int u8, int floats) {
     size_t stride = floats ? 2*sizeof(float) : u8 ? 2 : 4;
     if (!f->bandwidth) {
         /* Bypass is bit-exact but must retain raw history for a live enable.
@@ -150,9 +164,44 @@ static void process(IQBandFilter *f, uint8_t *iq, size_t samples, int u8, int fl
                 f->freq[i][1] = re*f->response[i][1]+im*f->response[i][0];
             }
             fftwf_execute(f->inverse);
-            pack(iq,(const float *)(f->time+HISTORY),2*n,u8,floats);
+            pack(iq,(const float *)(f->time+HISTORY),2*n,u8,floats,1.f/NFFT);
         }
         iq += n*stride; samples -= n;
+    }
+}
+
+void iq_bandfilter_capture(IQBandFilter *f,const char *source,double offset) {
+    if (f && f->splatter_control) f->channels=wbfm_splatter_channels(source,f->rate,offset);
+}
+
+/* Only WBFM source processes receive this control. Apply subtraction before
+ * the user-selected IQ bandwidth, including on the frequency-shifted path. */
+static void process(IQBandFilter *f,uint8_t *iq,size_t samples,int u8,int floats) {
+    if (f->splatter_control && f->next_control<=0) {
+        int enabled=0;
+        if (!strcmp(f->splatter_control,"1")) enabled=1;
+        else {
+            FILE *control=fopen(f->splatter_control,"rb");
+            if (control) { enabled=fgetc(control)=='1'; fclose(control); }
+        }
+        if (enabled && !f->splatter) {
+            f->splatter=wbfm_splatter_create(f->rate);
+            if (!f->splatter) fprintf(stderr,"Cannot allocate WBFM splatter killer\n");
+        } else if (!enabled && f->splatter) {
+            wbfm_splatter_destroy(f->splatter); f->splatter=NULL;
+        }
+        f->next_control=(int)(f->rate/10);
+    }
+    if (f->splatter_control) f->next_control-=(int)samples;
+    if (!f->splatter || !f->channels) { channel_filter(f,iq,samples,u8,floats); return; }
+    while (samples) {
+        size_t n=samples<BLOCK ? samples : BLOCK;
+        unpack(f->scratch,iq,2*n,u8,floats);
+        wbfm_splatter_process(f->splatter,f->scratch,n,f->channels);
+        channel_filter(f,(uint8_t *)f->scratch,n,0,1);
+        pack(iq,f->scratch,2*n,u8,floats,1.f);
+        iq+=n*(floats ? 2*sizeof(float) : u8 ? 2 : 4);
+        samples-=n;
     }
 }
 

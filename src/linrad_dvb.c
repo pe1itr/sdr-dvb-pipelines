@@ -44,6 +44,7 @@
 #include "program_view.h"
 #include "usb_receiver.h"
 #include "wbfm.h"
+#include "wbfm_splatter.h"
 #include "srt_output.h"
 #include "reception_log.h"
 #include "dab_view.h"
@@ -110,7 +111,8 @@ typedef struct {
     char *bond_control, *bond_json, *fmatv_control;
     int fmatv_detector;
     GtkWidget *wbfm_controls;
-    char *wbfm_mute;
+    char *wbfm_mute, *wbfm_splatter_control;
+    GtkWidget *wbfm_splatter_button;
     gboolean bond_detected, bond_active, bond_pair;
     double bond_peer_offset;
     DabView dab;
@@ -1208,6 +1210,15 @@ static void scatter_refresh(App *a) {
     if (a->scatter_view.frame) gtk_widget_set_visible(a->scatter_view.frame, use_scatter(a));
     gboolean fmatv = a->standard == STANDARD_FMATV;
     gboolean radio=a->standard==STANDARD_WBFM;
+    if (a->wbfm_splatter_button) {
+        const char *section=sources[a->source];
+        double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
+        gboolean wide=wbfm_splatter_channels(section,rate,receiver_offset(a))!=0;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->wbfm_splatter_button),
+            g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL));
+        gtk_widget_set_sensitive(a->wbfm_splatter_button,wide);
+        gtk_widget_set_visible(a->wbfm_splatter_button,radio);
+    }
     if (a->wbfm_controls) gtk_widget_set_visible(a->wbfm_controls,radio);
     if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),!radio);
     if (a->analog_service.stack)
@@ -1338,6 +1349,7 @@ static void finish_if_stopped(App *a) {
         gtk_widget_set_sensitive(a->renderer_panel, TRUE);
         gtk_widget_set_sensitive(a->frequency_box, a->standard!=4 && (hardware_source(a) || hardware_ts_source(a)));
     }
+    if (a->wbfm_splatter_control) { g_unlink(a->wbfm_splatter_control); g_clear_pointer(&a->wbfm_splatter_control,g_free); }
     if (a->wbfm_mute) { g_unlink(a->wbfm_mute); g_clear_pointer(&a->wbfm_mute,g_free); }
     if (a->fmatv_control) { g_unlink(a->fmatv_control); g_clear_pointer(&a->fmatv_control,g_free); }
     if (a->pending_preset && !a->closing) {
@@ -1558,7 +1570,13 @@ static void start_pipeline(App *a) {
     }
     if (a->standard==STANDARD_WBFM && a->window) {
         GError *error=NULL;
-        int fd=g_file_open_tmp("linrad-wbfm-XXXXXX",&a->wbfm_mute,&error);
+        int fd=g_file_open_tmp("linrad-splatter-XXXXXX",&a->wbfm_splatter_control,&error);
+        if (fd>=0) close(fd);
+        gboolean enabled=g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL);
+        if (fd<0 || !g_file_set_contents(a->wbfm_splatter_control,enabled ? "1" : "0",1,&error)) {
+            status(a,error->message); g_error_free(error); a->exit_code=1; goto pipe_error;
+        }
+        fd=g_file_open_tmp("linrad-wbfm-XXXXXX",&a->wbfm_mute,&error);
         if (fd>=0) close(fd);
         if (fd<0 || !g_file_set_contents(a->wbfm_mute,a->video_view.muted ? "1" : "0",1,&error)) {
             status(a,error->message); g_error_free(error); a->exit_code=1; goto pipe_error;
@@ -1661,6 +1679,13 @@ static void start_pipeline(App *a) {
         if (i==0 && a->source==SOURCE_MT_EXPRESS && tune_pipe[0]>=0)
             env=g_environ_setenv(env,"LINRAD_MT_TUNE_PIPE","1",TRUE);
         env = g_environ_unsetenv(env, "LINRAD_USB_TAP");
+        env = g_environ_unsetenv(env,"LINRAD_WBFM_SPLATTER");
+        if (i==0 && a->standard==STANDARD_WBFM) {
+            if (a->wbfm_splatter_control)
+                env=g_environ_setenv(env,"LINRAD_WBFM_SPLATTER",a->wbfm_splatter_control,TRUE);
+            else if (g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL))
+                env=g_environ_setenv(env,"LINRAD_WBFM_SPLATTER","1",TRUE);
+        }
         env = g_environ_unsetenv(env,"LINRAD_WBFM_MUTE");
         if (i==1 && a->wbfm_mute) env=g_environ_setenv(env,"LINRAD_WBFM_MUTE",a->wbfm_mute,TRUE);
         env = g_environ_unsetenv(env, "LINRAD_FMATV_CONTROL");
@@ -1706,6 +1731,7 @@ static void start_pipeline(App *a) {
     } else if (!a->stopping) status(a, a->source==SOURCE_MT_EXPRESS ? "MT Express · acquiring satellite signal" : knucker_source(a) ? "Knucker running · acquiring DVB-T" : a->source==SOURCE_FILE ? "Playing IQ file in real time" : "Pipeline running - waiting for/receiving IQ");
     return;
 pipe_error:
+    if (a->wbfm_splatter_control) { g_unlink(a->wbfm_splatter_control); g_clear_pointer(&a->wbfm_splatter_control,g_free); }
     if (a->wbfm_mute) { g_unlink(a->wbfm_mute); g_clear_pointer(&a->wbfm_mute,g_free); }
     if (a->fmatv_control) { g_unlink(a->fmatv_control); g_clear_pointer(&a->fmatv_control,g_free); }
     if (dab_pipe[0]>=0) close(dab_pipe[0]);
@@ -5319,6 +5345,20 @@ static gboolean mode_separator(GtkTreeModel *model,GtkTreeIter *iter,gpointer da
     return separator;
 }
 
+static void splatter_toggled(GtkToggleButton *button,gpointer data) {
+    App *a=data;
+    gboolean enabled=gtk_toggle_button_get_active(button);
+    gboolean previous=g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL);
+    if (enabled==previous) return;
+    if (a->wbfm_splatter_control &&
+        !g_file_set_contents(a->wbfm_splatter_control,enabled ? "1" : "0",1,NULL)) {
+        gtk_toggle_button_set_active(button,previous);
+        status(a,"Could not update WBFM splatter killer");
+        return;
+    }
+    g_key_file_set_boolean(a->config,"wbfm","splatter_killer",enabled);
+}
+
 static void deemphasis_changed(GtkComboBox *box,gpointer data) {
     App *a=data;
     int index=gtk_combo_box_get_active(box);
@@ -5727,6 +5767,15 @@ static void gui(App *a, gboolean start_usb) {
     gtk_widget_add_events(a->iq_view.area,GDK_BUTTON_PRESS_MASK);
     g_signal_connect(a->iq_view.area,"button-press-event",G_CALLBACK(usb_spectrum_clicked),a);
     a->filter_box = a->iq_view.filter_toggle;
+    a->wbfm_splatter_button=gtk_toggle_button_new_with_label("Splatterkiller");
+    gtk_widget_set_name(a->wbfm_splatter_button,"spectrum-splatter");
+    gtk_widget_set_no_show_all(a->wbfm_splatter_button,TRUE);
+    gtk_widget_set_tooltip_text(a->wbfm_splatter_button,
+        "Automatically cancel strong FM neighbours on either side. Requires at least 400 kS/s for ±100 kHz or 600 kS/s for ±200 kHz. Each neighbour must fit inside the usable SDR passband.");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->wbfm_splatter_button),
+        g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL));
+    g_signal_connect(a->wbfm_splatter_button,"toggled",G_CALLBACK(splatter_toggled),a);
+    gtk_box_pack_start(GTK_BOX(a->iq_view.filter_controls),a->wbfm_splatter_button,FALSE,FALSE,0);
     a->scatter_box = gtk_toggle_button_new_with_label("TSscatterFix");
     gtk_widget_set_name(a->scatter_box,"spectrum-scatter");
     atk_object_set_name(gtk_widget_get_accessible(a->scatter_box),"TSscatterFix on/off");

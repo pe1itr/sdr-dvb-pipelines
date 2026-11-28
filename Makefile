@@ -119,7 +119,7 @@ GUI_SOURCES += src/status_http.c src/program_view.c src/srt_output.c src/dab_vie
 GUI_HEADERS += src/sdr_rx_status.h src/status_http.h src/program_view.h src/srt_output.h src/dab_view.h components/dab/channels.h components/dab/country.h
 GUI_HEADERS += src/decoder_margin.h src/hackrf_gain.h
 GUI_HEADERS += src/signal_meter.h components/mt_express/scan.h
-GUI_HEADERS += src/wbfm.h components/rds/rds.h
+GUI_HEADERS += src/wbfm.h src/wbfm_splatter.h src/rx_limits.h components/rds/rds.h
 GUI_SOURCES += components/rds/rds.c src/wbfm.c src/fmatv_view.c components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
 GTK_CFLAGS += $(shell pkg-config --cflags sdl2)
 GTK_LIBS += $(shell pkg-config --libs sdl2)
@@ -167,11 +167,11 @@ $(BUILD_DIR):
 $(BUILD_DIR)/linrad_dvb: src/linrad_dvb.c $(BUILD_DIR)/dab_worker $(GUI_SOURCES) $(GUI_HEADERS) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) src/iq_file.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/gui_theme.h src/iq_view.h src/iq_monitor.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DVBT_CFLAGS) $(SCATTER_CFLAGS) $(GTK_CFLAGS) $(JSON_CFLAGS) $< $(GUI_SOURCES) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) $(SCATTER_LIBS) -o $@ $(LDFLAGS) $(GTK_LIBS) $(JSON_LIBS) $(FILTER_LIBS) -pthread -lm -ldl -lstdc++ $(LDLIBS)
 
-$(BUILD_DIR)/iq_file_to_stdout: src/iq_file_to_stdout.c $(MOON_OBJECTS) src/iq_shift.h src/iq_file.c src/iq_file.h src/iq_bandfilter.c src/iq_bandfilter.h src/iq_monitor.c src/usb_tap.c src/usb_tap.h src/iq_monitor.h src/tune_control.h | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(JSON_CFLAGS) $(FILTER_CFLAGS) $< $(MOON_OBJECTS) src/iq_file.c src/iq_bandfilter.c src/iq_monitor.c src/usb_tap.c -o $@ $(LDFLAGS) $(GLIB_LIBS) $(JSON_LIBS) $(FILTER_LIBS) -pthread -lm $(LDLIBS)
+$(BUILD_DIR)/iq_file_to_stdout: src/iq_file_to_stdout.c $(MOON_OBJECTS) src/iq_shift.h src/iq_file.c src/iq_file.h src/iq_bandfilter.c src/wbfm_splatter.c src/iq_bandfilter.h src/wbfm_splatter.h src/iq_monitor.c src/usb_tap.c src/usb_tap.h src/iq_monitor.h src/tune_control.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(JSON_CFLAGS) $(FILTER_CFLAGS) $< $(MOON_OBJECTS) src/iq_file.c src/iq_bandfilter.c src/wbfm_splatter.c src/iq_monitor.c src/usb_tap.c -o $@ $(LDFLAGS) $(GLIB_LIBS) $(JSON_LIBS) $(FILTER_LIBS) -pthread -lm $(LDLIBS)
 
-$(BUILD_DIR)/linrad_udp_to_stdout: src/linrad_udp_to_stdout.c $(MOON_OBJECTS) src/iq_monitor.c src/usb_tap.c src/usb_tap.h src/iq_monitor.h src/iq_bandfilter.c src/iq_bandfilter.h src/tune_control.h src/iq_record.c src/iq_record.h src/iq_output.c src/iq_output.h | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(FILTER_CFLAGS) $< $(MOON_OBJECTS) src/iq_bandfilter.c src/iq_monitor.c src/usb_tap.c src/iq_record.c src/iq_output.c -o $@ $(LDFLAGS) $(GLIB_LIBS) $(FILTER_LIBS) -pthread -lm $(LDLIBS)
+$(BUILD_DIR)/linrad_udp_to_stdout: src/linrad_udp_to_stdout.c $(MOON_OBJECTS) src/iq_monitor.c src/usb_tap.c src/usb_tap.h src/iq_monitor.h src/iq_bandfilter.c src/wbfm_splatter.c src/iq_bandfilter.h src/wbfm_splatter.h src/tune_control.h src/iq_record.c src/iq_record.h src/iq_output.c src/iq_output.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(FILTER_CFLAGS) $< $(MOON_OBJECTS) src/iq_bandfilter.c src/wbfm_splatter.c src/iq_monitor.c src/usb_tap.c src/iq_record.c src/iq_output.c -o $@ $(LDFLAGS) $(GLIB_LIBS) $(FILTER_LIBS) -pthread -lm $(LDLIBS)
 
 package: all
 	cp LICENSE $(BUILD_DIR)/LICENSE
@@ -228,8 +228,8 @@ test: test-bearing
 clean:
 	rm -rf $(BUILD_DIR)
 
-SDR_SOURCES := src/sdr_to_stdout.c $(MOON_OBJECTS) src/pluto_rx.c src/funcube.c src/afedri.c src/lime_rx.c src/iq_output.c src/iq_record.c src/iq_bandfilter.c src/iq_monitor.c src/usb_tap.c
-$(BUILD_DIR)/sdr_to_stdout: $(SDR_SOURCES) src/hackrf_gain.h src/sdr_rx_status.h src/pluto_rx.h src/snapshot_file.h src/b210_mixer.h components/dab/channels.h src/rx_limits.h src/afedri.h src/lime_rx.h src/usb_tap.h src/iq_monitor.h src/iq_bandfilter.h src/iq_output.h src/iq_convert.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/tune_control.h src/iq_record.h $(BUILD_DIR)/lime-config | $(BUILD_DIR)
+SDR_SOURCES := src/sdr_to_stdout.c $(MOON_OBJECTS) src/pluto_rx.c src/funcube.c src/afedri.c src/lime_rx.c src/iq_output.c src/iq_record.c src/iq_bandfilter.c src/wbfm_splatter.c src/iq_monitor.c src/usb_tap.c
+$(BUILD_DIR)/sdr_to_stdout: $(SDR_SOURCES) src/hackrf_gain.h src/sdr_rx_status.h src/pluto_rx.h src/snapshot_file.h src/b210_mixer.h components/dab/channels.h src/rx_limits.h src/afedri.h src/lime_rx.h src/usb_tap.h src/iq_monitor.h src/iq_bandfilter.h src/wbfm_splatter.h src/iq_output.h src/iq_convert.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/tune_control.h src/iq_record.h $(BUILD_DIR)/lime-config | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(PLUTO_CFLAGS) $(LIME_CFLAGS) $(FILTER_CFLAGS) $(shell pkg-config --cflags SoapySDR uhd alsa) $(SDR_SOURCES) -pthread -o $@ $(LDFLAGS) $(GLIB_LIBS) $(shell pkg-config --libs SoapySDR uhd alsa) $(PLUTO_LIBS) $(LIME_LIBS) $(FILTER_LIBS) -pthread -lm $(LDLIBS)
 
 $(BUILD_DIR)/test_iq_output: tests/test_iq_output.c src/iq_output.c src/iq_output.h | $(BUILD_DIR)
@@ -284,8 +284,8 @@ test-tune-control: $(BUILD_DIR)/test_tune_control
 
 test: test-tune-control
 
-$(BUILD_DIR)/bandfilter_probe: tests/bandfilter_probe.c src/iq_bandfilter.c src/iq_bandfilter.h src/iq_monitor.c src/iq_monitor.h src/usb_tap.c src/usb_tap.h | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(FILTER_CFLAGS) tests/bandfilter_probe.c src/iq_bandfilter.c src/iq_monitor.c src/usb_tap.c -o $@ $(LDFLAGS) $(FILTER_LIBS) -pthread -lm $(LDLIBS)
+$(BUILD_DIR)/bandfilter_probe: tests/bandfilter_probe.c src/iq_bandfilter.c src/wbfm_splatter.c src/iq_bandfilter.h src/wbfm_splatter.h src/iq_monitor.c src/iq_monitor.h src/usb_tap.c src/usb_tap.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FILTER_CFLAGS) tests/bandfilter_probe.c src/iq_bandfilter.c src/wbfm_splatter.c src/iq_monitor.c src/usb_tap.c -o $@ $(LDFLAGS) $(FILTER_LIBS) -pthread -lm $(LDLIBS)
 
 .PHONY: test-bandfilter
 test-bandfilter: $(BUILD_DIR)/bandfilter_probe
@@ -293,8 +293,8 @@ test-bandfilter: $(BUILD_DIR)/bandfilter_probe
 
 test: test-bandfilter
 
-$(BUILD_DIR)/iq_shift_probe: tests/iq_shift_probe.c src/iq_shift.h src/iq_bandfilter.c src/iq_bandfilter.h | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(FILTER_CFLAGS) $< src/iq_bandfilter.c -o $@ $(LDFLAGS) $(FILTER_LIBS) -lm $(LDLIBS)
+$(BUILD_DIR)/iq_shift_probe: tests/iq_shift_probe.c src/iq_shift.h src/iq_bandfilter.c src/wbfm_splatter.c src/iq_bandfilter.h src/wbfm_splatter.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(FILTER_CFLAGS) $< src/iq_bandfilter.c src/wbfm_splatter.c -o $@ $(LDFLAGS) $(FILTER_LIBS) -lm $(LDLIBS)
 
 .PHONY: test-iq-shift
 test-iq-shift: $(BUILD_DIR)/iq_shift_probe

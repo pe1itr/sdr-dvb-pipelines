@@ -263,6 +263,7 @@ int main(int argc, char **argv) {
             }
             for (size_t j=0;j<count*2;++j)
                 moon_iq[j]=u8 ? ((int)output[j]-128)*256 : s16(output+2*j);
+            iq_bandfilter_capture(filter,"linrad",shift.offset);
             iq_shift_process(&shift,moon_iq,count);
             iq_bandfilter_process_float(filter,moon_iq,count);
             iq_shift_pack(moon_iq,output,count,u8);
