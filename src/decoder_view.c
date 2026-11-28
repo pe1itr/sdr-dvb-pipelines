@@ -183,7 +183,9 @@ void decoder_view_stop(DecoderView *v) {
     v->history_next=0;
     memset(&v->queue,0,sizeof(v->queue));
     v->mt_valid=FALSE;
-    v->wbfm_stereo_time=0;
+    v->wbfm_stereo_time=v->wbfm_report_time=v->wbfm_pi_unix=0;
+    v->wbfm_generation=0;
+    v->wbfm_report=(DecoderWbfm){0};
     memset(&v->status,0,sizeof(v->status)); memset(&v->points,0,sizeof(v->points));
 }
 
@@ -247,6 +249,12 @@ static void receive_frames(DecoderView *v) {
             v->history_time[v->history_next]=v->points_time;
             v->history_next=(v->history_next+1)%DECODER_HISTORY_FRAMES;
         } else if (frame.wbfm.type==DECODER_WBFM && n==sizeof(DecoderWbfm)) {
+            if (frame.wbfm.generation!=v->wbfm_generation ||
+                frame.wbfm.sequence<=v->wbfm_report.sequence) continue;
+            if (frame.wbfm.rds.pi!=v->wbfm_report.rds.pi || frame.wbfm.rds.pi_age_ms<200)
+                v->wbfm_pi_unix=(g_get_real_time()-(gint64)frame.wbfm.rds.pi_age_ms*1000)/G_USEC_PER_SEC;
+            v->wbfm_report=frame.wbfm;
+            v->wbfm_report_time=g_get_monotonic_time();
             v->wbfm_stereo_time=frame.wbfm.stereo==1 ? g_get_monotonic_time() : 0;
         } else if (frame.health.type==DECODER_DVBT_HEALTH && n==sizeof(DecoderDvbtHealth)) {
             v->health=frame.health; v->health.outer_state[sizeof(v->health.outer_state)-1]=0;
@@ -302,6 +310,37 @@ static void update_margin(DecoderView *v, gboolean fresh, const char *mode) {
     gtk_widget_set_tooltip_text(v->margin,text);
 }
 
+static void rds_text(GtkWidget *label,const uint8_t *bytes,unsigned length) {
+    char output[64*4+1], *p=output;
+    for (unsigned i=0;i<length;i++) p+=g_unichar_to_utf8(rds_character(bytes[i]),p);
+    *p=0;
+    const char *value=length ? output : "—";
+    if (strcmp(gtk_label_get_text(GTK_LABEL(label)),value)) gtk_label_set_text(GTK_LABEL(label),value);
+}
+
+static void update_rds(DecoderView *v,gboolean active) {
+    const RdsInfo *r=&v->wbfm_report.rds;
+    gboolean fresh=active && r->detected && g_get_monotonic_time()-v->wbfm_report_time<G_USEC_PER_SEC;
+    const char *markup=fresh ? "<span foreground='#36d866'>●</span> RDS" :
+                               "<span foreground='#888888'>●</span> RDS";
+    if (strcmp(gtk_label_get_label(GTK_LABEL(v->rds_lamp)),markup))
+        gtk_label_set_markup(GTK_LABEL(v->rds_lamp),markup);
+    char pi[64]="—";
+    if (active && r->pi) {
+        g_snprintf(pi,sizeof(pi),"%04X",r->pi);
+        if (!fresh || r->pi_age_ms>=500) {
+            GDateTime *when=g_date_time_new_from_unix_utc(v->wbfm_pi_unix);
+            char *time=g_date_time_format(when,"%H:%M:%S UTC");
+            g_snprintf(pi,sizeof(pi),"%04X · %s",r->pi,time);
+            g_free(time); g_date_time_unref(when);
+        }
+    }
+    if (strcmp(gtk_label_get_text(GTK_LABEL(v->rds_fields[0])),pi))
+        gtk_label_set_text(GTK_LABEL(v->rds_fields[0]),pi);
+    rds_text(v->rds_fields[1],r->ps,active ? MIN(r->ps_length,sizeof(r->ps)) : 0);
+    rds_text(v->rds_fields[2],r->rt,active ? MIN(r->rt_length,sizeof(r->rt)) : 0);
+}
+
 void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     v->active=active;
     receive_frames(v);
@@ -310,6 +349,7 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
             g_get_monotonic_time()-v->wbfm_stereo_time<G_USEC_PER_SEC;
         const char *markup=stereo ? "<span foreground='#36d866'>●</span> Stereo" :
                                     "<span foreground='#888888'>●</span> Stereo";
+        if (v->rds_lamp) update_rds(v,active);
         if (v->stereo_lamp && strcmp(gtk_label_get_label(GTK_LABEL(v->stereo_lamp)),markup))
             gtk_label_set_markup(GTK_LABEL(v->stereo_lamp),markup);
         return;

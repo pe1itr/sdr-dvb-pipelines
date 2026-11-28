@@ -1,6 +1,7 @@
 #ifndef DECODER_MONITOR_H
 #define DECODER_MONITOR_H
 #include <stdint.h>
+#include "../components/rds/rds.h"
 
 /* Private, local IPC between workers and GUI from the same executable/build.
  * Independent of modulation: future backends publish the same two messages.
@@ -36,7 +37,8 @@ typedef struct {
     int8_t bch_flag; /* -1 until DVB-S2 packet delineator lock */
 } DecoderMtStatus;
 typedef struct {
-    uint32_t magic, type, stereo;
+    uint32_t magic, type, stereo, generation, sequence;
+    RdsInfo rds;
 } DecoderWbfm;
 typedef struct {
     uint32_t magic, type, count;

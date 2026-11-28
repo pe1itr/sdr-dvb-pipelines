@@ -17,7 +17,7 @@
 #include <io.h>
 #endif
 
-enum { MPX_RATE=240000, AUDIO_RATE=48000, PERIOD=240, TAPS=193, BLOCK=4096 };
+enum { MPX_RATE=RDS_MPX_RATE, AUDIO_RATE=48000, PERIOD=240, TAPS=193, BLOCK=4096 };
 typedef struct {
     float previous_i,previous_q;
     double pilot_s,pilot_c,filtered_s,filtered_c,dc;
@@ -43,7 +43,7 @@ static void stereo_init(Stereo *s,int emphasis) {
     s->alpha=emphasis ? -expm1(-1e6/(emphasis*AUDIO_RATE)) : 1;
 }
 
-static int decode(Stereo *s,const float *iq,int count,float *pcm) {
+static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds) {
     int out=0;
     for (int n=0;n<count;n++) {
         float i=iq[2*n],q=iq[2*n+1];
@@ -52,6 +52,7 @@ static int decode(Stereo *s,const float *iq,int count,float *pcm) {
         s->previous_i=i; s->previous_q=q;
         s->dc+=.0002*(m-s->dc);
         m-=s->dc;
+        rds_sample(rds,(float)m);
         // Quadrature detection tracks the phase of the 19 kHz pilot. Squaring
         // its phasor gives the phase of the suppressed 38 kHz stereo carrier.
         int phase=s->phase;
@@ -87,7 +88,7 @@ static int decode(Stereo *s,const float *iq,int count,float *pcm) {
 }
 
 int wbfm_worker(int argc,char **argv) {
-    if (argc!=4) return 2;
+    if (argc!=4 && argc!=5) return 2;
     int rate=atoi(argv[1]),emphasis=atoi(argv[3]);
     gboolean u8=!strcmp(argv[2],"u8");
     if (rate<WBFM_MIN_RATE || rate>WBFM_MAX_RATE || (!u8 && strcmp(argv[2],"s16")) ||
@@ -118,28 +119,66 @@ int wbfm_worker(int argc,char **argv) {
         .sin_port=htons(port)};
     int monitor=port>0 && port<=65535 ? socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0) : -1;
     DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM};
+    RdsDecoder *rds=rds_create();
+    if (!rds) error=-1;
+    char *tuned=argc==5 ? g_build_filename(argv[4],"tuned",NULL) : NULL;
+    uint64_t consumed=0,boundary=0;
+    unsigned requested=0;
+    gint64 check_tune=0;
     int measured_frames=0;
     while (!error) {
         int bytes=u8 ? 2 : 4;
         size_t n=fread(raw,1,BLOCK*bytes,stdin);
         if (ferror(stdin) || n%bytes) { error=-1; break; }
+        size_t skip=0;
+        gint64 now=g_get_monotonic_time();
+        if (tuned && now>=check_tune) {
+            char *ack=NULL;
+            if (g_file_get_contents(tuned,&ack,NULL,NULL)) {
+                unsigned gen;
+                unsigned long long offset;
+                if (sscanf(ack,"%u %*f %llu",&gen,&offset)==2 && gen>requested) {
+                    requested=gen; boundary=offset;
+                }
+                g_free(ack);
+            }
+            check_tune=now+25000;
+        }
+        if (requested!=report.generation && consumed+n>=boundary) {
+            // Queued pre-tune IQ is tagged with the old generation. Start the
+            // resampler and decoder with only samples beyond the source ack.
+            if (boundary>consumed) skip=boundary-consumed;
+            src_reset(filter);
+            memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis);
+            rds_reset(rds); measured_frames=0;
+            report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested};
+        }
+        consumed+=n;
+        n-=skip;
+        const unsigned char *data=raw+skip;
         for (size_t k=0;k<2*n/bytes;k++)
-            input[k]=u8 ? (raw[k]-127.5f)/128.f :
-                (int16_t)(raw[2*k] | raw[2*k+1]<<8)/32768.f;
+            input[k]=u8 ? (data[k]-127.5f)/128.f :
+                (int16_t)(data[2*k] | data[2*k+1]<<8)/32768.f;
         SRC_DATA block={.data_in=input,.input_frames=(long)n/bytes,.data_out=iq,
             .output_frames=BLOCK,.src_ratio=(double)MPX_RATE/rate,.end_of_input=feof(stdin)};
         do {
             error=src_process(filter,&block);
             if (error) break;
-            int samples=decode(&stereo,iq,block.output_frames_gen,pcm);
+            int samples=decode(&stereo,iq,block.output_frames_gen,pcm,rds);
             measured_frames+=samples/2;
-            if (measured_frames>=AUDIO_RATE/10) {
+            uint16_t previous_pi=report.rds.pi;
+            uint8_t detected=report.rds.detected;
+            rds_snapshot(rds,&report.rds);
+            gboolean heartbeat=measured_frames>=AUDIO_RATE/10;
+            if (heartbeat) {
                 // Average the decoder's stereo blend, with hysteresis for weak pilots.
                 report.stereo=stereo.blend_sum>measured_frames*(report.stereo ? .25 : .75);
-                if (monitor>=0) sendto(monitor,&report,sizeof(report),0,
-                    (struct sockaddr *)&destination,sizeof(destination));
                 stereo.blend_sum=0;
                 measured_frames=0;
+            }
+            if (monitor>=0 && (heartbeat || report.rds.pi!=previous_pi || report.rds.detected!=detected)) {
+                report.sequence++;
+                sendto(monitor,&report,sizeof(report),0,(struct sockaddr *)&destination,sizeof(destination));
             }
             gint64 now=g_get_monotonic_time();
             if (mute_file && now>=next_check) {
@@ -164,6 +203,7 @@ int wbfm_worker(int argc,char **argv) {
         if (!playing) SDL_PauseAudioDevice(device,0);
         while (SDL_GetQueuedAudioSize(device)) SDL_Delay(5);
     }
+    rds_destroy(rds); g_free(tuned);
     if (monitor>=0) close(monitor);
     if (filter) src_delete(filter);
     SDL_CloseAudioDevice(device);

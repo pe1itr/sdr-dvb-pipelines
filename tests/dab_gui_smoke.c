@@ -312,7 +312,23 @@ static gboolean exercise_dab(gpointer data) {
     a->decoder_view.wbfm_stereo_time-=2*G_USEC_PER_SEC;
     decoder_view_tick(&a->decoder_view,TRUE,"WBFM");
     g_assert_nonnull(strstr(gtk_label_get_label(lamp),"#888888"));
+    DecoderView *v=&a->decoder_view;
+    v->wbfm_report_time=g_get_monotonic_time();
+    v->wbfm_pi_unix=g_get_real_time()/G_USEC_PER_SEC;
+    v->wbfm_report.rds=(RdsInfo){.detected=1,.pi=0x0823,.ps_length=8,.rt_length=4,
+        .ps={'D','X'},.rt={'C','a','f',0x82}};
+    decoder_view_tick(v,TRUE,"WBFM");
+    g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(v->rds_lamp)),"#36d866"));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[0])),==,"0823");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[1])),==,"DX······");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[2])),==,"Café");
+    v->wbfm_report.rds.detected=0;
+    decoder_view_tick(v,TRUE,"WBFM");
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[0])),"UTC"));
+    g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(v->rds_lamp)),"#888888"));
+    decoder_view_stop(v);
     decoder_view_tick(&a->decoder_view,FALSE,"WBFM");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[0])),==,"—");
     show_mode(NULL,a);
     g_assert_true(gtk_widget_get_visible(a->wbfm_controls));
     g_assert_false(gtk_widget_get_visible(a->video_frame));

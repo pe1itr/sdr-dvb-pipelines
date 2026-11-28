@@ -627,8 +627,11 @@ static void clear_stages(App *a) {
     a->stage_count = 0;
 }
 
+static gboolean wbfm_live_tuning(App *a) {
+    return a->standard==STANDARD_WBFM && a->window && hardware_source(a);
+}
 static void build_iq_stages(App *a) {
-    if (a->standard==4) {
+    if (a->standard==4 || wbfm_live_tuning(a)) {
         if (!a->dab.directory) {
             a->dab.directory=g_dir_make_tmp("linrad-dab-XXXXXX",NULL);
             if (!a->dab.directory) fatal("Cannot create private DAB state directory");
@@ -680,7 +683,7 @@ static void build_iq_stages(App *a) {
             char *mode=setting(a,"hackrf","rf_amp");
             add(s,"--hackrf-amp"); add(s,mode); g_free(mode);
         }
-        if (a->standard==4) {add(s,"--dab-state-dir");add(s,a->dab.directory);}
+        if (a->standard==4 || wbfm_live_tuning(a)) {add(s,"--dab-state-dir");add(s,a->dab.directory);}
         if (a->window) add(s, "--control-stdin");
         add(s, "--format"); add(s, format);
         add_number(s, "--sample-rate", sample_rate);
@@ -733,6 +736,7 @@ static void build_iq_stages(App *a) {
             add(s,"--decoder-worker=wbfm"); add_number(s,NULL,sample_rate);
             add(s,format);
             add_number(s,NULL,g_key_file_get_integer(a->config,"wbfm","deemphasis_us",NULL));
+            if (wbfm_live_tuning(a)) add(s,a->dab.directory);
         } else {
             add(s,"--decoder-worker=fmatv"); add_number(s,NULL,sample_rate);
             add_number(s,NULL,fmatv_bandwidth(a)); add(s,format); add(s,filter_section);
@@ -1464,6 +1468,12 @@ static void start_pipeline(App *a) {
         close(fd);g_unlink(a->bond_control);
     }
     build_pipeline(a); a->exit_code = 0;
+    if (wbfm_live_tuning(a)) {
+        char *ack=g_build_filename(a->dab.directory,"tuned",NULL);
+        int failed=g_unlink(ack)<0 && errno!=ENOENT;
+        g_free(ack);
+        if (failed) { a->exit_code=1; status(a,"Cannot clear WBFM tuning acknowledgement"); return; }
+    }
     if (a->standard==4) {dab_view_reset(&a->dab);dab_view_mute(&a->dab,a->video_view.muted);}
     if (internal_player(a) && a->renderer == RENDER_EMBEDDED && !a->video_view.area) {
         a->exit_code = 1;
@@ -1906,6 +1916,8 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
     if (a->running) {
         char command[64];
         int length = g_snprintf(command, sizeof(command), "%.0f\n", next);
+        if (a->standard==STANDARD_WBFM)
+            length=g_snprintf(command,sizeof(command),"dab %u %.0f\n",a->decoder_view.wbfm_generation+1,next);
         uint32_t khz=mt ? (uint32_t)(next/1000) : 0;
         const void *payload=command;
         if (mt) { payload=&khz; length=sizeof(khz); }
@@ -1913,6 +1925,13 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
         do { sent = a->tune_fd < 0 ? -1 : write(a->tune_fd, payload, (size_t)length); }
         while (sent < 0 && a->tune_fd >= 0 && errno == EINTR);
         if (sent != length) { status(a, "Tuning command not sent; try again"); return FALSE; }
+        if (a->standard==STANDARD_WBFM) {
+            DecoderView *v=&a->decoder_view;
+            v->wbfm_generation++;
+            v->wbfm_report=(DecoderWbfm){0};
+            v->wbfm_report_time=v->wbfm_stereo_time=0;
+            decoder_view_tick(v,TRUE,"WBFM");
+        }
         if (a->standard==STANDARD_FMATV) {
             g_mutex_lock(&a->video_view.mutex);
             a->video_view.framestack_reset=TRUE;
@@ -5791,10 +5810,28 @@ static void gui(App *a, gboolean start_usb) {
     GtkWidget *stereo_lamp=a->decoder_view.stereo_lamp=gtk_label_new(NULL);
     gtk_label_set_xalign(GTK_LABEL(stereo_lamp),0);
     gtk_label_set_yalign(GTK_LABEL(stereo_lamp),0);
-    gtk_widget_set_margin_start(stereo_lamp,8);
-    gtk_widget_set_margin_top(stereo_lamp,8);
     gtk_widget_set_tooltip_text(stereo_lamp,"Green when the WBFM decoder detects the 19 kHz stereo pilot");
-    gtk_stack_add_named(GTK_STACK(a->analog_service.stack),stereo_lamp,"wbfm");
+    GtkWidget *radio=gtk_grid_new();
+    gtk_container_set_border_width(GTK_CONTAINER(radio),8);
+    gtk_grid_set_column_spacing(GTK_GRID(radio),12);
+    gtk_grid_set_row_spacing(GTK_GRID(radio),6);
+    gtk_grid_attach(GTK_GRID(radio),stereo_lamp,0,0,1,1);
+    a->decoder_view.rds_lamp=gtk_label_new(NULL);
+    gtk_label_set_xalign(GTK_LABEL(a->decoder_view.rds_lamp),0);
+    gtk_grid_attach(GTK_GRID(radio),a->decoder_view.rds_lamp,1,0,1,1);
+    const char *captions[]={"PI","PS","RadioText"};
+    for (unsigned i=0;i<G_N_ELEMENTS(captions);i++) {
+        GtkWidget *caption=gtk_label_new(captions[i]);
+        gtk_label_set_xalign(GTK_LABEL(caption),0);
+        gtk_grid_attach(GTK_GRID(radio),caption,0,i+1,1,1);
+        GtkWidget *value=a->decoder_view.rds_fields[i]=gtk_label_new("—");
+        gtk_label_set_xalign(GTK_LABEL(value),0);
+        gtk_label_set_line_wrap(GTK_LABEL(value),TRUE);
+        gtk_label_set_line_wrap_mode(GTK_LABEL(value),PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(value),22);
+        gtk_grid_attach(GTK_GRID(radio),value,1,i+1,1,1);
+    }
+    gtk_stack_add_named(GTK_STACK(a->analog_service.stack),radio,"wbfm");
     decoder_view_tick(&a->decoder_view,FALSE,"WBFM");
     gtk_box_pack_start(GTK_BOX(service_column),a->decoder_view.service_frame,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(service_column),status_frame,FALSE,FALSE,0);

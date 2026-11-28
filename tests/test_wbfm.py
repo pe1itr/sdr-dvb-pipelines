@@ -58,11 +58,76 @@ class BroadcastRadioTests(unittest.TestCase):
                     packet = monitor.recv(256)
                 except BlockingIOError:
                     break
-                magic, kind, stereo = struct.unpack("=III", packet)
+                magic, kind, stereo = struct.unpack_from("=III", packet)
                 self.assertEqual((magic, kind), (0x4c444d31, 5))
                 if not transitions or transitions[-1] != stereo:
                     transitions.append(stereo)
             self.assertEqual(transitions, states)
+
+    def test_rds_tuning_boundary(self):
+        def radio(pi):
+            # Repeated 0B group with identical PI in A and C-prime.
+            bits = []
+            for data, offset in [(pi, 0xfc), (0x0800, 0x198), (pi, 0x350), (0x4458, 0x1b4)]:
+                word = data << 10
+                for k in range(25, 9, -1):
+                    if word & (1 << k):
+                        word ^= 0x5b9 << (k - 10)
+                value = (data << 10) | (word ^ offset)
+                bits.extend((value >> k) & 1 for k in range(25, -1, -1))
+            output = array("h")
+            phase, sign, previous = 0., 1, -1
+            for n in range(120000):
+                half = n * 2375 // 240000
+                bit = half // 2
+                if bit != previous and bits[bit % len(bits)]:
+                    sign = -sign
+                previous = bit
+                phase += .1 * sign * (1 if half % 2 else -1) * math.sin(math.tau*57002*n/240000)
+                output.extend((round(30000*math.cos(phase)), round(30000*math.sin(phase))))
+            return output.tobytes()
+
+        old, new = radio(0x8203), radio(0xCAFE)
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.setblocking(False)
+            # The ack is visible before queued bytes from the previous tuning have drained.
+            Path(directory, "tuned").write_text(f"1 88600000 {len(old)}\n")
+            env = dict(os.environ, SDL_AUDIODRIVER="dummy",
+                       LINRAD_DECODER_MONITOR_PORT=str(sock.getsockname()[1]))
+            subprocess.run([WORKER,"--decoder-worker=wbfm","240000","s16","50",directory],
+                           input=old+new, check=True, timeout=10, env=env)
+            observed = {0:set(), 1:set()}
+            while True:
+                try:
+                    packet = sock.recv(256)
+                except BlockingIOError:
+                    break
+                magic, kind, stereo, generation, sequence, pi = struct.unpack_from("=IIIIIH",packet)
+                self.assertEqual((magic,kind,stereo), (0x4c444d31,5,0))
+                if pi:
+                    observed[generation].add(pi)
+            self.assertEqual(observed,{0:{0x8203},1:{0xCAFE}})
+
+            # Both transmitters are present at the same RF frequency. The remote
+            # signal briefly dominates the local one without a tuning command.
+            local, distant = array("h"), array("h")
+            local.frombytes(old)
+            distant.frombytes(new)
+            foreground = array("h",(round(.85*a+.12*b) for a,b in zip(local,distant))).tobytes()
+            opening = array("h",(round(.12*a+.85*b) for a,b in zip(local,distant))).tobytes()
+            subprocess.run([WORKER,"--decoder-worker=wbfm","240000","s16","50"],
+                           input=foreground+opening+foreground, check=True, timeout=10, env=env)
+            changes = []
+            while True:
+                try:
+                    packet = sock.recv(256)
+                except BlockingIOError:
+                    break
+                pi, = struct.unpack_from("=H",packet,20)
+                if pi and (not changes or changes[-1]!=pi):
+                    changes.append(pi)
+            self.assertEqual(changes,[0x8203,0xCAFE,0x8203])
 
     def test_stereo_deemphasis_and_mono(self):
         cases = [(0, True, "s16", 960000), (50, True, "u8", 250000),
