@@ -106,7 +106,7 @@ build_package_help() {
         [pkg-config]=pkg-config [rustc]=rustc [cargo]=cargo [gtk+-3.0]=libgtk-3-dev
         [glib-2.0]=libglib2.0-dev [json-c]=libjson-c-dev [fftw3f]=libfftw3-dev
         [SoapySDR]=libsoapysdr-dev [uhd]=libuhd-dev [alsa]=libasound2-dev
-        [samplerate]=libsamplerate0-dev [sdl2]=libsdl2-dev [libvlc]=libvlc-dev [vlc-plugin-base]=vlc-plugin-base [zvbi-0.2]=libzvbi-dev)
+        [samplerate]=libsamplerate0-dev [sdl2]=libsdl2-dev [libvlc]=libvlc-dev [vlc-plugin-base]=vlc [zvbi-0.2]=libzvbi-dev)
     local -A arch=([cc]=gcc [g++]=gcc [pkg-config]=pkgconf [rustc]=rust [cargo]=rust
         [gtk+-3.0]=gtk3 [glib-2.0]=glib2 [fftw3f]=fftw [SoapySDR]=soapysdr [uhd]=libuhd
         [alsa]=alsa-lib [samplerate]=libsamplerate [zvbi-0.2]=zvbi)
@@ -151,7 +151,7 @@ build_package_help() {
 build_install_apt() {
     local -a prefix=() packages=(build-essential pkg-config libgtk-3-dev libglib2.0-dev
         libjson-c-dev libfftw3-dev libsoapysdr-dev libuhd-dev libboost-system-dev
-        libasound2-dev libsamplerate0-dev libsdl2-dev libvlc-dev vlc-plugin-base libavcodec-dev libavformat-dev
+        libasound2-dev libsamplerate0-dev libsdl2-dev libvlc-dev vlc libavcodec-dev libavformat-dev
         libavutil-dev libswscale-dev libzvbi-dev)
     local compiler
     for compiler in "${CC:-cc}" "${CXX:-g++}"; do
@@ -376,6 +376,7 @@ LIBRARIES
     fi
     for program in ffmpeg vlc cvlc ffplay direwolf; do
         if command -v -- "$program" >/dev/null; then report OK "$program: found"
+        elif [[ $program == vlc && $manager == apt ]]; then report WARNING "VLC player missing. Install it with: sudo apt-get install vlc"
         else report WARNING "$program missing; its optional feature is unavailable"; fi
     done
     local drivers driver missing_drivers=0

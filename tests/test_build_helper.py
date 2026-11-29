@@ -142,7 +142,7 @@ class BuildHelperTests(unittest.TestCase):
                     text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn('APT update', result.stdout)
-                self.assertIn('vlc-plugin-base', next(line for line in result.stdout.splitlines() if line.startswith('APT install')))
+                self.assertIn('vlc', next(line for line in result.stdout.splitlines() if line.startswith('APT install')).split())
                 self.assertIn('libzvbi-dev', result.stdout)
                 self.assertIn('libsdl2-dev', result.stdout)
                 self.assertIn('libfftw3-dev', result.stdout)
@@ -156,8 +156,17 @@ class BuildHelperTests(unittest.TestCase):
             text=True, capture_output=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('[ERROR] vlc-plugin-base', result.stdout)
-        self.assertIn('sudo apt install vlc-plugin-base', result.stdout)
+        self.assertIn('sudo apt install vlc', [line.strip() for line in result.stdout.splitlines()])
         self.assertFalse(self.fixture.commands('make'))
+
+    def test_ubuntu_plugins_installed_without_vlc_player(self):
+        (self.fixture.bin / 'vlc').unlink()
+        result = subprocess.run([BASH, '-c',
+            'source "$1"; source() { ID=ubuntu; }; build_main --check',
+            'test', str(ROOT / 'tools/build.sh')], cwd=self.temp.name,
+            env=self.fixture.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('sudo apt-get install vlc', result.stdout)
 
     def test_package_advice(self):
         for distro, command in [('linuxmint ubuntu debian', 'apt install libgtk-3-dev libavformat-dev'),

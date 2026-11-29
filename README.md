@@ -872,8 +872,9 @@ or N2+, use `bash tools/build_odroid_n2.sh --install-deps` for the board setting
 The build helper checks headers and link dependencies before building. For
 FM-ATV it checks SDL2 and single-precision FFTW (`fftw3f`). On Debian, Ubuntu
 and Mint, the helper also checks for `vlc-plugin-base`, which supplies runtime
-plugins for the embedded VLC player. `--install-deps` includes this package
-alongside `libsdl2-dev` and `libfftw3-dev`. With
+plugins for the embedded VLC player. For playback, install the full VLC player
+with `sudo apt-get install vlc`. The helper includes `vlc` when you run
+`--install-deps`. With
 `--check`, missing dependencies are reported with package commands for the
 detected distribution (APT, DNF, Zypper or Pacman). Missing
 optional drivers produce warnings. Select your receiver in **Input**, choose the
