@@ -901,12 +901,11 @@ static void exercise_file_selection(App *a) {
     g_free(path); g_free(metadata);
 }
 
-static gboolean close_about(gpointer data) {
-    gboolean *seen=data;
+static gboolean close_reference(gboolean *seen, const char *title, const char *filename) {
     GList *windows=gtk_window_list_toplevels();
     for (GList *p=windows;p;p=p->next) {
         if (GTK_IS_DIALOG(p->data) && gtk_widget_get_visible(p->data) &&
-            !g_strcmp0(gtk_window_get_title(GTK_WINDOW(p->data)),"About · Linrad DVB")) {
+            !g_strcmp0(gtk_window_get_title(GTK_WINDOW(p->data)),title)) {
             *seen=TRUE;
             GtkAllocation allocation;
             gtk_widget_get_allocation(p->data,&allocation);
@@ -921,7 +920,7 @@ static gboolean close_about(gpointer data) {
                 cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_RGB24,allocation.width,allocation.height);
                 cairo_t *cr=cairo_create(surface);
                 gtk_widget_draw(p->data,cr);
-                char *dir=g_path_get_dirname(screenshot), *path=g_build_filename(dir,"about-smoke.png",NULL);
+                char *dir=g_path_get_dirname(screenshot), *path=g_build_filename(dir,filename,NULL);
                 g_assert_cmpint(cairo_surface_write_to_png(surface,path),==,CAIRO_STATUS_SUCCESS);
                 g_free(dir); g_free(path); cairo_destroy(cr); cairo_surface_destroy(surface);
             }
@@ -933,6 +932,14 @@ static gboolean close_about(gpointer data) {
     }
     g_list_free(windows);
     return G_SOURCE_REMOVE;
+}
+
+static gboolean close_about(gpointer data) {
+    return close_reference(data,"About · Linrad DVB","about-smoke.png");
+}
+
+static gboolean close_help(gpointer data) {
+    return close_reference(data,"Help · Linrad DVB","help-smoke.png");
 }
 
 static void click_menu_button(GtkWidget *button, int x, int y) {
@@ -1073,7 +1080,22 @@ static void exercise_menu_clicks(App *a) {
     show_my_station(NULL,a);
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(a->my_callsign)),==,"PE1ITR/P");
     gtk_dialog_response(GTK_DIALOG(a->my_station_dialog),GTK_RESPONSE_CANCEL);
-    for (unsigned i = 0; i < G_N_ELEMENTS(dialogs) + 1; ++i) {
+    GtkWidget *help_menu=g_list_last(buttons)->data;
+    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(help_menu)),==,"Help");
+    GtkPopover *help_popover=gtk_menu_button_get_popover(GTK_MENU_BUTTON(help_menu));
+    GtkWidget *help_options=gtk_bin_get_child(GTK_BIN(help_popover));
+    GList *help_items=gtk_container_get_children(GTK_CONTAINER(help_options));
+    g_assert_cmpuint(g_list_length(help_items),==,2);
+    for (unsigned i=0;i<2;++i) {
+        gboolean seen=FALSE;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(help_menu),TRUE);
+        g_assert_true(gtk_widget_get_visible(GTK_WIDGET(help_popover)));
+        g_idle_add(i ? close_about : close_help,&seen);
+        gtk_button_clicked(GTK_BUTTON(g_list_nth_data(help_items,i)));
+        g_assert_true(seen);
+    }
+    g_list_free(help_items);
+    for (unsigned i = 0; i < G_N_ELEMENTS(dialogs); ++i) {
         GtkWidget *button = g_list_nth_data(buttons, i);
         for (int lower_edge = 0; lower_edge < 2; ++lower_edge) {
             gtk_window_set_focus(GTK_WINDOW(a->window), a->power_button);
@@ -1081,16 +1103,11 @@ static void exercise_menu_clicks(App *a) {
             GdkWindow *window = gtk_button_get_event_window(GTK_BUTTON(button));
             int x = gdk_window_get_width(window) / 2;
             int y = lower_edge ? gdk_window_get_height(window) - 3 : gdk_window_get_height(window) / 2;
-            gboolean seen = FALSE;
-            if (i == G_N_ELEMENTS(dialogs)) g_idle_add(close_about, &seen);
-            else g_assert_false(gtk_widget_get_visible(dialogs[i]));
+            g_assert_false(gtk_widget_get_visible(dialogs[i]));
             click_menu_button(button, x, y);
-            if (i == G_N_ELEMENTS(dialogs)) g_assert_true(seen);
-            else {
-                g_assert_true(gtk_widget_get_visible(dialogs[i]));
-                gtk_dialog_response(GTK_DIALOG(dialogs[i]), GTK_RESPONSE_CLOSE);
-                g_assert_false(gtk_widget_get_visible(dialogs[i]));
-            }
+            g_assert_true(gtk_widget_get_visible(dialogs[i]));
+            gtk_dialog_response(GTK_DIALOG(dialogs[i]), GTK_RESPONSE_CLOSE);
+            g_assert_false(gtk_widget_get_visible(dialogs[i]));
         }
     }
     g_list_free(buttons);

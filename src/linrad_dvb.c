@@ -4126,54 +4126,7 @@ static void about_link(GtkWidget *box, const char *title, const char *uri) {
     gtk_box_pack_start(GTK_BOX(box),link,FALSE,FALSE,0);
 }
 
-static void show_about(GtkWidget *widget, gpointer data) {
-    (void)widget; App *a = data;
-    GtkWidget *dialog=gtk_dialog_new_with_buttons("About · Linrad DVB",GTK_WINDOW(a->window),
-        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,"Close",GTK_RESPONSE_CLOSE,NULL);
-    /* Keep the longer command/credits reference usable on small screens. */
-    GdkMonitor *monitor=gdk_display_get_monitor_at_window(gtk_widget_get_display(a->window),gtk_widget_get_window(a->window));
-    GdkRectangle work={0,0,1024,768};
-    if (monitor) gdk_monitor_get_workarea(monitor,&work);
-    /* Headless Broadway displays can report an empty work area. */
-    if (work.width<=0) work.width=1024;
-    if (work.height<=0) work.height=768;
-    /* Leave room for the title bar, borders and client-side shadows. */
-    gtk_window_set_default_size(GTK_WINDOW(dialog),MIN(760,work.width*4/5),MIN(720,work.height*4/5));
-    GtkWidget *scroll=gtk_scrolled_window_new(NULL,NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_AUTOMATIC,GTK_POLICY_AUTOMATIC);
-    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),scroll,TRUE,TRUE,0);
-    GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);
-    gtk_container_set_border_width(GTK_CONTAINER(box),12);
-    gtk_container_add(GTK_CONTAINER(scroll),box);
-    about_label(box,"Linrad DVB","about-title");
-    about_label(box,LINRAD_BUILD_SUMMARY LINRAD_COMPILED_TEXT,"about-meta");
-    if (strcmp(LINRAD_GIT_COMMIT,"unknown"))
-        about_link(box,"View source commit on GitHub",
-            "https://github.com/pe1itr/sdr-dvb-pipelines/commit/" LINRAD_GIT_COMMIT);
-    about_label(box,"Linrad DVB is a receiver for digital amateur television under weak-signal "
-        "conditions (DVB-S, DVB-S2 and narrowband DVB-T), supported 8 MHz DVB-T2 broadcasts "
-        "and DAB/DAB+ and WBFM radio. It is developed and maintained by Rob Hardenberg / PE1ITR, "
-        "building on the work of the authors and projects credited in Acknowledgements below.",NULL);
-    about_link(box,"Full credits, source origins and licenses",
-        "https://github.com/pe1itr/sdr-dvb-pipelines/blob/main/docs/credits.md");
-    about_label(box,"The project began as a decoder for Linrad's network IQ output and later "
-        "became a standalone receiver with direct SDR support. Its name acknowledges "
-        "Linrad and its author, Leif Åsbrink / SM5BSZ. Linrad input remains supported.",NULL);
-    about_label(box,"DAB is implemented as a separate receiver component, developed from "
-        "Rob Hardenberg / PE1ITR's own dab-monitor. It provides Band III channel tuning, "
-        "DAB+ audio, station selection, MOT slideshow, constellation and ensemble information, "
-        "country identification and TII reception logging. Normal, weak-signal and aircraft-scatter "
-        "profiles, free-frequency tuning and the B210 fixed-IF / LO-output option are available. "
-        "DAB+ audio requires FAAD2 and an audio output backend.",NULL);
-    about_label(box,"TSscatterFix is a utility that uses machine learning to reconstruct recurring "
-        "elements in static test patterns from fragments of the received "
-        "MPEG-TS stream. It is designed specifically for (D)ATV contests.",NULL);
-    about_label(box,"Copyright (c) 2026 Rob Hardenberg / PE1ITR. "
-        "Linrad DVB is free software under GNU GPL version 3 only (GPL-3.0-only). "
-        "You may use, modify and redistribute it under those terms. "
-        "Provided without warranty. Bundled components retain their own license notices.",NULL);
-    about_link(box,"Project source and documentation","https://github.com/pe1itr/sdr-dvb-pipelines");
-    about_link(box,"GNU General Public License version 3","https://www.gnu.org/licenses/gpl-3.0.html");
+static void populate_help(GtkWidget *box) {
     about_label(box,"Presets: the ten buttons below the constellation load saved receiver settings. "
         "Use Presets in the menu to edit their labels and save current settings to each slot. "
         "Selecting a preset stops reception; click Start SDR to receive. A green button marks "
@@ -4262,6 +4215,38 @@ static void show_about(GtkWidget *widget, gpointer data) {
     about_label(box,"Use --print-pipeline to inspect the configured commands without starting reception. "
         "--run starts reception without the GUI; Ctrl+C stops it. LDPC preferences live in "
         "Mode / [leandvb] in the INI file. Decoder-worker options are for direct IQ-to-TS use.","about-meta");
+}
+
+static void populate_about(GtkWidget *box) {
+    about_label(box,"Linrad DVB","about-title");
+    about_label(box,LINRAD_BUILD_SUMMARY LINRAD_COMPILED_TEXT,"about-meta");
+    if (strcmp(LINRAD_GIT_COMMIT,"unknown"))
+        about_link(box,"View source commit on GitHub",
+            "https://github.com/pe1itr/sdr-dvb-pipelines/commit/" LINRAD_GIT_COMMIT);
+    about_label(box,"Linrad DVB is a receiver for digital amateur television under weak-signal "
+        "conditions (DVB-S, DVB-S2 and narrowband DVB-T), supported 8 MHz DVB-T2 broadcasts "
+        "and DAB/DAB+ and WBFM radio. It is developed and maintained by Rob Hardenberg / PE1ITR, "
+        "building on the work of the authors and projects credited in Acknowledgements below.",NULL);
+    about_link(box,"Full credits, source origins and licenses",
+        "https://github.com/pe1itr/sdr-dvb-pipelines/blob/main/docs/credits.md");
+    about_label(box,"The project began as a decoder for Linrad's network IQ output and later "
+        "became a standalone receiver with direct SDR support. Its name acknowledges "
+        "Linrad and its author, Leif Åsbrink / SM5BSZ. Linrad input remains supported.",NULL);
+    about_label(box,"DAB is implemented as a separate receiver component, developed from "
+        "Rob Hardenberg / PE1ITR's own dab-monitor. It provides Band III channel tuning, "
+        "DAB+ audio, station selection, MOT slideshow, constellation and ensemble information, "
+        "country identification and TII reception logging. Normal, weak-signal and aircraft-scatter "
+        "profiles, free-frequency tuning and the B210 fixed-IF / LO-output option are available. "
+        "DAB+ audio requires FAAD2 and an audio output backend.",NULL);
+    about_label(box,"TSscatterFix is a utility that uses machine learning to reconstruct recurring "
+        "elements in static test patterns from fragments of the received "
+        "MPEG-TS stream. It is designed specifically for (D)ATV contests.",NULL);
+    about_label(box,"Copyright (c) 2026 Rob Hardenberg / PE1ITR. "
+        "Linrad DVB is free software under GNU GPL version 3 only (GPL-3.0-only). "
+        "You may use, modify and redistribute it under those terms. "
+        "Provided without warranty. Bundled components retain their own license notices.",NULL);
+    about_link(box,"Project source and documentation","https://github.com/pe1itr/sdr-dvb-pipelines");
+    about_link(box,"GNU General Public License version 3","https://www.gnu.org/licenses/gpl-3.0.html");
     about_label(box,"Acknowledgements","about-heading");
 #ifdef HAVE_KNUCKER
     about_label(box,"BATC Knucker: Charles G4GUO developed CombiTunerExpress. "
@@ -4304,10 +4289,43 @@ static void show_about(GtkWidget *widget, gpointer data) {
         "third_party/ and components/ (ORIGIN, component READMEs and DVB-T2 UPSTREAM.json). "
         "See LICENSE, NOTICE and docs/credits.md for licensing and acknowledgements. "
         "make package copies the project and bundled decoder/recovery licenses into build/.","about-meta");
+}
+
+static void show_reference(GtkWidget *widget, App *a, const char *title, void (*populate)(GtkWidget *)) {
+    if (widget) {
+        GtkWidget *popover=gtk_widget_get_ancestor(widget,GTK_TYPE_POPOVER);
+        if (popover) gtk_popover_popdown(GTK_POPOVER(popover));
+    }
+    GtkWidget *dialog=gtk_dialog_new_with_buttons(title,GTK_WINDOW(a->window),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,"Close",GTK_RESPONSE_CLOSE,NULL);
+    /* Keep the longer command/credits reference usable on small screens. */
+    GdkMonitor *monitor=gdk_display_get_monitor_at_window(gtk_widget_get_display(a->window),gtk_widget_get_window(a->window));
+    GdkRectangle work={0,0,1024,768};
+    if (monitor) gdk_monitor_get_workarea(monitor,&work);
+    /* Headless Broadway displays can report an empty work area. */
+    if (work.width<=0) work.width=1024;
+    if (work.height<=0) work.height=768;
+    /* Leave room for the title bar, borders and client-side shadows. */
+    gtk_window_set_default_size(GTK_WINDOW(dialog),MIN(760,work.width*4/5),MIN(720,work.height*4/5));
+    GtkWidget *scroll=gtk_scrolled_window_new(NULL,NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_AUTOMATIC,GTK_POLICY_AUTOMATIC);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),scroll,TRUE,TRUE,0);
+    GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,6);
+    gtk_container_set_border_width(GTK_CONTAINER(box),12);
+    gtk_container_add(GTK_CONTAINER(scroll),box);
+    populate(box);
     /* Focusing a credit link would scroll past the introduction on opening. */
     gtk_widget_grab_focus(gtk_dialog_get_widget_for_response(GTK_DIALOG(dialog),GTK_RESPONSE_CLOSE));
     gtk_widget_show_all(dialog);
     gtk_dialog_run(GTK_DIALOG(dialog)); gtk_widget_destroy(dialog);
+}
+
+static void show_about(GtkWidget *widget, gpointer data) {
+    show_reference(widget,data,"About · Linrad DVB",populate_about);
+}
+
+static void show_help(GtkWidget *widget, gpointer data) {
+    show_reference(widget,data,"Help · Linrad DVB",populate_help);
 }
 
 static void hackrf_amp_changed(GtkComboBox *box, gpointer data) {
@@ -5632,7 +5650,7 @@ static void gui(App *a, gboolean start_usb) {
      * the selection/grab lifecycle of a GtkMenuShell. */
     GtkWidget *menu = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_name(menu, "receiver-menu");
-    GtkWidget *config_item = gtk_button_new_with_label("Input"), *about_item = gtk_button_new_with_label("About");
+    GtkWidget *config_item = gtk_button_new_with_label("Input");
     gtk_box_pack_start(GTK_BOX(menu), config_item, FALSE, FALSE, 0);
     GtkWidget *mode_item = gtk_button_new_with_label("Mode");
     gtk_box_pack_start(GTK_BOX(menu), mode_item, FALSE, FALSE, 0);
@@ -5701,7 +5719,22 @@ static void gui(App *a, gboolean start_usb) {
     g_signal_connect(a->moon_item,"clicked",G_CALLBACK(show_moon),a);
     gtk_widget_show_all(log_options);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(a->log_menu),a->log_popover);
-    gtk_box_pack_start(GTK_BOX(menu), about_item, FALSE, FALSE, 0);
+    GtkWidget *help_menu=gtk_menu_button_new();
+    gtk_button_set_label(GTK_BUTTON(help_menu),"Help");
+    gtk_box_pack_start(GTK_BOX(menu),help_menu,FALSE,FALSE,0);
+    GtkWidget *help_popover=gtk_popover_new(help_menu);
+    GtkWidget *help_options=gtk_box_new(GTK_ORIENTATION_VERTICAL,0);
+    gtk_container_set_border_width(GTK_CONTAINER(help_options),6);
+    gtk_container_add(GTK_CONTAINER(help_popover),help_options);
+    GtkWidget *guide_item=gtk_model_button_new();
+    g_object_set(guide_item,"text","Operating guide",NULL);
+    gtk_box_pack_start(GTK_BOX(help_options),guide_item,FALSE,FALSE,0);
+    g_signal_connect(guide_item,"clicked",G_CALLBACK(show_help),a);
+    GtkWidget *about_item=gtk_model_button_new();
+    g_object_set(about_item,"text","About",NULL);
+    gtk_box_pack_start(GTK_BOX(help_options),about_item,FALSE,FALSE,0);
+    gtk_widget_show_all(help_options);
+    gtk_menu_button_set_popover(GTK_MENU_BUTTON(help_menu),help_popover);
     gtk_widget_set_tooltip_text(config_item, "Open Input · Alt+I");
     gtk_widget_set_tooltip_text(mode_item, "Open Mode · Alt+M");
     gtk_widget_set_tooltip_text(renderer_item, "Open Renderer · Alt+R");

@@ -114,11 +114,9 @@ Zie de componentdocumentatie voor tests, herkomst en GPL-3.0-licentie.
 De GUI gebruikt één venster zonder tabs, standaard 83% van de beschikbare
 schermbreedte en 80% van de beschikbare hoogte.
 Bovenaan staan de menu's
-**Input**, **Mode**, **Output**, **Presets**, **TCI**, **Log** en **About**. About toont uitleg over de
-bediening, de builddatum, sneltoetsen, helpcommando’s en acknowledgements met
-projectlinks voor LeanDVB, LDPC, de acquisitiepatch van Ondřej OK1CDJ en
-OnAir (de basis van de DVB-T2-decoder). Het
-venster is scrollbaar zodat ook op kleinere schermen alle informatie bereikbaar is.
+**Input**, **Mode**, **Output**, **Presets**, **TCI**, **Log** en **Help**. Onder **Help → Operating guide** staan de
+bedieningsinformatie, sneltoetsen en commandoreferentie. **Help → About** toont
+de projectinformatie, builddatum, dankbetuigingen en licenties. Beide vensters zijn scrollbaar.
 Onder het constellatiescherm staan tien presetknoppen in twee kolommen en vijf
 rijen. Open **Presets** om per knop een label in te stellen. **Save current
 settings** bewaart de actuele ontvangerinstellingen alleen in die preset;

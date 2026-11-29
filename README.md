@@ -343,7 +343,8 @@ only where applicable; hover over a control for its tooltip.
 | **◀ / ▶** in DAB | Previous/next Band III channel, or the configured tuning step in Free frequency mode. |
 | Spectrum/waterfall arrow buttons | Adjust the displayed noise-floor level and vertical range; these do not change SDR gain. |
 | Signal-meter arrow buttons | Adjust level range, trace position and averaging/time scale. |
-| **About** | Show version/build identity, credits and the keyboard reference. |
+| **Help → Operating guide** | Receiver controls, keyboard shortcuts and command-line reference. |
+| **Help → About** | Version, build details, credits and licenses. |
 
 ### Timed IQ playback with MSHV
 

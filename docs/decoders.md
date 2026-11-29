@@ -422,7 +422,7 @@ Help voor de applicatie en de meegebouwde decoders/helpers:
 
 De decoder-workeropties zijn bedoeld voor directe IQ-invoer en TS-uitvoer.
 De LDPC-helper verwerkt soft-bitframes; hij ontvangt geen IQ of MPEG-TS.
-Dezelfde commando’s staan onder **About → Command-line reference**.
+Dezelfde commando’s staan onder **Help → Operating guide → Command-line reference**.
 
 Voor vergelijking met een externe decoder kan expliciet `backend=external`
 worden ingesteld; alleen dan wordt `[paths] leandvb` gebruikt. De GUI-telemetrie
