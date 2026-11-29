@@ -317,10 +317,14 @@ static gboolean exercise_dab(gpointer data) {
     v->wbfm_pi_unix=g_get_real_time()/G_USEC_PER_SEC;
     v->wbfm_report.signal_dbfs=-27.5f;
     v->wbfm_report.snr_db=14.5f;
+    v->wbfm_report.mpx_peak_khz=82.5f;
+    v->wbfm_report.mpx_power_dbr=-1.5f;
     v->wbfm_report.rds=(RdsInfo){.detected=1,.pi=0x0823,.ps_length=8,.rt_length=4,
         .ps={'D','X'},.rt={'C','a','f',0x82}};
     decoder_view_tick(v,TRUE,"WBFM");
     g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(v->rds_lamp)),"#36d866"));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_peak)),==,"82.5 kHz (110%)");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_power)),==,"-1.5 dBr");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_snr)),==,"14.5 dB");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->wbfm_signal)),==,"-27.5 dBFS");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rds_fields[0])),==,"0823");

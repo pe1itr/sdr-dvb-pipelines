@@ -140,6 +140,41 @@ class BroadcastRadioTests(unittest.TestCase):
                 seen.add(generation)
             self.assertEqual(seen, {0, 1})
 
+    def test_mpx_deviation_and_rolling_power(self):
+        def tone(deviation):
+            phase = 0.
+            period = bytearray()
+            for sample in range(240):
+                phase += math.tau * deviation/240000 * math.sin(math.tau*sample/240)
+                period.extend(struct.pack("<hh", round(30000*math.cos(phase)), round(30000*math.sin(phase))))
+            return period * 1000
+
+        with tempfile.TemporaryFile() as iq, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            iq.write(tone(82500))
+            reference = tone(19000)
+            for _ in range(61):
+                iq.write(reference)
+            iq.seek(0)
+            sock.bind(("127.0.0.1", 0))
+            sock.settimeout(5)
+            env = dict(os.environ, SDL_AUDIODRIVER="disk", SDL_DISKAUDIOFILE=os.devnull,
+                       SDL_DISKAUDIODELAY="1", LINRAD_DECODER_MONITOR_PORT=str(sock.getsockname()[1]))
+            with subprocess.Popen([WORKER, "--decoder-worker=wbfm", "240000", "s16", "50"],
+                                  stdin=iq, env=env) as worker:
+                readings = []
+                while worker.poll() is None:
+                    try:
+                        readings.append(struct.unpack_from("=ff", sock.recv(256), -16))
+                    except socket.timeout:
+                        break
+                self.assertEqual(worker.wait(timeout=10), 0)
+            self.assertAlmostEqual(readings[2][0], 82.5, delta=.3)
+            self.assertAlmostEqual(readings[-2][0], 19., delta=.1)
+            self.assertTrue(math.isnan(readings[2][1]))
+            power = [db for _, db in readings if math.isfinite(db)]
+            self.assertAlmostEqual(power[0], 10*math.log10(((82.5/19)**2+59)/60), delta=.05)
+            self.assertAlmostEqual(power[-1], 0., delta=.05)
+
     def test_in_channel_snr(self):
         rng = random.Random(9581)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:

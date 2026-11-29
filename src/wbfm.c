@@ -25,6 +25,8 @@ typedef struct {
     float taps[TAPS],sum[2*TAPS],difference[2*TAPS];
     int phase,pos,decimation;
     double audio[2],alpha,blend_sum,iq_power_sum,iq_power_squared_sum;
+    double mpx_peak, mpx_square_sum, mpx_seconds[60];
+    unsigned mpx_samples, mpx_slot, mpx_seconds_ready;
     unsigned iq_power_count;
 } Stereo;
 
@@ -57,6 +59,16 @@ static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds
         s->previous_i=i; s->previous_q=q;
         s->dc+=.0002*(m-s->dc);
         m-=s->dc;
+        // Composite deviation in units of 75 kHz, before stereo decoding and de-emphasis.
+        s->mpx_peak=MAX(s->mpx_peak,fabs(m));
+        s->mpx_square_sum+=m*m;
+        if (++s->mpx_samples==MPX_RATE) {
+            s->mpx_seconds[s->mpx_slot]=s->mpx_square_sum/MPX_RATE;
+            s->mpx_slot=(s->mpx_slot+1)%G_N_ELEMENTS(s->mpx_seconds);
+            if (s->mpx_seconds_ready<G_N_ELEMENTS(s->mpx_seconds)) s->mpx_seconds_ready++;
+            s->mpx_samples=0;
+            s->mpx_square_sum=0;
+        }
         rds_sample(rds,(float)m);
         // Quadrature detection tracks the phase of the 19 kHz pilot. Squaring
         // its phasor gives the phase of the suppressed 38 kHz stereo carrier.
@@ -123,7 +135,7 @@ int wbfm_worker(int argc,char **argv) {
     struct sockaddr_in destination={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),
         .sin_port=htons(port)};
     int monitor=port>0 && port<=65535 ? socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0) : -1;
-    DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.signal_dbfs=NAN,.snr_db=NAN};
+    DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.mpx_peak_khz=NAN,.mpx_power_dbr=NAN,.signal_dbfs=NAN,.snr_db=NAN};
     RdsDecoder *rds=rds_create();
     if (!rds) error=-1;
     char *tuned=argc==5 ? g_build_filename(argv[4],"tuned",NULL) : NULL;
@@ -156,7 +168,7 @@ int wbfm_worker(int argc,char **argv) {
             src_reset(filter);
             memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis);
             rds_reset(rds); measured_frames=0;
-            report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested,.signal_dbfs=NAN,.snr_db=NAN};
+            report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested,.mpx_peak_khz=NAN,.mpx_power_dbr=NAN,.signal_dbfs=NAN,.snr_db=NAN};
         }
         consumed+=n;
         n-=skip;
@@ -176,6 +188,14 @@ int wbfm_worker(int argc,char **argv) {
             rds_snapshot(rds,&report.rds);
             gboolean heartbeat=measured_frames>=AUDIO_RATE/10;
             if (heartbeat) {
+                report.mpx_peak_khz=75*stereo.mpx_peak;
+                stereo.mpx_peak=0;
+                if (stereo.mpx_seconds_ready==G_N_ELEMENTS(stereo.mpx_seconds)) {
+                    double sum=0;
+                    for (unsigned k=0;k<G_N_ELEMENTS(stereo.mpx_seconds);k++) sum+=stereo.mpx_seconds[k];
+                    // 0 dBr is the mean square of a sine with 19 kHz peak deviation.
+                    report.mpx_power_dbr=sum>0 ? 10*log10(sum/60 * 2*(75./19)*(75./19)) : -INFINITY;
+                }
                 // Average the decoder's stereo blend, with hysteresis for weak pilots.
                 report.stereo=stereo.blend_sum>measured_frames*(report.stereo ? .25 : .75);
                 // M2M4 estimate for constant-envelope FM in additive complex Gaussian noise.

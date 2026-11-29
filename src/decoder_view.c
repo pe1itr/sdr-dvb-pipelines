@@ -351,13 +351,22 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
                                     "<span foreground='#888888'>●</span> Stereo";
         if (v->wbfm_signal) {
             float db=v->wbfm_report.signal_dbfs;
-            char level[32]="—", snr[32]="—";
+            char level[32]="—", snr[32]="—", peak[48]="—", power[32]="—";
             if (active && v->wbfm_report_time && g_get_monotonic_time()-v->wbfm_report_time<G_USEC_PER_SEC) {
+                float khz=v->wbfm_report.mpx_peak_khz;
+                if (isfinite(khz)) g_snprintf(peak,sizeof(peak),"%.1f kHz (%.0f%%)",khz,100.*khz/75.);
+                float dbr=v->wbfm_report.mpx_power_dbr;
+                if (isfinite(dbr)) g_snprintf(power,sizeof(power),"%+.1f dBr",dbr);
+                else if (dbr==-INFINITY) g_strlcpy(power,"−∞ dBr",sizeof(power));
                 if (isfinite(v->wbfm_report.snr_db))
                     g_snprintf(snr,sizeof(snr),"%.1f dB",v->wbfm_report.snr_db);
                 if (isfinite(db)) g_snprintf(level,sizeof(level),"%.1f dBFS",db);
                 else if (db==-INFINITY) g_strlcpy(level,"−∞ dBFS",sizeof(level));
             }
+            if (v->wbfm_peak && strcmp(gtk_label_get_text(GTK_LABEL(v->wbfm_peak)),peak))
+                gtk_label_set_text(GTK_LABEL(v->wbfm_peak),peak);
+            if (v->wbfm_power && strcmp(gtk_label_get_text(GTK_LABEL(v->wbfm_power)),power))
+                gtk_label_set_text(GTK_LABEL(v->wbfm_power),power);
             if (v->wbfm_snr && strcmp(gtk_label_get_text(GTK_LABEL(v->wbfm_snr)),snr))
                 gtk_label_set_text(GTK_LABEL(v->wbfm_snr),snr);
             if (strcmp(gtk_label_get_text(GTK_LABEL(v->wbfm_signal)),level))

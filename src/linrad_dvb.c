@@ -5906,6 +5906,19 @@ static void gui(App *a, gboolean start_usb) {
     gtk_label_set_xalign(GTK_LABEL(a->decoder_view.wbfm_snr),0);
     gtk_widget_set_tooltip_text(a->decoder_view.wbfm_snr,"Estimated RF signal-to-noise ratio in the received FM channel. Multipath, interference and narrow filters affect this estimate.");
     gtk_grid_attach(GTK_GRID(radio),a->decoder_view.wbfm_snr,1,5,1,1);
+    const char *mpx_captions[]={"MPX peak","MPX power (60 s)"};
+    const char *mpx_tips[]={"Maximum absolute composite deviation in the latest reporting interval (about 100 ms). 75 kHz equals 100%.",
+        "Average received multiplex power over the last 60 complete seconds. A sine with 19 kHz peak deviation gives 0 dBr."};
+    GtkWidget **mpx_values[]={&a->decoder_view.wbfm_peak,&a->decoder_view.wbfm_power};
+    for (unsigned i=0;i<G_N_ELEMENTS(mpx_values);i++) {
+        GtkWidget *caption=gtk_label_new(mpx_captions[i]);
+        GtkWidget *value=*mpx_values[i]=gtk_label_new("—");
+        gtk_label_set_xalign(GTK_LABEL(caption),0);
+        gtk_label_set_xalign(GTK_LABEL(value),0);
+        gtk_widget_set_tooltip_text(value,mpx_tips[i]);
+        gtk_grid_attach(GTK_GRID(radio),caption,0,6+i,1,1);
+        gtk_grid_attach(GTK_GRID(radio),value,1,6+i,1,1);
+    }
     gtk_stack_add_named(GTK_STACK(a->analog_service.stack),radio,"wbfm");
     decoder_view_tick(&a->decoder_view,FALSE,"WBFM");
     gtk_box_pack_start(GTK_BOX(service_column),a->decoder_view.service_frame,FALSE,FALSE,0);
