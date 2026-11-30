@@ -392,7 +392,7 @@ the driver's earlier abrupt redistribution between LNA and VGA.
 ## Hardware inputs and receive modes
 
 Input profiles cover HackRF One, USRP B210, RFspace SDR-IQ, AFEDRI Net,
-RTL-SDR, FUNcube Pro+, LimeSDR Mini v1.2, SDRplay RSP1A/RSP1B, Airspy R2 and
+RTL-SDR, FUNcube Pro+, LimeSDR Mini v1.2, SDRplay RSP1A/RSP1B/RSP2, Airspy R2 and
 Airspy HF+ Dual Port (VHF), and Pluto / PlutoSky RX1 via native libiio. Available receive modes depend on the device's
 frequency range and sample rate; some integrations still need live hardware
 validation. See [receiver setup and test status](docs/receivers.md).

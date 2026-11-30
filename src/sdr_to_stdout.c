@@ -40,6 +40,35 @@
 #include <time.h>
 #ifdef _WIN32
 #include <glib/gstdio.h>
+#include <SoapySDR/Modules.h>
+
+/* Load the vendor runtime before the optional RSP module. Only RSP inputs
+ * need this service. The other Soapy inputs use the regular modules folder. */
+static gboolean load_windows_sdrplay(void) {
+    wchar_t install[MAX_PATH];
+    DWORD size = sizeof(install);
+    char *dir = NULL;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\SDRplay\\Service\\API", L"Install_Dir",
+                     RRF_RT_REG_SZ, NULL, install, &size) == ERROR_SUCCESS)
+        dir = g_utf16_to_utf8((gunichar2 *)install, -1, NULL, NULL, NULL);
+    if (!dir) dir = g_build_filename(g_getenv("ProgramFiles"), "SDRplay", "API", NULL);
+    char *dll = g_build_filename(dir, "x64", "sdrplay_api.dll", NULL);
+    gunichar2 *wide = g_utf8_to_utf16(dll, -1, NULL, NULL, NULL);
+    HMODULE api = wide ? LoadLibraryExW((wchar_t *)wide, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) : NULL;
+    if (!api) fprintf(stderr, "Cannot load %s. Install SDRplay Hardware API 3.15 for Windows x64.\n", dll);
+    g_free(wide); g_free(dll); g_free(dir);
+    if (!api) return FALSE;
+    char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (!exe) return FALSE;
+    dir = g_path_get_dirname(exe);
+    char *module = g_build_filename(dir, "lib", "SoapySDR", "sdrplay", "sdrPlaySupport.dll", NULL);
+    char *error = SoapySDR_loadModule(module);
+    gboolean ok = error && !*error;
+    if (!ok) fprintf(stderr, "Cannot load %s: %s\n", module, error ? error : "unknown error");
+    SoapySDR_free(error);
+    g_free(module); g_free(dir); g_free(exe);
+    return ok;
+}
 #endif
 
 static volatile sig_atomic_t stopped;
@@ -113,7 +142,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--dab-lo-output")) {dab_lo=1;continue;}
         if (!strcmp(argv[i], "--control-stdin")) { control_stdin = 1; continue; }
         if (!strcmp(argv[i], "--help")) {
-            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--hackrf-amp auto|off|on] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
+            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|rsp2|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--hackrf-amp auto|off|on] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
         }
         if (i + 1 == argc) { fprintf(stderr, "Missing option value\n"); return 2; }
         const char *key = argv[i++], *v = argv[i];
@@ -152,10 +181,11 @@ int main(int argc, char **argv) {
     if ((dab_if || dab_lo) && (!b210_mixer_valid(freq,dab_if,b210_port,lo_port,dab_lo) || receiver_offset)) {
         fprintf(stderr,"Invalid DAB mixer IF, RF or physical ports; LO and IF input must be separate\n");return 2;
     }
+    int rsp2 = !strcmp(source,"rsp2");
     int rsp = rx_rsp(source), airspyhf = rx_airspyhf(source), airspyr2 = rx_airspyr2(source);
     int pluto = !strcmp(source, "pluto");
     int lime = !strcmp(source, "lime");
-    if (!*antenna) antenna = lime ? "AUTO" : "TX/RX";
+    if (!*antenna) antenna = rsp2 ? "Antenna A" : lime ? "AUTO" : "TX/RX";
     int fcdpp = !strcmp(source, "fcdpp");
     int afedri = !strcmp(source, "afedri");
     int rtlsdr = !strcmp(source, "rtlsdr");
@@ -178,7 +208,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Invalid source, format, rate, frequency or gain\n");
         if (airspyr2) fprintf(stderr,"Airspy R2: frequency 24000000..1700000000 Hz; rate 2500000 or 10000000; gain setting 0..45 in whole steps\n");
         if (airspyhf) fprintf(stderr,"Airspy HF+ Dual Port VHF: frequency 64000000..260000000 Hz; rate from device (default 768000); automatic gain (gain=0)\n");
-        if (rsp) fprintf(stderr,"SDRplay RSP1A/B: frequency 1000..2000000000 Hz; rate 62500..10000000; IF gain reduction 20..59 dB\n");
+        if (rsp) fprintf(stderr,"SDRplay RSP1A/B or RSP2: frequency 1000..2000000000 Hz; rate 62500..10000000; IF gain reduction 20..59 dB\n");
         if (lime) fprintf(stderr, "LimeSDR Mini: rate 100000..30720000; frequency 10000000..3500000000 Hz; LimeSuite RX gain 0..73 in 1 dB steps\n");
         if (fcdpp) fprintf(stderr, "FUNcube Pro+: fixed rate 192000; frequency 150000..240000000 or 420000000..1900000000 Hz; IF gain 0..59 dB in 1 dB steps\n");
         if (afedri) fprintf(stderr, "AFEDRI: rate 48000..2400000; frequency 0..35000000 Hz; gain -10..35 dB in 3 dB steps; IPv4 and TCP/UDP port required\n");
@@ -248,6 +278,9 @@ int main(int argc, char **argv) {
         net = afedri_open(ip, (int)port, bind_ip, rate, freq, gain, &actual);
         if (!net) goto done;
     } else if (soapy) {
+#ifdef _WIN32
+        if (rsp && !load_windows_sdrplay()) goto done;
+#endif
         if (rsp || airspyhf || airspyr2) {
             const char *driver=airspyr2 ? "airspy" : airspyhf ? "airspyhf" : "sdrplay";
             SoapySDRKwargs selection=SoapySDRKwargs_fromString(args);
@@ -264,7 +297,7 @@ int main(int argc, char **argv) {
         if (!dev) { fprintf(stderr, "%s: %s\n", source, SoapySDRDevice_lastError()); goto done; }
         if (rsp || airspyhf || airspyr2) {
             char *model=SoapySDRDevice_getHardwareKey(dev);
-            const char *expected=airspyr2 ? "Airspy" : airspyhf ? "AirspyHF" : !strcmp(source,"rsp1a") ? "RSP1A" : "RSP1B";
+            const char *expected=airspyr2 ? "Airspy" : airspyhf ? "AirspyHF" : rsp2 ? "RSP2" : !strcmp(source,"rsp1a") ? "RSP1A" : "RSP1B";
             int matches=model && !strcmp(model,expected);
             fprintf(stderr,"[SDR] Selected %s; detected %s\n",source,model ? model : "unknown");
             SoapySDR_free(model);
@@ -292,6 +325,14 @@ int main(int argc, char **argv) {
         }
         S(SoapySDRDevice_setSampleRate(dev, SOAPY_SDR_RX, 0, rate));
         actual = SoapySDRDevice_getSampleRate(dev, SOAPY_SDR_RX, 0);
+        if (rsp2) {
+            if (strcmp(antenna,"Antenna A") && strcmp(antenna,"Antenna B") && strcmp(antenna,"Hi-Z")) {
+                fprintf(stderr,"Unknown RSP2 antenna: %s (choose Antenna A, Antenna B or Hi-Z)\n",antenna);
+                goto done;
+            }
+            S(SoapySDRDevice_setAntenna(dev, SOAPY_SDR_RX, 0, antenna));
+            fprintf(stderr,"[SDR] RSP2 input: %s\n",antenna);
+        }
         if (rsp) S(SoapySDRDevice_setBandwidth(dev, SOAPY_SDR_RX, 0, rate));
         S(SoapySDRDevice_setFrequency(dev, SOAPY_SDR_RX, 0, freq, NULL));
         if (rtlsdr) report_rtlsdr_frequency(dev);

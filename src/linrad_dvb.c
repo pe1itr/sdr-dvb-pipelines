@@ -64,7 +64,7 @@
 #define PRESET_COUNT 10
 
 enum { SOURCE_AFEDRI = 4, SOURCE_RTLSDR = 5, SOURCE_FCDPP = 6, SOURCE_LIME = 7,
-       SOURCE_RSP1A = 8, SOURCE_RSP1B = 9, SOURCE_AIRSPYHF = 10, SOURCE_AIRSPYR2 = 11, SOURCE_PLUTO = 12, SOURCE_FILE = 13,
+       SOURCE_RSP1A = 8, SOURCE_RSP1B = 9, SOURCE_AIRSPYHF = 10, SOURCE_AIRSPYR2 = 11, SOURCE_PLUTO = 12, SOURCE_RSP2 = 13, SOURCE_FILE,
 #ifdef HAVE_KNUCKER
        SOURCE_KNUCKER, SOURCE_MT_EXPRESS
 #else
@@ -224,7 +224,7 @@ static gboolean valid_fec(App *a, int fec) {
     return fec < 3;
 }
 static const char *guards[] = {"1/32", "1/16", "1/8", "auto"};
-static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "rtlsdr", "fcdpp", "lime", "rsp1a", "rsp1b", "airspyhf", "airspyr2", "pluto", "file"
+static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "rtlsdr", "fcdpp", "lime", "rsp1a", "rsp1b", "airspyhf", "airspyr2", "pluto", "rsp2", "file"
 #ifdef HAVE_KNUCKER
     , "knucker"
 #endif
@@ -232,7 +232,7 @@ static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "
     , "mt_express"
 #endif
 };
-static const char *source_labels[] = {"Linrad (NET input)", "Hackrf One", "B210 (Kintex-7)", "SDR-IQ (RFspace)", "Afedri Net", "RTL-SDR", "FUNcube Pro+", "LimeSDR Mini v1.2", "SDRplay RSP1A", "SDRplay RSP1B", "Airspy HF+ Dual Port (VHF)", "Airspy R2", "Pluto / PlutoSky (RX1)", "File (IQ)"
+static const char *source_labels[] = {"Linrad (NET input)", "Hackrf One", "B210 (Kintex-7)", "SDR-IQ (RFspace)", "Afedri Net", "RTL-SDR", "FUNcube Pro+", "LimeSDR Mini v1.2", "SDRplay RSP1A", "SDRplay RSP1B", "Airspy HF+ Dual Port (VHF)", "Airspy R2", "Pluto / PlutoSky (RX1)", "SDRplay RSP2 / RSP2pro", "File (IQ)"
 #ifdef HAVE_KNUCKER
     , "BATC Knucker"
 #endif
@@ -4581,8 +4581,8 @@ static void create_config(App *a) {
             const char *labels[] = {"Device arguments", "UHD images (B210)", "Antenna"};
             const char *net_keys[] = {"ip", "port", "bind"};
             const char *net_labels[] = {"Afedri IP address", "TCP / UDP port", "UDP bind address"};
-            for (int field=0; field<((source == SOURCE_PLUTO || source == SOURCE_FCDPP || source == SOURCE_AIRSPYHF || source == SOURCE_AIRSPYR2 || rx_rsp(sources[source])) ? 1 : 3); ++field) {
-                if (source == SOURCE_LIME && field == 1) continue;
+            for (int field=0; field<((source == SOURCE_PLUTO || source == SOURCE_FCDPP || source == SOURCE_AIRSPYHF || source == SOURCE_AIRSPYR2 || (rx_rsp(sources[source]) && source != SOURCE_RSP2)) ? 1 : 3); ++field) {
+                if ((source == SOURCE_LIME || source == SOURCE_RSP2) && field == 1) continue;
                 GtkWidget *entry = entry_field(grid, source == SOURCE_PLUTO ? "Pluto URI (empty = USB auto)" : source == SOURCE_AFEDRI ? net_labels[field] : labels[field],
                     field, a, sources[source], source == SOURCE_AFEDRI ? net_keys[field] : keys[field]);
                 if (source == SOURCE_PLUTO) gtk_widget_set_tooltip_text(entry,"Pluto / PlutoSky, native libiio RX1, as in atv-receiver-analog. Empty: automatic USB selection; or usb:... / ip:192.168.2.1. Requires the Pluto Windows USB driver for USB access.");
@@ -4591,6 +4591,10 @@ static void create_config(App *a) {
                 if (source == SOURCE_AIRSPYR2) gtk_widget_set_tooltip_text(entry,"SoapyAirspy + libairspy. Optional serial=HEX selects a device. 24..1700 MHz; 10 MS/s or experimental 2.5 MS/s. Gain setting 0..45 distributes LNA/MIX/VGA steps; not calibrated dB. Bias tee off by default.");
                 if (source == SOURCE_AIRSPYHF) gtk_widget_set_tooltip_text(entry,"SoapyAirspyHF: driver=airspyhf,serial=HEX (serial optional). Connect the VHF input: 64..260 MHz. VHF gain is automatic; sample rate is checked against the device at start.");
                 if (rx_rsp(sources[source])) gtk_widget_set_tooltip_text(entry,"SoapySDRPlay3 and SDRplay API v3 required. Optional serial=SERIAL selects a device. The selected RSP model is checked at start. Gain arrows adjust IF reduction (20..59 dB); higher means less gain. RF reduction state is 0.");
+                if (source == SOURCE_RSP2 && field == 2) {
+                    gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"Antenna A");
+                    gtk_widget_set_tooltip_text(entry,"Antenna A (default), Antenna B or Hi-Z.");
+                }
                 a->hardware_entries[source][field] = entry;
                 g_signal_connect(entry, "changed", G_CALLBACK(hardware_entry_changed), a);
             }
@@ -6884,7 +6888,7 @@ int main(int argc, char **argv) {
         {"usb",0,0,G_OPTION_ARG_NONE,&start_usb,"Enable the USB audio and TCI monitor when the window opens",NULL},
         {"iq-file",0,0,G_OPTION_ARG_FILENAME,&iq_file,"Play an IQ file in real time (with JSON metadata)","FILE"},
         {"constellation", 0, 0, G_OPTION_ARG_STRING, &constellation, "DVB-S2: QPSK or 8PSK", "MODULATION"},
-        {"source", 0, 0, G_OPTION_ARG_STRING, &source, "linrad, hackrf, b210, sdriq, afedri, rtlsdr, fcdpp, lime, rsp1a, rsp1b, airspyhf, airspyr2, pluto, file"
+        {"source", 0, 0, G_OPTION_ARG_STRING, &source, "linrad, hackrf, b210, sdriq, afedri, rtlsdr, fcdpp, lime, rsp1a, rsp1b, rsp2, airspyhf, airspyr2, pluto, file"
 #ifdef HAVE_KNUCKER
           ", knucker"
 #endif

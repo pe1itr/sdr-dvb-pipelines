@@ -72,7 +72,8 @@ worden, net als op Linux, niet ondersteund.
 | B210 / B210-compatibel Kintex-7 | UHD meegeleverd; passende USB-driver en de juiste board-specifieke FPGA/firmware-images nodig |
 | FUNcube Pro+ | Native HID-besturing en exclusieve WASAPI-IQ-invoer op 192 kS/s; Windows HID/USB-audiodriver |
 | LimeSDR Mini v1.x | Native LimeSuite 23.11 en FTD3XX meegeleverd; passende FTDI D3XX USB-driver nodig |
-| SDRplay, Airspy, RFSpace | Vereisen aanvullende compatibele SoapySDR 0.8 Windows-modules en leveranciersdrivers; niet meegeleverd/gevalideerd |
+| SDRplay RSP1A, RSP1B, RSP2 / RSP2pro | SoapySDRPlay3 meegeleverd. Installeer de [SDRplay Hardware API 3.15 voor Windows](https://sdrplay.com/hardware-api/) op de ontvangende pc. Kies het juiste model onder Input / SDR. De RSP2 gebruikt standaard Antenna A; Antenna B en Hi-Z zijn ook instelbaar. |
+| Airspy, RFSpace | Vereisen aanvullende compatibele SoapySDR 0.8 Windows-modules en leveranciersdrivers; niet meegeleverd/gevalideerd |
 
 Voeg alleen passende 64-bit SoapySDR 0.8-modules toe aan
 `lib/SoapySDR/modules0.8`; eventuele afhankelijkheden moeten ook beschikbaar
@@ -330,6 +331,10 @@ statisch mee; die static library moet dus ook geïnstalleerd zijn.
 python3 tools/windows-deps.py build/windows-sdk
 python3 tools/build-windows-lime.py
 python3 tools/build-windows-pluto.py
+# Bouw met de headers van de SDRplay API 3.15 (standaard /usr/local/include).
+git clone https://github.com/pothosware/SoapySDRPlay3 build/SoapySDRPlay3
+git -C build/SoapySDRPlay3 checkout 48bd8b41072534018de1d74deb3dea5874d9e0e0
+python3 tools/build-windows-sdrplay.py build/SoapySDRPlay3
 rustup target add x86_64-pc-windows-gnu
 python3 tools/build-windows.py --rebuild -j 4
 python3 dev/package_windows.py

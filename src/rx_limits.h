@@ -5,9 +5,9 @@
 
 /* Limits apply to physical SDR/IF frequencies, before converter LO labels.
  * HF+ is deliberately the Dual Port VHF input (manufacturer: 64..260 MHz).
- * RSP1A/B: 1 kHz..2 GHz. See the linked specifications in README.md. */
+ * RSP1A/B and RSP2: 1 kHz..2 GHz. See the linked specifications in README.md. */
 static inline int rx_rsp(const char *source) {
-    return !strcmp(source, "rsp1a") || !strcmp(source, "rsp1b");
+    return !strcmp(source, "rsp1a") || !strcmp(source, "rsp1b") || !strcmp(source, "rsp2");
 }
 static inline int rx_airspyhf(const char *source) { return !strcmp(source, "airspyhf"); }
 static inline int rx_airspyr2(const char *source) { return !strcmp(source, "airspyr2"); }

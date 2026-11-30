@@ -71,6 +71,12 @@ def main():
             binaries.append(copy(plugin, Path("plugins") / folder / plugin.name))
     for module in (sdk / "lib/SoapySDR/modules0.8").glob("*.dll"):
         binaries.append(copy(module, Path("lib/SoapySDR/modules0.8") / module.name))
+    rsp_module = Path("lib/SoapySDR/sdrplay/sdrPlaySupport.dll")
+    binaries.append(copy(sdk / rsp_module, rsp_module))
+    copy(sdk / rsp_module.parent / "LICENSE.txt", "licenses/SoapySDRPlay3-LICENSE.txt")
+    # The vendor installs this DLL and its USB driver together on Windows.
+    def external_dependency(binary, lower):
+        return binary == stage / rsp_module and lower == "sdrplay_api.dll"
     pixbuf = Path("lib/gdk-pixbuf-2.0/2.10.0")
     # GTK's embedded Adwaita symbolic assets need librsvg as well as the
     # slideshow's PNG/JPEG loaders. Include it in the DLL dependency walk.
@@ -105,7 +111,7 @@ def main():
         manifest[str(binary.relative_to(stage))] = list(dependencies)
         for dependency in dependencies:
             lower = dependency.lower()
-            if system_dll(lower):
+            if system_dll(lower) or external_dependency(binary, lower):
                 continue
             if lower not in available:
                 missing.append(f"{dependency} (required by {binary.name})")
@@ -118,7 +124,7 @@ def main():
     for binary in checked:
         for dependency, required in pe_symbols(binary)[0].items():
             lower = dependency.lower()
-            if system_dll(lower):
+            if system_dll(lower) or external_dependency(binary, lower):
                 continue
             exported = pe_symbols(stage / available[lower].name)[1]
             missing.extend(f"{binary.name}: {dependency}!{symbol}" for symbol in required - exported)

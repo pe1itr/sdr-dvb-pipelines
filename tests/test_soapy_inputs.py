@@ -25,7 +25,7 @@ class SoapyInputTests(unittest.TestCase):
 
     def receiver(self, source, *args, commands=b'', model=None, actual_rate=None, no_2m5=False):
         env = dict(os.environ, LD_PRELOAD=self.library,
-                   MOCK_MODEL=model or {'hackrf': 'HackRF', 'rsp1a': 'RSP1A', 'rsp1b': 'RSP1B', 'airspyhf': 'AirspyHF', 'airspyr2': 'Airspy'}[source])
+                   MOCK_MODEL=model or {'hackrf': 'HackRF', 'rsp1a': 'RSP1A', 'rsp1b': 'RSP1B', 'rsp2': 'RSP2', 'airspyhf': 'AirspyHF', 'airspyr2': 'Airspy'}[source])
         if no_2m5:
             env["MOCK_NO_2M5"] = "1"
         if actual_rate:
@@ -73,7 +73,7 @@ class SoapyInputTests(unittest.TestCase):
             self.assertNotIn(b'MOCK open',result.stderr)
 
     def test_stream_conversion_and_live_controls(self):
-        for source in ('rsp1a', 'rsp1b', 'airspyhf', 'airspyr2'):
+        for source in ('rsp1a', 'rsp1b', 'rsp2', 'airspyhf', 'airspyr2'):
             for fmt in ('s16', 'u8'):
                 with self.subTest(source=source, fmt=fmt):
                     result = self.receiver(source, '--format', fmt,
@@ -88,6 +88,14 @@ class SoapyInputTests(unittest.TestCase):
                     else:
                         self.assertIn(b'MOCK agc 0', result.stderr)
                         self.assertIn(b'MOCK gain aggregate 41' if source == 'airspyr2' else b'MOCK gain IFGR 41', result.stderr)
+
+    def test_rsp2_antennas(self):
+        for args, expected in (([], 'Antenna A'), (['--antenna', 'Antenna B'], 'Antenna B'),
+                               (['--antenna', 'Hi-Z'], 'Hi-Z')):
+            result = self.receiver('rsp2', *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'MOCK antenna {expected}'.encode(), result.stderr)
+        self.assertNotEqual(self.receiver('rsp2', '--antenna', 'RX2').returncode, 0)
 
     def test_dab_retune_acknowledges_without_reopening_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,6 +115,7 @@ class SoapyInputTests(unittest.TestCase):
     def test_wrong_model_driver_and_coerced_rate_do_not_stream(self):
         for result in (self.receiver('rsp1b', model='RSP1A'),
                        self.receiver('rsp1a', model='RSPdx'),
+                       self.receiver('rsp2', model='RSP1B'),
                        self.receiver('airspyhf', model='Airspy'),
                        self.receiver('airspyhf', '--args', 'driver=airspy'),
                        self.receiver('rsp1b', actual_rate=2048000),

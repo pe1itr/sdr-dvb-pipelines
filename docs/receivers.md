@@ -87,10 +87,10 @@ vastgesteld; Ethernet heeft het verlies verminderd, maar niet volledig opgelost.
 
 Protocolreferentie: [AFE822x / AFEDRI protocol extensions](https://www.afedri-sdr.com/index.php/downloads/category/2-documentation?download=242:afe822x-sdr-protocol-extensions).
 
-### SDRplay RSP1A/RSP1B en Airspy HF+ Dual Port (VHF)
+### SDRplay RSP1A/RSP1B/RSP2 en Airspy HF+ Dual Port (VHF)
 
-De C GUI heeft aparte ingangen **SDRplay RSP1A**, **SDRplay RSP1B** en
-**Airspy HF+ Dual Port (VHF)**. CLI/config-namen: `rsp1a`, `rsp1b`, `airspyhf`.
+De C GUI heeft aparte ingangen **SDRplay RSP1A**, **SDRplay RSP1B**, **SDRplay RSP2 / RSP2pro** en
+**Airspy HF+ Dual Port (VHF)**. CLI/config-namen: `rsp1a`, `rsp1b`, `rsp2`, `airspyhf`.
 Bestaande configuraties krijgen de ontbrekende secties automatisch met defaults;
 zie ook `linrad-dvb.example.ini`. De integratie is met gesimuleerde drivers getest;
 een praktijktest met deze ontvangers is nog nodig.
@@ -99,11 +99,13 @@ een praktijktest met deze ontvangers is nog nodig.
 | --- | --- | --- | --- |
 | SDRplay RSP1A | 1 kHz–2 GHz | SoapySDRPlay3 + SDRplay API v3 | 2 MS/s |
 | SDRplay RSP1B | 1 kHz–2 GHz | SoapySDRPlay3 + SDRplay API ≥3.14 | 2 MS/s |
+| SDRplay RSP2 / RSP2pro | 1 kHz–2 GHz | SoapySDRPlay3 + SDRplay API v3 | 2 MS/s |
 | Airspy HF+ Dual Port, VHF | 64–260 MHz | SoapyAirspyHF + libairspyhf | 768 kS/s |
 
 Installeer de betreffende driver apart. De buildcontrole meldt ontbrekende
 Soapy-modules als waarschuwing. Gebruik voor SDRplay de API-v3-module, niet de
-oude API-v2-module met dezelfde drivernaam. API 3.15 ondersteunt beide RSP's.
+oude API-v2-module met dezelfde drivernaam. API 3.15 ondersteunt deze drie RSP-modellen.
+Kies voor de RSP2 in het veld Antenna de gebruikte aansluiting: `Antenna A` (standaard), `Antenna B` of `Hi-Z`.
 `args=driver=sdrplay,serial=SERIAL` of `args=driver=airspyhf,serial=HEX`
 selecteert een apparaat; laat het serial-veld weg voor één aangesloten ontvanger.
 Een ander aangesloten RSP-model dan de gekozen ingang blokkeert het starten.

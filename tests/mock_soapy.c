@@ -43,6 +43,9 @@ int SoapySDRDevice_setBandwidth(SoapySDRDevice *d, int dir, size_t ch, double v)
 int SoapySDRDevice_setFrequency(SoapySDRDevice *d, int dir, size_t ch, double v, const SoapySDRKwargs *args) {
     fprintf(stderr,"MOCK frequency %.0f\n",v); return 0;
 }
+int SoapySDRDevice_setAntenna(SoapySDRDevice *d, int dir, size_t ch, const char *name) {
+    fprintf(stderr,"MOCK antenna %s\n",name); return 0;
+}
 int SoapySDRDevice_setGainMode(SoapySDRDevice *d, int dir, size_t ch, bool automatic) {
     fprintf(stderr,"MOCK agc %d\n",automatic); return 0;
 }

@@ -323,7 +323,8 @@ class PipelineTests(unittest.TestCase):
             for source, low, high in (("airspyhf", 64000000, 260000000),
                                       ("airspyr2", 24000000, 1700000000),
                                       ("rsp1a", 1000, 2000000000),
-                                      ("rsp1b", 1000, 2000000000)):
+                                      ("rsp1b", 1000, 2000000000),
+                                      ("rsp2", 1000, 2000000000)):
                 cfg[source] = {}  # Upgrade from a config without the new sources.
                 for frequency, lo, valid in ((low, 0, True), (high, 0, True),
                         (low-1, 0, False), (high+1, 0, False),
