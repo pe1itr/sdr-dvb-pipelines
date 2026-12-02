@@ -64,7 +64,7 @@
 #define PRESET_COUNT 10
 
 enum { SOURCE_AFEDRI = 4, SOURCE_RTLSDR = 5, SOURCE_FCDPP = 6, SOURCE_LIME = 7,
-       SOURCE_RSP1A = 8, SOURCE_RSP1B = 9, SOURCE_AIRSPYHF = 10, SOURCE_AIRSPYR2 = 11, SOURCE_PLUTO = 12, SOURCE_RSP2 = 13, SOURCE_FILE,
+       SOURCE_RSP1A = 8, SOURCE_RSP1B = 9, SOURCE_RSP2 = 10, SOURCE_AIRSPYHF = 11, SOURCE_AIRSPYR2 = 12, SOURCE_PLUTO = 13, SOURCE_FILE,
 #ifdef HAVE_KNUCKER
        SOURCE_KNUCKER, SOURCE_MT_EXPRESS
 #else
@@ -226,7 +226,7 @@ static gboolean valid_fec(App *a, int fec) {
     return fec < 3;
 }
 static const char *guards[] = {"1/32", "1/16", "1/8", "auto"};
-static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "rtlsdr", "fcdpp", "lime", "rsp1a", "rsp1b", "airspyhf", "airspyr2", "pluto", "rsp2", "file"
+static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "rtlsdr", "fcdpp", "lime", "rsp1a", "rsp1b", "rsp2", "airspyhf", "airspyr2", "pluto", "file"
 #ifdef HAVE_KNUCKER
     , "knucker"
 #endif
@@ -234,7 +234,7 @@ static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "
     , "mt_express"
 #endif
 };
-static const char *source_labels[] = {"Linrad (NET input)", "Hackrf One", "B210 (Kintex-7)", "SDR-IQ (RFspace)", "Afedri Net", "RTL-SDR", "FUNcube Pro+", "LimeSDR Mini v1.2", "SDRplay RSP1A", "SDRplay RSP1B", "Airspy HF+ Dual Port (VHF)", "Airspy R2", "Pluto / PlutoSky (RX1)", "SDRplay RSP2 / RSP2pro", "File (IQ)"
+static const char *source_labels[] = {"Linrad (NET input)", "Hackrf One", "B210 (Kintex-7)", "SDR-IQ (RFspace)", "Afedri Net", "RTL-SDR", "FUNcube Pro+", "LimeSDR Mini v1.2", "SDRplay RSP1A", "SDRplay RSP1B", "SDRplay RSP2 / RSP2pro", "Airspy HF+ Dual Port (VHF)", "Airspy R2", "Pluto / PlutoSky (RX1)", "File (IQ)"
 #ifdef HAVE_KNUCKER
     , "BATC Knucker"
 #endif
@@ -4508,6 +4508,7 @@ static void create_config(App *a) {
     gtk_grid_set_column_spacing(GTK_GRID(a->hardware), 12);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->config_dialog))), a->hardware, TRUE, TRUE, 0);
     a->source_box = combo(a->hardware, "Input / SDR", 0, source_labels, G_N_ELEMENTS(source_labels), a->source);
+    gtk_widget_set_name(a->source_box,"sdr-input");
     a->rate_box = spin(a->hardware, "Sample rate (samples/s)", 1, 1, 100000000, 100000);
     a->sdriq_rate_box = gtk_combo_box_text_new();
     gtk_grid_attach(GTK_GRID(a->hardware), a->sdriq_rate_box, 1, 1, 1, 1);
