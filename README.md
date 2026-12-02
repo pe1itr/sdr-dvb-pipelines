@@ -1,13 +1,18 @@
 # Linrad DVB
 
-An SDR receiver for **DVB-S, DVB-S2, narrowband DVB-T, 8 MHz DVB-T2, DAB/DAB+ and analog FM-ATV**,
-with a GTK interface for spectrum, waterfall, constellation, decoder status
-and television playback, for amateur DATV, weak-signal DX and broadcast reception.
+Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital television (DVB-S/S2, narrowband DVB-T and 8 MHz DVB-T2), and DAB/DAB+ radio. The GTK interface puts the spectrum, waterfall and received picture side by side for tuning and weak-signal DX.
+
+| Analog TV mode | What to tune | Picture and sound |
+| --- | --- | --- |
+| [AM-ATV reception](#am-atv-reception) | Video carrier of a vestigial-sideband AM signal (C3F) | PAL B/G or SECAM D/K, selectable Envelope, Synchronous or Hybrid detection, mono FM sound at +5.5, +6.0 or +6.5 MHz |
+| [FM-ATV reception](#fm-atv-reception) | Wideband FM television carrier | PAL video with three FM detectors, FM sound-carrier indicators and NICAM frame-lock monitoring. The integrated FM-ATV mode provides video playback only. |
+
+Both modes accept live IQ or a recording and display 4:3 video internally and on HDMI. Above 10 MS/s, **Frame stacking** averages the last six fields for weak-signal viewing.
 
 Linrad DVB is developed by **Rob Hardenberg / PE1ITR**. His work includes
 the application and user interface, direct SDR control, the DVB-T receiver,
 the DAB/DAB+ receiver developed from his dab-monitor project, TSscatterFix,
-and the experimental DVB-T bonding library and receiver merger.
+the analog ATV receivers described below, and the experimental DVB-T bonding library and receiver merger.
 He also integrates and extends the upstream DVB-S/S2 and DVB-T2 decoders,
 with receiver recovery fixes, CPU and GPU optimizations, telemetry and
 Windows support. The origins of those decoder cores remain credited below.
@@ -33,7 +38,10 @@ implementation; the signal meter also takes inspiration from Linrad.
 | DVB-S2 CPU LDPC | Ahmet Inan / xdsopl, adapted by [pabr](https://github.com/pabr/xdsopl-LDPC-pabr) | SIMD selection, batching and worker management |
 | DVB-S2 GPU LDPC | OnAir LDPC code, tables and Vulkan backend; locally optimized kernel | Optional S2 helper, soft-bit conversion, original-input CPU fallback/retry, tests and measurements |
 | DVB-T bonding | [dvb-channel-bonding](components/bonding/README.md) · PE1ITR, component 1.6.0 | Bonding library, receiver merger, partner control and integration |
-| FM-ATV | [atv-receiver-analog](components/fmatv/README.md) · PE1ITR | PAL video, detector monitoring and frame stacking |
+| AM-ATV | [Linrad DVB AM-ATV module](components/amatv/README.md) and shared analog receiver code | PAL and SECAM D/K VSB video, selectable mono FM sound and frame stacking |
+| FM-ATV | [atv-receiver-analog](https://github.com/pe1itr/atv-receiver-analog/tree/e51bb5a) · PE1ITR | PAL video, detector monitoring and frame stacking |
+| FM-ATV FM1/FM2 detector | Linrad `fmfix()` method · Leif Åsbrink / SM5BSZ | Eight-point FFT phase detector in FM1 and FM2, with multi-candidate vertical sync in FM2. [Detector source](components/fmatv/analog/dsp.c) |
+| WBFM Splatterkiller | [Linrad FM interference suppression](https://sm5bsz.com/lir/fm/fmqrm.htm) · Leif Åsbrink / SM5BSZ | Rob Hardenberg / PE1ITR developed an automatic, two-sided Splatterkiller for WBFM. It detects and suppresses stronger adjacent stations above and below the listening frequency. His earlier FM-DX setup used two linked Linrad receivers. [PE1ITR’s FM-DX experiment](https://pe1itr.com/fmdx/splatter-killer-for-wideband-fm.htm) |
 | DAB/DAB+ | [dab-monitor](components/dab/ORIGIN) · PE1ITR | Receiver, audio, data services and DX recovery |
 | TSscatterFix | [TSscatterFix](components/tsscatterfix/README.md) · PE1ITR | Image recovery and application integration |
 
@@ -67,6 +75,7 @@ development are maintained together here.
 
 - [Purpose](#purpose)
 - [Features](#features)
+- [AM-ATV reception](#am-atv-reception)
 - [FM-ATV reception](#fm-atv-reception)
 - [Weak-signal and DX reception](#weak-signal-and-dx-reception)
 - [Buttons and everyday controls](#buttons-and-everyday-controls)
@@ -81,7 +90,7 @@ a few usable picture fragments or a DAB transmitter identification even when
 continuous sound and video are not possible. The application brings those
 observations, decoding controls and a reception log into one receiver window.
 
-Linrad DVB turns raw radio samples (IQ) into digital television and DAB+ radio.
+Linrad DVB turns raw radio samples (IQ) into analog or digital television and DAB+ radio.
 It tunes a supported SDR, or accepts samples from Linrad or an IQ recording.
 For DVB, it synchronizes and decodes the signal into an MPEG transport stream. You can watch
 the received programme in the same window while checking signal strength,
@@ -101,6 +110,7 @@ where the receiver runs without a graphical interface.
 
 ```text
 SDR / Linrad UDP / IQ file -> DVB decoder -> television, recording or network output
+                          -> AM-ATV or FM-ATV decoder -> analog picture on screen or HDMI
                           -> DAB decoder -> DAB+ audio, text, slideshow and ensemble/TII info
 BATC Knucker (ARM Linux) -> DVB-T transport stream -> television, recording or network output
 ```
@@ -321,7 +331,7 @@ only where applicable; hover over a control for its tooltip.
 | --- | --- |
 | **Input** | Select the SDR, Linrad UDP or an IQ file; configure sample rate, device arguments, gain-related options, tuning step and frequency offsets. Stop reception to change hardware settings. |
 | **Receive frequency (MHz)** | Click the displayed frequency to enter a receive frequency in MHz while reception continues; press Enter or Tune. Accepts a decimal point or comma and includes configured frequency offsets. Direct SDR input only. DAB switches to Free frequency for values outside the channel list. |
-| **Mode** | Select DVB-S/S2/T/T2, DAB or FM-ATV. Set symbol rate/channel bandwidth, modulation, FEC and guard interval where applicable; choose DVB-S2 acquisition/CPU/GPU LDPC, DVB-T bonding, DVB-T2 PLP/GPU LDPC, or DAB channel/profile. |
+| **Mode** | Select DVB-S/S2/T/T2, DAB, AM-ATV or FM-ATV. Set symbol rate/channel bandwidth, modulation, FEC and guard interval where applicable; choose DVB-S2 acquisition/CPU/GPU LDPC, DVB-T bonding, DVB-T2 PLP/GPU LDPC, or DAB channel/profile. |
 | **Output → Program Map Table (PMT)** | View the streams in each program. |
 | **Output → Status endpoint…** | Configure the HTTP status endpoint. |
 | **Output → Renderer** | Choose embedded or external video, a TS file, UDP or SRT output; configure the additional UDP copy. |
@@ -329,7 +339,7 @@ only where applicable; hover over a control for its tooltip.
 | **Start SDR / Stop SDR** | Start or stop reception. The label changes for Linrad input and IQ-file playback. |
 | **Record IQ** | Start/stop raw sample recording during live reception, with metadata for replay. This is different from saving decoded MPEG-TS through Renderer. |
 | **BW** | Enable/bypass the IQ channel filter. The bracket keys adjust its width; DVB-T2 requires the full 8 MHz channel. |
-| **Splatterkiller** | Based on the experimental Linrad method by Leif Åsbrink (SM5BSZ). In WBFM, toggle suppression of adjacent FM stations received more strongly than the station you are listening to. It checks both sides and keeps the listening frequency fixed. [WBFM operating guide](docs/usage.md#splatterkiller-voor-wbfm-omroepontvangst) |
+| **Splatterkiller** | Toggle PE1ITR’s automatic, two-sided suppression of stronger adjacent FM stations. Inspired by SM5BSZ’s Linrad experiment, it checks above and below the tuned WBFM station while keeping the listening frequency fixed. [WBFM operating guide](docs/usage.md#splatterkiller-voor-wbfm-omroepontvangst) |
 | **TSscatterFix** | Enable/disable separate picture reconstruction during DVB reception and show/hide its panel. |
 | **Programs / DAB station list** | Click a DVB programme to switch the embedded player, or a DAB+ station to switch audio. Programs occupies the reconstruction-panel position when TSscatterFix is off. External DVB players select their own programme. |
 | **EIT** | Toggle the programme details window. On HDMI, opening the window also shows the Nu / Straks overlay and its programme progress line. Closing the window hides the overlay. IQ replay uses the recorded sample time. |
@@ -593,13 +603,27 @@ SDR/USB, decoding and display costs are additional. See the
 rounding by one integer sample count; response, delay and strong-adjacent-signal
 rejection are checked by `make test-bandfilter test-iq-shift`.
 
+## AM-ATV reception
+
+Tune to the **video carrier** and select **Mode → AM-ATV**. Choose **PAL B/G** or **SECAM D/K** and set the mono FM sound carrier to **+5.5**, **+6.0** or **+6.5 MHz**. Start with 16 or 20 MS/s and leave **BW** off for colour and sound. The VSB channel filter is automatic. **BW** adds a narrower filter around the video carrier for DX. **Frame stacking** averages six consecutive fields on the internal display and HDMI above 10 MS/s. The standalone worker and replay tests are described in the [AM-ATV component guide](components/amatv/README.md).
+
+Under **Mode → AM-ATV → Video detection**, **Envelope** (default) recovers the picture from the signal amplitude. **Synchronous** follows the phase of the video carrier and falls back to envelope detection while acquiring it. Choose **Hybrid** when Envelope holds a rolling picture steady but Synchronous reveals more detail. Hybrid always takes line and field timing from Envelope and uses synchronous video whenever the carrier is locked.
+
+On one 28.43-second off-air PAL recording at 12 MS/s, Envelope and Hybrid each held sync on 1,414 of 1,421 fields. Hybrid also confirmed PAL burst on 693 of those fields, compared with 516 for Envelope. Synchronous alone held sync on 20 fields. These figures describe one weak signal.
+
 ## FM-ATV reception
 
-Tune the analog TV carrier, select **Mode → FM-ATV** and start reception. The internal screen and selected HDMI output show the same 4:3 PAL picture. Under the internal picture, the UTC timestamp appears alongside the callsign and locator configured in **Log → My Station**.
+Tune the wideband FM carrier, select **Mode → FM-ATV** and start reception. Use 20 MS/s as a starting point for PAL colour. **FM0** is the default detector, **FM1** uses an eight-point FFT phase detector, and **FM2** combines FM1 with a search for repeating vertical sync pulses. The internal screen and selected HDMI output show the same 4:3 PAL picture. Under the internal picture, the UTC timestamp appears alongside the callsign and locator configured in **Log → My Station**.
 
 **Service info** shows the current FM detector, sync, colour burst and audio indicators, video SNR, line and raster frequencies, and a received-field counter. A grey lamp means the detector is inactive, blue means it is listening, and green means it has detected a signal. NICAM goes green after valid NICAM frames are received. Changing **BW** during reception updates the detectors as the available bandwidth crosses their thresholds. The [FM-ATV component guide](components/fmatv/README.md) lists the sample-rate and bandwidth requirements for each indicator.
 
 Above 10 MS/s, **Frame stacking** averages the last six PAL fields. Service info shows progress from **0/6** to **6/6**. Receiver Control can toggle stacking and select **FM0** (default), **FM1** or **FM2** during reception.
+
+### Analog receiver origins and references
+
+The AM-ATV worker, VSB filter, picture-carrier tracker, Hybrid detector routing and SECAM colour decoder were developed in this repository. AM-ATV shares the raster timing, PAL colour decoder, FM sound demodulation and field display with the FM-ATV integration. The television parameters follow the conventional analog systems described in ITU-R BT.470. [AM-ATV source and replay tests](components/amatv/) · [ITU-R BT.470](https://www.itu.int/rec/R-REC-BT.470/en)
+
+FM-ATV integrates Rob Hardenberg’s **atv-receiver-analog**. Its FM video de-emphasis follows the historical ITU-R F.405-1 characteristic. FM1 follows the eight-point phase detection method in Leif Åsbrink’s Linrad `fmfix()`, which FM2 also uses. The NICAM monitor incorporates a decoder from PE1ITR’s separate Apache-2.0 NICAM project. [Source provenance and notices](docs/credits.md#analog-television) · [ITU-R F.405-1](https://www.itu.int/rec/R-REC-F.405/en)
 
 ## DAB reception
 

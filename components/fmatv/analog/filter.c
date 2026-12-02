@@ -38,6 +38,19 @@ IFFilter *if_filter_create(double rate, double bandwidth)
     return f;
 fail: if_filter_destroy(f); return NULL;
 }
+/* Install caller-supplied complex linear-phase channel taps. */
+int if_filter_set_taps(IFFilter *f,const IQ *taps,size_t n)
+{
+    if(n>TAPS) return -1;
+    memset(f->time,0,N*sizeof(*f->time));
+    for(size_t j=0;j<n;++j) {
+        f->time[j][0]=taps[j].i;
+        f->time[j][1]=taps[j].q;
+    }
+    fftwf_execute(f->forward);
+    memcpy(f->response,f->freq,N*sizeof(*f->freq));
+    return 0;
+}
 IFFilter *video_deemphasis_create(double rate)
 {
     IFFilter *f=if_filter_create(rate,rate);

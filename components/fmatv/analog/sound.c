@@ -44,7 +44,7 @@ void sound_reset(Sound *s)
 }
 static Sound *create_channel(double rate, double carrier, double cutoff, SoundOutput output, void *opaque)
 {
-    if(rate<14e6 || !isfinite(rate)) return NULL;
+    if(rate<=2*(carrier+cutoff) || !isfinite(rate)) return NULL;
     Sound *s=calloc(1,sizeof(*s));
     if(s) { s->rate=rate; s->carrier=carrier; s->cutoff=cutoff; s->sink=output; s->opaque=opaque; sound_reset(s); }
     return s;
@@ -53,14 +53,15 @@ void sound_process(void *opaque, const float *video, size_t n)
 {
     sound_monitor(opaque,video,n,1);
 }
-void sound_monitor(Sound *s,const float *video,size_t n,int playback)
+static void process_channel(Sound *s,const float *video,const IQ *iq,size_t n,int playback)
 {
     double intermediate=s->rate/s->decimation;
     const float fm_scale=intermediate/(2*PI*50000);
     const double stats=1-exp(-1/(intermediate*.020));
     for(size_t j=0;j<n;++j) {
-        float v=isfinite(video[j])?video[j]:0;
+        float v=iq ? iq[j].i : isfinite(video[j]) ? video[j] : 0;
         float re=v*s->c, im=-v*s->s;
+        if(iq) { re+=iq[j].q*s->s; im+=iq[j].q*s->c; }
         double c=s->c*s->cs-s->s*s->sn;
         s->s=s->s*s->cs+s->c*s->sn; s->c=c;
         /* Four real poles per quadrature before decimation. The narrow
@@ -117,6 +118,18 @@ void sound_monitor(Sound *s,const float *video,size_t n,int playback)
     /* Do not lose the last partial audio packet at EOF or a small IQ block. */
     if(s->used && s->sink) s->sink(s->opaque,s->output,s->used);
     s->used=0;
+}
+void sound_monitor(Sound *s,const float *video,size_t n,int playback)
+{
+    process_channel(s,video,NULL,n,playback);
+}
+void sound_process_iq(Sound *s,const IQ *iq,size_t n)
+{
+    process_channel(s,NULL,iq,n,1);
+}
+Sound *sound_create_atv_iq(double rate,int sound_hz,SoundOutput output,void *opaque)
+{
+    return create_channel(rate,sound_hz,120000,output,opaque);
 }
 double sound_power(const Sound *s) { return s?s->power:0; }
 int sound_locked(const Sound *s) { return s && s->locked; }

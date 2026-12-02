@@ -5,6 +5,8 @@
 typedef struct {
     GtkWidget *stack, *lamps[9], *values[4], *caption, *detector;
     gint64 caption_second;
+    int sound_hz;
+    gboolean secam;
 } FmatvService;
 void fmatv_service_create(FmatvService *service, GtkWidget *frame);
 void fmatv_service_update(FmatvService *service, unsigned enabled, unsigned detected,

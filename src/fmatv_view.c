@@ -32,7 +32,8 @@ static gpointer receive_fields(gpointer opaque) {
         g_mutex_lock(&v->mutex);
         if (v->framestack_enabled) {
             if (!stack) stack = g_new0(LightStack,1);
-            if (v->framestack_reset || storage->fm_mode!=v->analog_info.fm_mode) light_stack_reset(stack);
+            if (v->framestack_reset || storage->format_id!=v->analog_info.format_id ||
+                ((storage->enabled^v->analog_info.enabled)&(AMATV_CARRIER|AMATV_HYBRID))) light_stack_reset(stack);
             light_stack_add(stack,pixels,(uint32_t *)v->frame);
         } else {
             memcpy(v->frame,pixels,size);
@@ -57,7 +58,7 @@ gboolean fmatv_view_start(VideoView *v, int fd, GError **error) {
     v->source_fd = fcntl(fd,F_DUPFD_CLOEXEC,3);
     v->frame = linrad_aligned_alloc(32,4*FMATV_WIDTH*FMATV_HEIGHT);
     if (v->source_fd<0 || !v->frame) {
-        g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_FAILED,"Cannot open FM-ATV video display");
+        g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_FAILED,"Cannot open analog TV video display");
         video_view_stop(v);
         return FALSE;
     }
@@ -101,7 +102,7 @@ void fmatv_service_create(FmatvService *service,GtkWidget *frame) {
         gtk_label_set_xalign(GTK_LABEL(lamp),0);
         gtk_grid_attach(GTK_GRID(grid),lamp,i%3,i/3,1,1);
     }
-    gtk_widget_set_tooltip_text(service->lamps[2],"Green after six PAL fields have entered the rolling stack");
+    gtk_widget_set_tooltip_text(service->lamps[2],"Green after six video fields have entered the rolling stack");
     gtk_widget_set_tooltip_text(service->lamps[6],"Green on validated NICAM frame lock at 6.552 MHz");
     const char *names[]={"Video SNR","Line frequency","Raster frequency","Frame count"};
     for (unsigned i=0;i<G_N_ELEMENTS(names);++i) {
@@ -112,8 +113,8 @@ void fmatv_service_create(FmatvService *service,GtkWidget *frame) {
         gtk_label_set_xalign(GTK_LABEL(value),0);
         gtk_grid_attach(GTK_GRID(grid),value,1,3+i,2,1);
     }
-    gtk_widget_set_tooltip_text(service->values[3],"Received PAL fields since the receiver started");
-    GtkWidget *mode=gtk_label_new("FM detector");
+    gtk_widget_set_tooltip_text(service->values[3],"Received video fields since the receiver started");
+    GtkWidget *mode=gtk_label_new("Video detector");
     gtk_label_set_xalign(GTK_LABEL(mode),0);
     gtk_grid_attach(GTK_GRID(grid),mode,0,7,1,1);
     GtkWidget *detector=service->detector=gtk_label_new("FM0");
@@ -128,8 +129,14 @@ void fmatv_service_update(FmatvService *service,unsigned enabled,unsigned detect
     for (unsigned i=0;i<G_N_ELEMENTS(lamp_names);++i) {
         const char *color=!(enabled & lamp_flags[i]) ? "#888888" :
             (detected & lamp_flags[i]) ? "#36d866" : "#4098ef";
-        char markup[128];
-        g_snprintf(markup,sizeof(markup),"<span foreground=\"%s\">●</span> %s",color,lamp_names[i]);
+        char audio[32], markup[128];
+        const char *name=service->secam && lamp_flags[i]==FMATV_BURST ? "Colour ident" : lamp_names[i];
+        if (service->sound_hz && lamp_flags[i]==FMATV_MONO) {
+            g_snprintf(audio,sizeof(audio),"Audio %.1f MHz",service->sound_hz/1e6);
+            name=audio;
+        }
+        gtk_widget_set_visible(service->lamps[i],!service->sound_hz || i<=3);
+        g_snprintf(markup,sizeof(markup),"<span foreground=\"%s\">●</span> %s",color,name);
         if (lamp_flags[i]==FMATV_STACK) {
             size_t used=strlen(markup);
             g_snprintf(markup+used,sizeof(markup)-used," %u/%u",stacked,(unsigned)LIGHT_STACK_FRAMES);

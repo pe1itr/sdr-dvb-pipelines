@@ -53,3 +53,16 @@ FAAD2 sources and licensing: https://github.com/knik0/faad2
 The offline Moon tracker uses Astronomy Engine for C v2.1.19 by Don Cross.
 Upstream: https://github.com/cosinekitty/astronomy/tree/v2.1.19/source/c
 License: docs/licenses/Astronomy-Engine-MIT.txt (MIT).
+
+The FM-ATV NICAM core comes from pe1itr/nicam, revision 25f06a1,
+under Apache-2.0. Upstream notice follows.
+
+NICAM Direct QPSK Experiments
+Copyright 2026 Rob Hardenberg
+
+This project was created by Rob Hardenberg (PE1ITR).
+
+Attribution is not required for private or experimental use, but if you use
+this software, measurements, plots, or derived results in publications, talks,
+articles, videos, or public projects, attribution to Rob Hardenberg (PE1ITR)
+is appreciated.

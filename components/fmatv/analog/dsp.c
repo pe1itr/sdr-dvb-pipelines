@@ -431,7 +431,7 @@ static void raster_sample(Decoder *d, float v, float guide, const PalDecoder *co
     int g = color?0:(int)lrintf(video_clip((v-d->blank)*(1.f/.7f))*255);
     /* Fill all crossed pixels, including when the input rate is low. */
     unsigned gg=d->guided?(unsigned)lrintf(video_clip(guide*(1.f/.7f))*255):0;
-    uint32_t rgb=color?pal_rgb(color):0;
+    uint32_t rgb=d->colour_pixel ? d->colour_pixel(d->colour_context,(unsigned)x) : color ? pal_rgb(color) : 0;
     int old_column = d->column;
     while (d->column <= x && d->column < WIDTH) {
         int k=d->row*WIDTH+d->column++;
@@ -696,7 +696,8 @@ static void process(Decoder *d, const IQ *iq, const IQ *guide,
 
         }
         if(d->free_sync) free_raster_clock(d,1);
-        if(prepared) pal_track_prepared(&d->pal,prepared+j,v,d->tick,d->line,d->have_line);
+        if(d->colour_sample) d->colour_sample(d->colour_context,v,d->tick,d->line,d->have_line);
+        else if(prepared) pal_track_prepared(&d->pal,prepared+j,v,d->tick,d->line,d->have_line);
         else if(d->color) pal_sample(&d->pal,v,d->tick,d->line,d->have_line);
         const PalDecoder *color=d->color?&d->pal:NULL;
         if(d->preview) raster_sample(d->preview,v,v,color);

@@ -43,6 +43,7 @@ void source_pluto_diagnostics(Source *s, char *out, size_t capacity);
 void source_get_stats(Source *s, SourceStats *stats);
 void source_close(Source *s);
 typedef struct IFFilter IFFilter;
+int if_filter_set_taps(IFFilter *filter,const IQ *taps,size_t count);
 IFFilter *if_filter_create(double rate, double bandwidth);
 /* Linear-phase PAL F.405-1 inverse; group delay VIDEO_EQ_DELAY samples. */
 #define VIDEO_EQ_DELAY 128
@@ -128,6 +129,10 @@ typedef struct Decoder {
     float sync_delay[VIDEO_EQ_DELAY];
     unsigned sync_delay_pos;
     PalDecoder pal;
+    /* Optional external colour decoder shares the recovered line clock. */
+    void *colour_context;
+    void (*colour_sample)(void *,float,uint64_t,uint64_t,int);
+    uint32_t (*colour_pixel)(void *,unsigned);
     int no_video_raster, no_guide_raster; /* Sync remains active when unused images are omitted. */
     FrameFn frame;
     void *opaque;

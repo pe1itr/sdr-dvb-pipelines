@@ -120,10 +120,10 @@ GUI_HEADERS += src/sdr_rx_status.h src/status_http.h src/program_view.h src/srt_
 GUI_HEADERS += src/decoder_margin.h src/hackrf_gain.h
 GUI_HEADERS += src/signal_meter.h components/mt_express/scan.h
 GUI_HEADERS += src/wbfm.h src/wbfm_splatter.h src/rx_limits.h components/rds/rds.h
-GUI_SOURCES += components/rds/rds.c src/wbfm.c src/fmatv_view.c components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
+GUI_SOURCES += components/rds/rds.c src/wbfm.c src/fmatv_view.c $(wildcard components/amatv/*.c) components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
 GTK_CFLAGS += $(shell pkg-config --cflags sdl2)
 GTK_LIBS += $(shell pkg-config --libs sdl2)
-GUI_HEADERS += $(wildcard components/fmatv/*.h components/fmatv/analog/*.h components/fmatv/analog/nicam_core/*.h components/fmatv/analog/nicam_core/*.c) src/fmatv_view.h src/reception_log.h src/maidenhead.h
+GUI_HEADERS += $(wildcard components/amatv/*.h components/fmatv/*.h components/fmatv/analog/*.h components/fmatv/analog/nicam_core/*.h components/fmatv/analog/nicam_core/*.c) src/fmatv_view.h src/reception_log.h src/maidenhead.h
 GUI_HEADERS += $(BUILD_DIR)/generated/linrad_build_info.h $(BUILD_DIR)/generated/api_docs.h
 GTK_CFLAGS += -I$(BUILD_DIR)/generated
 GUI_HEADERS += src/leansdr_backend.h src/decoder_view.h src/decoder_monitor.h src/dvbt_backend.h src/dvbt2_backend.h src/video_view.h src/scatter_view.h src/scatter_backend.h src/ts_info.h src/ts_info_view.h
@@ -525,3 +525,11 @@ $(BUILD_DIR)/mt_express_rx: components/mt_express/receiver.c components/mt_expre
 
 $(BUILD_DIR)/linrad_dvb: $(BUILD_DIR)/mt_express_rx
 endif
+
+AMATV_SHARED := $(addprefix components/fmatv/analog/,dsp.c filter.c pal.c pal_pipeline.c sound.c video_quality.c)
+$(BUILD_DIR)/amatv_worker: components/amatv/tools/main.c $(wildcard components/amatv/*.c) $(AMATV_SHARED) $(wildcard components/amatv/*.h components/fmatv/analog/*.h) components/fmatv/fmatv.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(shell pkg-config --cflags glib-2.0 sdl2 fftw3f) $(filter %.c,$^) -o $@ $(shell pkg-config --libs glib-2.0 sdl2 fftw3f) -lm
+
+.PHONY: test-amatv
+test-amatv: $(BUILD_DIR)/amatv_worker
+	OPENBLAS_NUM_THREADS=1 python3 components/amatv/tests/reception.py $<

@@ -1,5 +1,6 @@
 #ifndef SOUND_H
 #define SOUND_H
+#include "atv.h"
 #include <stddef.h>
 #include <stdint.h>
 /* Mono FM sound at 6 MHz in the composite baseband. Output is 48 kHz float. */
@@ -7,6 +8,8 @@ typedef void (*SoundOutput)(void *, const float *, size_t);
 typedef struct Sound Sound;
 int sound_enabled(double rate, double bandwidth);
 Sound *sound_create(double rate, SoundOutput output, void *opaque);
+Sound *sound_create_atv_iq(double rate,int sound_hz, SoundOutput output, void *opaque);
+void sound_process_iq(Sound *s,const IQ *iq,size_t count);
 void sound_reset(Sound *s);
 void sound_process(void *opaque, const float *video, size_t n);
 /* Carrier statistics stay current when PCM output is disabled. */

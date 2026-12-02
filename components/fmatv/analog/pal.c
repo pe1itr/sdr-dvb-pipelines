@@ -57,14 +57,21 @@ static void burst(PalDecoder *p)
     p->burst_power[k]+=alpha*(c*c+s*s-p->burst_power[k]);
     if(p->burst_count[0]<8 || p->burst_count[1]<8) goto seeking;
     double length[2];
+    int weak=0;
     for(unsigned j=0;j<2;++j) {
         length[j]=hypot(p->burst_c[j],p->burst_s[j]);
-        if(length[j]<.035 || length[j]>.3 ||
-           length[j]*length[j]<(tracking?.15:.3)*p->burst_power[j]) goto seeking;
+        /* A reduced AM chroma level can leave a clean swinging burst.
+         * Demand stronger phase coherence on each weak parity. */
+        int weak_parity=p->allow_weak_burst && length[j]<.035;
+        weak|=weak_parity;
+        double min_length=weak_parity ? .016 : .035;
+        double coherence=weak_parity ? .70 : tracking ? .15 : .30;
+        if(length[j]<min_length || length[j]>.3 ||
+           length[j]*length[j]<coherence*p->burst_power[j]) goto seeking;
     }
     c=p->burst_c[k]/length[k]; s=p->burst_s[k]/length[k];
     double other_c=p->burst_c[k^1]/length[k^1], other_s=p->burst_s[k^1]/length[k^1];
-    if(fabs(c*other_c+s*other_s)>.45) goto seeking;
+    if(fabs(c*other_c+s*other_s)>(weak ? .30 : .45)) goto seeking;
     double ac=-(c+other_c), as=-(s+other_s), norm=hypot(ac,as);
     double phase=atan2(as,ac);
     if(p->tracked_tick && p->tick>p->tracked_tick) {
@@ -85,7 +92,7 @@ static void burst(PalDecoder *p)
     /* Confirm acquisition before enabling the weaker tracking criterion;
      * isolated noise coincidences must not start the long integration. */
     p->locked=p->locked || p->good>=8;
-    if(p->locked) p->last_lock=p->tick;
+    if(p->locked) { p->last_lock=p->tick; ++p->locked_lines; }
     ++p->burst_updates;
     p->have_burst=1;
     return;

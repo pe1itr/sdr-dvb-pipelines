@@ -40,6 +40,13 @@ and live performance diagnostics. Those contributions extend the original
 decoders; their authors retain credit for the underlying receiver cores.
 The component records below document both origins and subsequent local changes.
 
+## Analog television
+
+- **FM-ATV.** The twelve files first imported under `components/fmatv/analog/` in Linrad DVB commit `c30a4c0` match the corresponding files in PE1ITR’s `atv-receiver-analog` revision `e51bb5a` byte for byte. Later changes added the application integration, monitoring and shared paths used by AM-ATV. The upstream README at that revision states that no project-wide license had been specified. The Linrad DVB repository documents its own licensing separately below. [Upstream source and README](https://github.com/pe1itr/atv-receiver-analog/tree/e51bb5a) · [FM-ATV integration](../components/fmatv/README.md)
+- **FM detector method.** FM1 follows the eight-sample FFT phase detector in Linrad’s `fmfix()` by Leif Åsbrink / SM5BSZ. The analog receiver implements it with a fixed-size FFT and SIMD code. FM2 reuses FM1 and adds vertical-sync candidate selection. [Detector source](../components/fmatv/analog/dsp.c) · [Linrad](https://www.sm5bsz.com/linuxdsp/linrad.htm)
+- **NICAM.** The integrated frame-lock monitor uses a modified copy of PE1ITR’s NICAM decoder from revision `25f06a1`. Its source project credits Rob Hardenberg and cites ETSI 300 163. The bundled core includes the Apache-2.0 license and a record of the integration changes. [Upstream project and references](https://github.com/pe1itr/nicam/tree/25f06a1) · [Import record](../components/fmatv/analog/nicam_core/ORIGIN.txt) · [License](../components/fmatv/analog/nicam_core/LICENSE)
+- **AM-ATV.** The AM-specific DSP and worker are local to Linrad DVB. They reuse PE1ITR’s analog receiver code for PAL, raster recovery and FM sound, and share the application’s field display and stacking. FFTW, SDL2 and GLib are external dependencies. [AM-ATV implementation](../components/amatv/README.md)
+
 ## License
 
 Linrad DVB is licensed under **GNU GPL version 3 only (`GPL-3.0-only`)**.

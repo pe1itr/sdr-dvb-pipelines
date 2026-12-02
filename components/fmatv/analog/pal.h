@@ -7,7 +7,8 @@ typedef struct {
     double rate, step_c, step_s, osc_c, osc_s;
     uint64_t tick, line, last_lock;
     int initialized, gate_done, count, have_burst, good, locked;
-    unsigned burst_updates;
+    unsigned burst_updates, locked_lines;
+    int allow_weak_burst;
     double burst_c[2], burst_s[2], burst_power[2];
     unsigned burst_count[2], parity;
     double burst_frequency, tracked_phase;

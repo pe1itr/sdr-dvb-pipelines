@@ -3221,6 +3221,56 @@ static gboolean exercise_fmatv(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+/* The input config supplies an AM SECAM D/K recording with 6.5 MHz sound. */
+static gboolean exercise_amatv(gpointer data) {
+    App *a=data;
+    static int phase,ticks;
+    g_assert_cmpint(++ticks,<,160);
+    if (!phase) {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),SOURCE_FILE);
+        select_standard(a->standard_box,STANDARD_AMATV);
+        filter_apply(a,1000000,FALSE);
+        filter_step(a,-1);
+        g_assert_false(g_key_file_get_boolean(a->config,"file","filter_enabled",NULL));
+        g_assert_cmpint(g_key_file_get_integer(a->config,"file","filter_bandwidth",NULL),==,950000);
+        gtk_button_clicked(GTK_BUTTON(a->filter_box));
+        g_assert_true(g_key_file_get_boolean(a->config,"file","filter_enabled",NULL));
+        gtk_button_clicked(GTK_BUTTON(a->filter_box));
+        g_assert_false(g_key_file_get_boolean(a->config,"file","filter_enabled",NULL));
+        show_mode(NULL,a);
+        g_assert_true(gtk_widget_get_mapped(a->amatv_sound_box));
+        g_assert_false(gtk_widget_get_mapped(a->fmatv_detector_box));
+        g_assert_cmpint(amatv_sound_hz(a),==,5500000);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->amatv_sound_box),1);
+        g_assert_cmpint(amatv_sound_hz(a),==,6000000);
+        gtk_button_clicked(GTK_BUTTON(a->power_button));
+        g_assert_true(a->running);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->amatv_detector_box),AM_HYBRID);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->amatv_norm_box),1);
+        g_assert_cmpint(amatv_sound_hz(a),==,6500000);
+        gtk_button_clicked(GTK_BUTTON(a->framestack_box));
+        g_assert_true(a->video_view.framestack_enabled);
+        phase=1;
+    } else if (phase==1) {
+        VideoView *v=&a->video_view;
+        g_mutex_lock(&v->mutex);
+        gboolean ready=v->stack_fields==6 && (v->analog_info.enabled&AMATV_HYBRID) && (v->analog_info.detected&(7|AMATV_CARRIER))==(7|AMATV_CARRIER);
+        g_mutex_unlock(&v->mutex);
+        if (!ready) return G_SOURCE_CONTINUE;
+        decoder_tick(a);
+        g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(a->analog_service.lamps[2])),"6/6"));
+        g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(a->analog_service.lamps[3])),"6.5 MHz"));
+        gtk_button_clicked(GTK_BUTTON(a->power_button));
+        phase=2;
+    } else if (!a->running) {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->amatv_norm_box),0);
+        g_assert_cmpint(amatv_sound_hz(a),==,6000000);
+        gtk_main_quit();
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
 static gboolean exercise_splatter_button(gpointer data) {
     App *a=data;
     g_assert_false(gtk_widget_get_visible(a->wbfm_splatter_button));
@@ -3259,13 +3309,15 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--decoder-worker=dvbt"))
         return dvbt_backend_main(argc-1, argv+1);
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=fmatv")) return fmatv_worker(argc-1,argv+1);
+    if (argc>1 && !strcmp(argv[1],"--decoder-worker=amatv")) return amatv_worker(argc-1,argv+1);
+    gboolean amatv_test=argc==3 && !strcmp(argv[1],"--test-amatv");
     gboolean detector_test=argc==3 && !strcmp(argv[1],"--test-fmatv-detector");
     gboolean splatter_test=argc==3 && !strcmp(argv[1],"--test-splatter");
     gboolean fmatv_test=argc==3 && !strcmp(argv[1],"--test-fmatv");
     gboolean preset_test=argc==3 && !strcmp(argv[1],"--test-presets");
     gboolean moon_test=argc==3 && !strcmp(argv[1],"--test-moon");
     gboolean network_test=argc==3 && !strcmp(argv[1],"--test-network-info");
-    if (detector_test || splatter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
+    if (amatv_test || detector_test || splatter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
     g_assert_cmpint(argc, ==, 2);
     App a = {.sr = 125000, .tune_fd = -1};
     a.config = g_key_file_new();
@@ -3273,7 +3325,7 @@ int main(int argc, char **argv) {
     a.directory = g_path_get_dirname(a.config_path);
     g_assert_true(g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL));
     signal(SIGPIPE, SIG_IGN);
-    g_timeout_add(fmatv_test ? 50 : 150, detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
+    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
     gui(&a,FALSE);
     g_assert_false(a.running);
     g_assert_cmpint(a.exit_code, ==, 0);
