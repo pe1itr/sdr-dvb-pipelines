@@ -2760,8 +2760,9 @@ static void exercise_bonding(void) {
     g_assert_no_error(load_error);source_defaults(&a);
     apply_receiver_theme();
     bonding_create_button(&a);a.bonding_box=gtk_check_button_new();
+    scatter_refresh(&a);
     gtk_widget_show_all(a.bonding_button);
-    GtkRequisition off_size,on_size;gtk_widget_get_preferred_size(a.bonding_button,NULL,&off_size);
+    g_assert_false(gtk_widget_get_visible(a.bonding_button));
     g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(a.bonding_button)),==,"Bonding\n○ Off");
     g_object_ref_sink(a.bonding_button);g_object_ref_sink(a.bonding_box);
     g_signal_connect(a.bonding_box,"toggled",G_CALLBACK(bonding_changed),&a);
@@ -2773,6 +2774,9 @@ static void exercise_bonding(void) {
         "\"config\":{\"bandwidth\":40000,\"guard\":32,\"fec\":3,\"frequency\":144550000}}",-1,NULL));
     g_assert_true(select_iq_file(&a,iq,&error));g_assert_no_error(error);
     g_assert_cmpint(a.standard,==,2);g_assert_cmpint(a.sr,==,40000);g_assert_true(bonding_enabled(&a));
+    scatter_refresh(&a);
+    g_assert_true(gtk_widget_get_visible(a.bonding_button));
+    GtkRequisition off_size,on_size;gtk_widget_get_preferred_size(a.bonding_button,NULL,&off_size);
     g_assert_false(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a.bonding_box)));
     g_assert_null(receiver_offset_problem(&a));
     build_pipeline(&a);gboolean wrapper=FALSE,offset=FALSE;
@@ -3065,6 +3069,38 @@ static gboolean exercise_network_info(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+static gboolean exercise_fmatv_detector(gpointer data) {
+    App *a=data;
+    GtkComboBox *box=GTK_COMBO_BOX(a->fmatv_detector_box);
+    select_standard(a->standard_box,STANDARD_FMATV);
+    show_mode(NULL,a);
+    g_assert_true(gtk_widget_get_mapped(a->fmatv_detector_box));
+    g_assert_cmpint(gtk_combo_box_get_active(box),==,0);
+    gtk_combo_box_set_active(box,1);
+    g_assert_cmpint(a->fmatv_detector,==,1);
+
+    int fd=g_file_open_tmp("linrad-test-detector-XXXXXX",&a->fmatv_control,NULL);
+    g_assert_cmpint(fd,>=,0); close(fd);
+    a->running=TRUE;
+    gtk_widget_set_sensitive(a->controls,FALSE);
+    g_assert_true(gtk_widget_is_sensitive(a->fmatv_detector_box));
+    gtk_combo_box_set_active(box,2);
+    char *settings=NULL;
+    g_assert_true(g_file_get_contents(a->fmatv_control,&settings,NULL,NULL));
+    g_assert_true(g_str_has_suffix(settings," 2")); g_free(settings);
+    g_key_file_set_boolean(a->config,"status","control",TRUE);
+    const char *error=NULL;
+    g_assert_cmpstr(network_control(a,"fmatv/fmdetector/fm0",&error),==,"200 OK");
+    g_assert_cmpint(gtk_combo_box_get_active(box),==,0);
+    g_unlink(a->fmatv_control); g_clear_pointer(&a->fmatv_control,g_free);
+    a->running=FALSE;
+    gtk_widget_set_sensitive(a->controls,TRUE);
+    select_standard(a->standard_box,2);
+    g_assert_false(gtk_widget_get_mapped(a->fmatv_detector_box));
+    gtk_main_quit();
+    return G_SOURCE_REMOVE;
+}
+
 /* The config supplies a PAL colour IQ recording at least one second long. */
 static gboolean exercise_fmatv(gpointer data) {
     App *a=data;
@@ -3106,8 +3142,9 @@ static gboolean exercise_fmatv(gpointer data) {
             a->video_view.analog_info.fm_mode==1;
         g_mutex_unlock(&a->video_view.mutex);
         if (!mono) return G_SOURCE_CONTINUE;
-        const char *error=NULL;
-        g_assert_cmpstr(network_control(a,"fmatv/fmdetector/fm2",&error),==,"200 OK");
+        g_assert_cmpint(gtk_combo_box_get_active(GTK_COMBO_BOX(a->fmatv_detector_box)),==,1);
+        g_assert_true(gtk_widget_is_sensitive(a->fmatv_detector_box));
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->fmatv_detector_box),2);
         filter_apply(a,10500000,TRUE);
         phase=-3;
     } else if (phase==-3) {
@@ -3222,12 +3259,13 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--decoder-worker=dvbt"))
         return dvbt_backend_main(argc-1, argv+1);
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=fmatv")) return fmatv_worker(argc-1,argv+1);
+    gboolean detector_test=argc==3 && !strcmp(argv[1],"--test-fmatv-detector");
     gboolean splatter_test=argc==3 && !strcmp(argv[1],"--test-splatter");
     gboolean fmatv_test=argc==3 && !strcmp(argv[1],"--test-fmatv");
     gboolean preset_test=argc==3 && !strcmp(argv[1],"--test-presets");
     gboolean moon_test=argc==3 && !strcmp(argv[1],"--test-moon");
     gboolean network_test=argc==3 && !strcmp(argv[1],"--test-network-info");
-    if (splatter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
+    if (detector_test || splatter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
     g_assert_cmpint(argc, ==, 2);
     App a = {.sr = 125000, .tune_fd = -1};
     a.config = g_key_file_new();
@@ -3235,7 +3273,7 @@ int main(int argc, char **argv) {
     a.directory = g_path_get_dirname(a.config_path);
     g_assert_true(g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL));
     signal(SIGPIPE, SIG_IGN);
-    g_timeout_add(fmatv_test ? 50 : 150, splatter_test ? exercise_splatter_button : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
+    g_timeout_add(fmatv_test ? 50 : 150, detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
     gui(&a,FALSE);
     g_assert_false(a.running);
     g_assert_cmpint(a.exit_code, ==, 0);

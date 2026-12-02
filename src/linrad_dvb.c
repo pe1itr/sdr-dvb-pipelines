@@ -109,6 +109,7 @@ typedef struct {
     GtkWidget *t2_controls, *t2_plp_box, *t2_gpu_box;
     GtkWidget *bonding_box, *bonding_button, *local_pilot_box;
     char *bond_control, *bond_json, *fmatv_control;
+    GtkWidget *fmatv_controls, *fmatv_detector_box;
     int fmatv_detector;
     GtkWidget *wbfm_controls;
     char *wbfm_mute, *wbfm_splatter_control;
@@ -169,6 +170,7 @@ typedef struct {
 } App;
 
 enum { STANDARD_FMATV = 5, STANDARD_WBFM };
+static const char *fmatv_detector_names[]={"FM0","FM1","FM2"};
 static const char *standards[] = {"DVB-S", "DVB-S2", "DVB-T", "DVB-T2", "DAB", [STANDARD_FMATV] = FMATV_NAME, [STANDARD_WBFM] = "WBFM"};
 static const int deemphasis_values[]={0,50,75};
 
@@ -1207,6 +1209,7 @@ static void scatter_refresh(App *a) {
     if (a->s2_controls) gtk_widget_set_visible(a->s2_controls,a->standard==1 && !hardware_ts_source(a));
     if (a->local_pilot_box) gtk_widget_set_visible(a->local_pilot_box,a->standard==2 && !knucker_source(a));
     if (a->bonding_box) gtk_widget_set_visible(a->bonding_box,a->standard==2 && !knucker_source(a));
+    if (a->bonding_button) gtk_widget_set_visible(a->bonding_button,a->standard==2);
     if (a->scatter_view.frame) gtk_widget_set_visible(a->scatter_view.frame, use_scatter(a));
     gboolean fmatv = a->standard == STANDARD_FMATV;
     gboolean radio=a->standard==STANDARD_WBFM;
@@ -1218,6 +1221,10 @@ static void scatter_refresh(App *a) {
             g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL));
         gtk_widget_set_sensitive(a->wbfm_splatter_button,wide);
         gtk_widget_set_visible(a->wbfm_splatter_button,radio);
+    }
+    if (a->fmatv_controls) {
+        gtk_widget_set_visible(a->fmatv_controls,fmatv);
+        gtk_widget_set_sensitive(a->fmatv_controls,!a->stopping);
     }
     if (a->wbfm_controls) gtk_widget_set_visible(a->wbfm_controls,radio);
     if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),!radio);
@@ -2109,6 +2116,26 @@ static gboolean fmatv_write_settings(App *a,int mode,GError **error) {
     char settings[32];
     g_snprintf(settings,sizeof(settings),"%.0f %d",fmatv_bandwidth(a),mode);
     return g_file_set_contents(a->fmatv_control,settings,-1,error);
+}
+
+static gboolean fmatv_set_detector(App *a,int mode) {
+    if (mode==a->fmatv_detector) return TRUE;
+    if (a->running && (!a->fmatv_control || !fmatv_write_settings(a,mode,NULL))) return FALSE;
+    a->fmatv_detector=mode;
+    if (a->fmatv_detector_box)
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->fmatv_detector_box),mode);
+    if (!a->running && a->preview) refresh_preview(a);
+    return TRUE;
+}
+
+static void fmatv_detector_changed(GtkComboBox *box,gpointer data) {
+    App *a=data;
+    int mode=gtk_combo_box_get_active(box);
+    if (mode==a->fmatv_detector) return;
+    if (mode<0 || a->stopping || !fmatv_set_detector(a,mode)) {
+        gtk_combo_box_set_active(box,a->fmatv_detector);
+        status(a,"Cannot update FM detector");
+    }
 }
 
 static void filter_apply(App *a, int width, gboolean enabled) {
@@ -3531,8 +3558,7 @@ static gboolean decoder_tick(gpointer data) {
         if (a->analog_service.stack) {
             gboolean running=a->running && !a->stopping;
             double rate=g_key_file_get_double(a->config,sources[a->source],"sample_rate",NULL);
-            const char *labels[]={"FM0","FM1","FM2"};
-            const char *mode=labels[fresh ? info.fm_mode : a->fmatv_detector];
+            const char *mode=fmatv_detector_names[fresh ? info.fm_mode : a->fmatv_detector];
             GtkLabel *detector=GTK_LABEL(a->analog_service.detector);
             if (strcmp(gtk_label_get_text(detector),mode)) gtk_label_set_text(detector,mode);
             unsigned enabled=fmatv_detectors(rate,fmatv_bandwidth(a));
@@ -5352,6 +5378,7 @@ static void bonding_clicked(GtkButton *button,gpointer data) {
 }
 static GtkWidget *bonding_create_button(App *a) {
     a->bonding_button=gtk_button_new_with_label("Bonding\n○ Off");
+    gtk_widget_set_no_show_all(a->bonding_button,TRUE);
     gtk_widget_set_name(a->bonding_button,"spectrum-bonding");
     atk_object_set_name(gtk_widget_get_accessible(a->bonding_button),"DVB-T bonding detected / enable merger");
     g_signal_connect(a->bonding_button,"clicked",G_CALLBACK(bonding_clicked),a);
@@ -5392,6 +5419,17 @@ static void deemphasis_changed(GtkComboBox *box,gpointer data) {
 static void create_mode_renderer(App *a) {
     a->mode_dialog = settings_dialog(a, "Mode · Receiver settings", &a->controls);
     gtk_widget_set_size_request(a->mode_dialog, 440, 260);
+    /* The other mode controls are locked during reception. The detector can switch live. */
+    a->fmatv_controls=gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(a->fmatv_controls),12);
+    gtk_container_set_border_width(GTK_CONTAINER(a->fmatv_controls),12);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->mode_dialog))),
+        a->fmatv_controls,FALSE,FALSE,0);
+    a->fmatv_detector_box=combo(a->fmatv_controls,"FM detector",0,
+        fmatv_detector_names,G_N_ELEMENTS(fmatv_detector_names),a->fmatv_detector);
+    g_signal_connect(a->fmatv_detector_box,"changed",G_CALLBACK(fmatv_detector_changed),a);
+    gtk_widget_show_all(a->fmatv_controls);
+    gtk_widget_set_no_show_all(a->fmatv_controls,TRUE);
     a->standard_box = combo(a->controls,"Mode",0,NULL,0,-1);
     GtkComboBoxText *modes=GTK_COMBO_BOX_TEXT(a->standard_box);
     const int order[]={0,1,2,3,STANDARD_FMATV,-1,4,STANDARD_WBFM};
@@ -5818,7 +5856,7 @@ static void gui(App *a, gboolean start_usb) {
     atk_object_set_name(gtk_widget_get_accessible(a->scatter_box),"TSscatterFix on/off");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->scatter_box),a->scatter);
     gtk_box_pack_start(GTK_BOX(a->iq_view.filter_controls),a->scatter_box,FALSE,FALSE,0);
-    a->framestack_box=gtk_toggle_button_new_with_label("Fram Stacking");
+    a->framestack_box=gtk_toggle_button_new_with_label("Frame Stack");
     gtk_widget_set_name(a->framestack_box,"spectrum-scatter");
     gtk_widget_set_tooltip_text(a->framestack_box,"Average the last six PAL fields above 10 MS/s.");
     gtk_box_pack_start(GTK_BOX(a->iq_view.filter_controls),a->framestack_box,FALSE,FALSE,0);
@@ -6409,12 +6447,8 @@ static const char *network_control(gpointer data,const char *command,const char 
         if (a->standard!=STANDARD_FMATV)
             return control_failure(error,conflict,"Select FM-ATV first");
         int mode=value[2]-'0';
-        if (mode!=a->fmatv_detector) {
-            if (a->running && (!a->fmatv_control || !fmatv_write_settings(a,mode,NULL)))
-                return control_failure(error,"500 Internal Server Error","Cannot update FM detector");
-            a->fmatv_detector=mode;
-            if (!a->running) refresh_preview(a);
-        }
+        if (!fmatv_set_detector(a,mode))
+            return control_failure(error,"500 Internal Server Error","Cannot update FM detector");
         return "200 OK";
     }
     if (g_str_has_prefix(command,"fmatv/framestack/")) {
