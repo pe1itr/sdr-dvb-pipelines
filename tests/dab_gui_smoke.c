@@ -301,15 +301,23 @@ static gboolean exercise_dab(gpointer data) {
     g_assert_cmpint(gtk_image_get_storage_type(GTK_IMAGE(a->dab.image)),==,GTK_IMAGE_EMPTY);
     GtkComboBox *modes=GTK_COMBO_BOX(a->standard_box);
     GtkTreeModel *model=gtk_combo_box_get_model(modes);
-    const char *expected[]={"DVB-S","DVB-S2","DVB-T","DVB-T2","FM-ATV",NULL,"DAB","WBFM"};
+    const char *expected[]={"Video Modes","DVB-S","DVB-S2","DVB-T","DVB-T2","FM-ATV","Audio Modes","DAB","WBFM"};
     g_assert_cmpint(gtk_tree_model_iter_n_children(model,NULL),==,G_N_ELEMENTS(expected));
     for (unsigned i=0;i<G_N_ELEMENTS(expected);++i) {
         GtkTreeIter iter;
         gtk_tree_model_iter_nth_child(model,&iter,NULL,i);
         char *id=NULL;
         gtk_tree_model_get(model,&iter,gtk_combo_box_get_id_column(modes),&id,-1);
-        g_assert_cmpstr(id,==,expected[i]);
-        g_assert_cmpint(gtk_combo_box_get_row_separator_func(modes)(model,&iter,NULL),==,!expected[i]);
+        char *label=NULL;
+        gtk_tree_model_get(model,&iter,0,&label,-1);
+        g_assert_cmpstr(label,==,expected[i]);
+        g_assert_cmpstr(id,==,(i==0 || i==6) ? NULL : expected[i]);
+        GtkCellArea *area=gtk_cell_layout_get_area(GTK_CELL_LAYOUT(modes));
+        gtk_cell_area_apply_attributes(area,model,&iter,FALSE,FALSE);
+        GList *cells=gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(modes));
+        g_assert_cmpint(gtk_cell_renderer_get_sensitive(cells->data),==,id!=NULL);
+        g_list_free(cells);
+        g_free(label);
         g_free(id);
     }
     select_standard(a->standard_box,0);

@@ -2907,7 +2907,7 @@ static gboolean exercise_presets(gpointer data) {
         /* Mode, hardware and display controls must all follow the snapshot. */
         gtk_button_clicked(GTK_BUTTON(a->preset_buttons[1]));
         g_assert_cmpint(a->standard,==,1);
-        g_assert_cmpint(gtk_combo_box_get_active(GTK_COMBO_BOX(a->standard_box)),==,1);
+        g_assert_cmpstr(gtk_combo_box_get_active_id(GTK_COMBO_BOX(a->standard_box)),==,"DVB-S2");
         g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(a->hardware_entries[2][0])),==,"type=b200");
         g_assert_cmpfloat(a->iq_view.floor,==,-142);g_assert_cmpfloat(a->iq_view.meter.span,==,70);
         gtk_button_clicked(GTK_BUTTON(a->preset_buttons[0]));

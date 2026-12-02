@@ -5430,13 +5430,14 @@ static GtkWidget *bonding_create_button(App *a) {
     bonding_refresh(a);
     return a->bonding_button;
 }
-static gboolean mode_separator(GtkTreeModel *model,GtkTreeIter *iter,gpointer data) {
-    (void)data;
+static void mode_cell_data(GtkCellLayout *layout,GtkCellRenderer *cell,
+                           GtkTreeModel *model,GtkTreeIter *iter,gpointer data) {
+    (void)layout;
     char *id=NULL;
-    gtk_tree_model_get(model,iter,1,&id,-1);
-    gboolean separator=id==NULL;
+    gtk_tree_model_get(model,iter,gtk_combo_box_get_id_column(GTK_COMBO_BOX(data)),&id,-1);
+    g_object_set(cell,"sensitive",id!=NULL,"weight",id ? PANGO_WEIGHT_NORMAL : PANGO_WEIGHT_BOLD,
+                 "xpad",id ? 12u : 2u,NULL);
     g_free(id);
-    return separator;
 }
 
 static void splatter_toggled(GtkToggleButton *button,gpointer data) {
@@ -5477,12 +5478,18 @@ static void create_mode_renderer(App *a) {
     gtk_widget_set_no_show_all(a->fmatv_controls,TRUE);
     a->standard_box = combo(a->controls,"Mode",0,NULL,0,-1);
     GtkComboBoxText *modes=GTK_COMBO_BOX_TEXT(a->standard_box);
-    const int order[]={0,1,2,3,STANDARD_FMATV,-1,4,STANDARD_WBFM};
-    for (unsigned i=0;i<G_N_ELEMENTS(order);i++) {
-        const char *name=order[i]<0 ? NULL : standards[order[i]];
-        gtk_combo_box_text_append(modes,name,name ? name : "");
+    gtk_combo_box_text_append(modes,NULL,"Video Modes");
+    const int video_modes[]={0,1,2,3,STANDARD_FMATV};
+    for (unsigned i=0;i<G_N_ELEMENTS(video_modes);++i) {
+        const char *name=standards[video_modes[i]];
+        gtk_combo_box_text_append(modes,name,name);
     }
-    gtk_combo_box_set_row_separator_func(GTK_COMBO_BOX(modes),mode_separator,NULL,NULL);
+    gtk_combo_box_text_append(modes,NULL,"Audio Modes");
+    gtk_combo_box_text_append(modes,standards[4],standards[4]);
+    gtk_combo_box_text_append(modes,standards[STANDARD_WBFM],standards[STANDARD_WBFM]);
+    GList *mode_cells=gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(modes));
+    gtk_cell_layout_set_cell_data_func(GTK_CELL_LAYOUT(modes),mode_cells->data,mode_cell_data,modes,NULL);
+    g_list_free(mode_cells);
     select_standard(a->standard_box,a->standard);
     a->wbfm_controls=gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(a->wbfm_controls),12);
