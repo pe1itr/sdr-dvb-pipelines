@@ -101,6 +101,7 @@ typedef struct {
     GtkWidget *converter_ranges_button, *frequency_button, *frequency_display, *frequency_calculation, *gain_display, *offset_box, *receiver_offset_box, *step_box;
     GtkWidget *filter_box;
     GtkWidget *config_dialog, *hardware, *hardware_stack, *renderer_panel, *renderer_box;
+    GtkWidget *b210_input_box;
     GtkWidget *hardware_entries[SOURCE_FILE][3], *ip_box, *port_box, *header_box, *center_box;
     GtkWidget *hackrf_amp_box;
     struct { int standard, sr, fec, gi, constellation; gboolean valid; } before_hardware_ts;
@@ -242,6 +243,7 @@ static const char *source_labels[] = {"Linrad (NET input)", "Hackrf One", "B210 
     , "MT Express (Serit FTS-4334)"
 #endif
 };
+static const char *b210_ports[]={"TRX1","RX1","RX2","TRX2"};
 static const char *file_formats[] = {"s16", "u8", "cf32"};
 static gboolean hardware_source(App *a) { return a->source>0 && a->source<SOURCE_FILE; }
 enum { RENDER_CVLC, RENDER_VLC, RENDER_FFPLAY, RENDER_CUSTOM, RENDER_FILE, RENDER_EMBEDDED, RENDER_UDP, RENDER_SRT };
@@ -282,6 +284,19 @@ static char *setting(App *a, const char *section, const char *key) {
     char *value = g_key_file_get_string(a->config, section, key, &error);
     if (!value) fatal("Config [%s] %s: %s", section, key, error->message);
     return value;
+}
+
+static char *b210_receive_port(App *a) {
+    if (a->standard==4) return setting(a,"dab","rx_input");
+    char *port=g_key_file_get_string(a->config,"b210","rx_input",NULL);
+    if (port) return port;
+    /* Older INIs stored the UHD antenna name on channel zero. */
+    char *antenna=setting(a,"b210","antenna");
+    if (!strcmp(antenna,"RX2")) port=g_strdup("RX1");
+    else if (!*antenna || !strcmp(antenna,"TX/RX")) port=g_strdup("TRX1");
+    else return antenna;
+    g_free(antenna);
+    return port;
 }
 
 static int integer_setting(App *a, const char *section, const char *key, int low, int high) {
@@ -699,7 +714,6 @@ static void build_iq_stages(App *a) {
             add(s, "--channel-bandwidth"); add(s,g_ascii_dtostr(value,sizeof(value),channel_bandwidth(a)));
         }
         if (a->standard==4 && a->source==2) {
-            char *input=setting(a,"dab","rx_input");add(s,"--b210-input");add(s,input);g_free(input);
             if (g_key_file_get_boolean(a->config,"dab","mixer_enabled",NULL)) {
                 add_number(s,"--dab-if",integer_setting(a,"dab","if_hz",46000000,126428000));
                 if (g_key_file_get_boolean(a->config,"dab","lo_output_enabled",NULL)) {
@@ -712,6 +726,11 @@ static void build_iq_stages(App *a) {
         const char *net_keys[] = {"frequency", "gain", "ip", "port", "bind"};
         const char *net_flags[] = {"--frequency", "--gain", "--ip", "--port", "--bind"};
         for (int i = 0; i < 5; ++i) {
+            if (a->source==2 && !strcmp(keys[i],"antenna")) {
+                char *port=b210_receive_port(a);
+                add(s,"--b210-input");add(s,port);g_free(port);
+                continue;
+            }
             char *value = setting(a, section, a->source == SOURCE_AFEDRI ? net_keys[i] : keys[i]);
             add(s, a->source == SOURCE_AFEDRI ? net_flags[i] : flags[i]); add(s, value); g_free(value);
         }
@@ -4122,8 +4141,25 @@ static gboolean config_close(GtkWidget *widget, GdkEvent *event, gpointer data) 
     config_response(GTK_DIALOG(widget), GTK_RESPONSE_CLOSE, data); return TRUE;
 }
 
+static void b210_port_changed(GtkComboBox *box,gpointer data) {
+    App *a=data;
+    int index=gtk_combo_box_get_active(box);
+    if (index<0 || a->running) return;
+    if (a->standard==4) {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->dab_input_box),index);
+    } else {
+        g_key_file_set_string(a->config,"b210","rx_input",b210_ports[index]);
+        refresh_preview(a);
+    }
+}
+
 static void show_config(GtkWidget *widget, gpointer data) {
     (void)widget; App *a = data;
+    char *port=b210_receive_port(a);
+    g_signal_handlers_block_by_func(a->b210_input_box,b210_port_changed,a);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(a->b210_input_box),find_choice(port,b210_ports,G_N_ELEMENTS(b210_ports)));
+    g_signal_handlers_unblock_by_func(a->b210_input_box,b210_port_changed,a);
+    g_free(port);
     gtk_widget_show_all(a->config_dialog);
     /* GtkStack ignores requests for pages that are still hidden during
      * construction. Select again after showing them, including while running. */
@@ -4609,6 +4645,14 @@ static void create_config(App *a) {
             const char *net_keys[] = {"ip", "port", "bind"};
             const char *net_labels[] = {"Afedri IP address", "TCP / UDP port", "UDP bind address"};
             for (int field=0; field<((source == SOURCE_PLUTO || source == SOURCE_FCDPP || source == SOURCE_AIRSPYHF || source == SOURCE_AIRSPYR2 || (rx_rsp(sources[source]) && source != SOURCE_RSP2)) ? 1 : 3); ++field) {
+                if (source==2 && field==2) {
+                    char *port=b210_receive_port(a);
+                    a->b210_input_box=combo(grid,"Antenna port",field,b210_ports,G_N_ELEMENTS(b210_ports),
+                        find_choice(port,b210_ports,G_N_ELEMENTS(b210_ports)));
+                    g_free(port);
+                    g_signal_connect(a->b210_input_box,"changed",G_CALLBACK(b210_port_changed),a);
+                    continue;
+                }
                 if ((source == SOURCE_LIME || source == SOURCE_RSP2) && field == 1) continue;
                 GtkWidget *entry = entry_field(grid, source == SOURCE_PLUTO ? "Pluto URI (empty = USB auto)" : source == SOURCE_AFEDRI ? net_labels[field] : labels[field],
                     field, a, sources[source], source == SOURCE_AFEDRI ? net_keys[field] : keys[field]);
@@ -5568,8 +5612,8 @@ static void create_mode_renderer(App *a) {
     gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->dab_if_box),3);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->dab_if_box),g_key_file_get_double(a->config,"dab","if_hz",NULL)/1e6);
     char *input=setting(a,"dab","rx_input");
-    int rx=!strcmp(input,"TRX1") ? 0 : !strcmp(input,"RX1") ? 1 : !strcmp(input,"TRX2") ? 2 : 3;g_free(input);
-    a->dab_input_box=combo(a->dab_controls,"B210 receive port",7,(const char *[]){"TRX1","RX1","TRX2","RX2"},4,rx);
+    int rx=find_choice(input,b210_ports,G_N_ELEMENTS(b210_ports));g_free(input);
+    a->dab_input_box=combo(a->dab_controls,"B210 receive port",7,b210_ports,G_N_ELEMENTS(b210_ports),rx<0 ? 2 : rx);
     a->dab_lo_box=gtk_check_button_new_with_label("Enable conducted mixer LO output");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->dab_lo_box),g_key_file_get_boolean(a->config,"dab","lo_output_enabled",NULL));
     gtk_widget_set_tooltip_text(a->dab_lo_box,"Connect this port to the external mixer LO input. 0 dB gain, IQ level 0.05; 2.5 MHz tone at 8.192 MS/s, as in dab-monitor.");

@@ -119,6 +119,23 @@ static gboolean exercise_dab_lifecycle(gpointer data) {
 static gboolean exercise_dab(gpointer data) {
     App *a=data;
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),2);
+    select_standard(a->standard_box,0);
+    g_key_file_remove_key(a->config,"b210","rx_input",NULL);
+    g_key_file_set_string(a->config,"b210","antenna","RX2");
+    show_config(NULL,a);
+    GtkComboBoxText *ports=GTK_COMBO_BOX_TEXT(a->b210_input_box);
+    char *selected_port=gtk_combo_box_text_get_active_text(ports);
+    g_assert_cmpstr(selected_port,==,"RX1");g_free(selected_port);
+    const char *expected_ports[]={"TRX1","RX1","RX2","TRX2"};
+    for (unsigned i=0;i<G_N_ELEMENTS(expected_ports);++i) {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(ports),i);
+        selected_port=gtk_combo_box_text_get_active_text(ports);
+        g_assert_cmpstr(selected_port,==,expected_ports[i]);g_free(selected_port);
+        char *preview=describe(a);
+        char *option=g_strdup_printf("'--b210-input' '%s'",expected_ports[i]);
+        g_assert_nonnull(strstr(preview,option));g_free(option);g_free(preview);
+    }
+    gtk_widget_hide(a->config_dialog);
     select_standard(a->standard_box,4);
     g_assert_cmpint(a->sr,==,1536000);
     g_assert_null(receiver_offset_problem(a));
@@ -173,7 +190,10 @@ static gboolean exercise_dab(gpointer data) {
     char *pipeline=describe(a);
     g_assert_nonnull(strstr(pipeline,"'--dab-if' '53000000'"));
     g_assert_nonnull(strstr(pipeline,"'--dab-lo-output'"));g_free(pipeline);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->dab_input_box),0);
+    show_config(NULL,a);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(ports),0);
+    g_assert_cmpint(gtk_combo_box_get_active(GTK_COMBO_BOX(a->dab_input_box)),==,0);
+    gtk_widget_hide(a->config_dialog);
     g_assert_nonnull(receiver_offset_problem(a));
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->dab_input_box),1);
     g_assert_null(receiver_offset_problem(a));
