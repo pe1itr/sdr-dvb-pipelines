@@ -118,6 +118,14 @@ GTK_CFLAGS += -Icomponents/bonding/include
 GUI_SOURCES += src/status_http.c src/program_view.c src/srt_output.c src/dab_view.c
 GUI_HEADERS += src/sdr_rx_status.h src/status_http.h src/program_view.h src/srt_output.h src/dab_view.h components/dab/channels.h components/dab/country.h
 GUI_HEADERS += src/decoder_margin.h src/hackrf_gain.h
+ifeq ($(shell uname -s),Linux)
+GTK_CFLAGS += -DHAVE_RTL_DVBT
+GUI_SOURCES += components/rtl_dvbt/frontend.c
+GUI_HEADERS += components/rtl_dvbt/frontend.h components/rtl_dvbt/options.h
+$(BUILD_DIR)/linrad_dvb: $(BUILD_DIR)/rtl_dvbt_rx
+$(BUILD_DIR)/rtl_dvbt_rx: components/tsscatterfix/src/continuity.c components/tsscatterfix/src/ts_packet.c components/tsscatterfix/src/continuity.h components/tsscatterfix/src/ts_packet.h components/rtl_dvbt/receiver.c components/rtl_dvbt/frontend.c components/rtl_dvbt/frontend.h components/rtl_dvbt/options.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS) $(GLIB_LIBS)
+endif
 GUI_HEADERS += src/signal_meter.h components/mt_express/scan.h
 GUI_HEADERS += src/wbfm.h components/oirt/stereo.h src/wbfm_splatter.h src/rx_limits.h components/rds/rds.h
 GUI_SOURCES += components/rds/rds.c src/wbfm.c components/oirt/stereo.c src/fmatv_view.c $(wildcard components/amatv/*.c) components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c

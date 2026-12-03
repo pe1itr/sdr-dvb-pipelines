@@ -418,6 +418,8 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     if (t2 && fresh) g_snprintf(text,sizeof(text),"DVB-T2 · PLP %d · LDPC: %s · IQ lost: %" G_GUINT64_FORMAT " · FEC frames lost: %" G_GUINT64_FORMAT,
         s->plp_id,s->ldpc_backend==2 ? "GPU" : s->ldpc_backend==1 ?
             (s->ldpc_gpu_requested ? "CPU (fallback)" : "CPU") : "waiting",s->input_dropped,s->fec_frames_dropped);
+    if (v->rtl_dvbt && fresh)
+        g_snprintf(text,sizeof(text),"DVB-T · RTL2832 · TS %.2f Mbit/s",v->rtl_ts_bps/1e6);
     gtk_label_set_text(GTK_LABEL(v->state),text);
     const char *names[]={dab ? "Sync" : satellite ? (s2 ? "PL lock" : "Sync") : "OFDM", dab ? "FIC" : "FEC", dab ? "Ensemble" : "TS", dab ? "Audio" : "Service"};
     for (int i=0;i<4;++i) {
@@ -443,7 +445,7 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
         measurement(v->rs_ok,"%.0f",s->rs_ok); measurement(v->rs_errors,"%.0f",s->rs_uncorrectable);
         measurement(v->cc_errors,"%.0f",s->cc_errors);
         if (v->hardware_ts) {
-            set_value(v->rs_ok,""); set_value(v->rs_errors,""); set_value(v->cc_errors,"");
+            set_value(v->rs_ok,""); set_value(v->rs_errors,""); if (!v->rtl_dvbt) set_value(v->cc_errors,"");
         }
         if (mt && v->mt_valid) {
             measurement(v->buffer,"%.1f",v->mt_lna_gain_db);

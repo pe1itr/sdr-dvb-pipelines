@@ -2068,6 +2068,54 @@ static void exercise_knucker(App *a) {
 }
 #endif
 
+#ifdef HAVE_RTL_DVBT
+static void exercise_rtl_dvbt_status(void) {
+    App a={.source=SOURCE_RTL_DVBT,.running=TRUE,.standard=2};
+    DecoderStatus *v=&a.decoder_view.status;
+    const char *report="[rtl-dvbt] lock=1 cnr_db=41.37 ts_bytes=188 dvr_overflows=0 bps=6000000 cc=5";
+    record_log(&a,report,strlen(report));
+    const char *fields=" viterbi=1 fft=2k mod=qpsk fec=1/2 gi=1/32\n";
+    record_log(&a,fields,strlen(fields));
+    g_assert_cmpstr(v->modulation,==,"QPSK 2K");
+    g_assert_cmpstr(v->fec,==,"1/2");
+    g_assert_cmpstr(v->guard,==,"1/32");
+    g_assert_true((v->lock_valid & v->locks & DECODER_FEC)!=0);
+
+    const char *unlocked="[rtl-dvbt] lock=0 cnr_db=nan ts_bytes=188 dvr_overflows=0 bps=0 cc=5 viterbi=0 fft=- mod=- fec=- gi=-\n";
+    record_log(&a,unlocked,strlen(unlocked));
+    g_assert_cmpstr(v->modulation,==,"");
+    g_assert_cmpstr(v->fec,==,"");
+    g_assert_cmpstr(v->guard,==,"");
+    g_assert_true((v->lock_valid & DECODER_FEC)!=0);
+    g_assert_false((v->locks & DECODER_FEC)!=0);
+}
+
+static void exercise_rtl_dvbt(App *a) {
+    int source=a->source, mode=a->standard, rate=a->sr;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),SOURCE_RTL_DVBT);
+    g_assert_cmpint(a->standard,==,2);
+    g_assert_false(gtk_widget_is_sensitive(a->standard_box));
+    g_assert_false(gtk_widget_get_visible(a->rate_box));
+    g_assert_true(gtk_widget_get_visible(a->sr_box));
+    for (int i=0;i<3;i++) {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),i);
+        g_assert_cmpint(a->sr,==,(6+i)*1000000);
+        g_assert_null(pipeline_problem(a));
+    }
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->rtl_options[0]),"2k");
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->rtl_options[1]),"qpsk");
+    char *pipeline=describe(a);
+    g_assert_nonnull(strstr(pipeline,"rtl_dvbt_rx"));
+    g_assert_nonnull(strstr(pipeline,"'--tm' '2k'"));
+    g_assert_nonnull(strstr(pipeline,"'--mod' 'qpsk'"));
+    g_assert_null(strstr(pipeline,"sdr_to_stdout"));
+    g_free(pipeline);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),source);
+    g_assert_cmpint(a->standard,==,mode);
+    g_assert_cmpint(a->sr,==,rate);
+}
+#endif
+
 static gboolean exercise(gpointer data) {
     App *a = data;
     static int phase, ticks;
@@ -2086,6 +2134,9 @@ static gboolean exercise(gpointer data) {
         g_assert_cmpstr(gtk_frame_get_label(GTK_FRAME(a->video_frame)), !=, "FM-ATV · PAL");
         g_assert_true(gtk_widget_get_visible(a->video_frame));
         g_assert_true(gtk_widget_get_sensitive(a->power_button));
+#ifdef HAVE_RTL_DVBT
+        exercise_rtl_dvbt(a);
+#endif
 #ifdef HAVE_LOCAL_KNUCKER
         exercise_knucker(a);
 #endif
@@ -3303,7 +3354,13 @@ static gboolean exercise_splatter_button(gpointer data) {
 int main(int argc, char **argv) {
     if (argc>1 && !strcmp(argv[1],"--test-bonding")) {gtk_init(&argc,&argv);exercise_bonding();return 0;}
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=bonding")) return dvbt_bonding_main(argc-1,argv+1);
-    if (argc>1 && !strcmp(argv[1],"--test-sdr-status")) {exercise_sdr_status();return 0;}
+    if (argc>1 && !strcmp(argv[1],"--test-sdr-status")) {
+        exercise_sdr_status();
+#ifdef HAVE_RTL_DVBT
+        exercise_rtl_dvbt_status();
+#endif
+        return 0;
+    }
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=dvbt2")) return dvbt2_backend_main(argc-1,argv+1);
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=leansdr")) return leansdr_backend_main(argc-1,argv+1);
     if (argc > 1 && !strcmp(argv[1], "--decoder-worker=dvbt"))

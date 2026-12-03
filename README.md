@@ -434,6 +434,19 @@ the reference threshold for the detected modulation, FEC and frame length.
 See the [MT Express implementation and sources](components/mt_express/README.md)
 for register references and the origin of both meter scales.
 
+On Linux, **Input → RTL-SDR (DVB-T hardware)** uses the kernel DVB driver
+and the RTL2832 demodulator. Select the frontend by serial, enter the receive
+frequency in kHz, and choose **6, 7 or 8 MHz** in Mode. FFT defaults to auto
+(2K or 8K). Input also offers explicit modulation, code rate and guard interval.
+The complete multiplex feeds Service Info, playback, recording and network output.
+The receiver keeps waiting through loss of lock. The ordinary **RTL-SDR** input
+uses IQ for software decoding and narrowband reception. Hardware DVB-T2
+requires a different demodulator.
+
+List frontends with `build/rtl_dvbt_rx --list-devices`. For example,
+`build/linrad_dvb --source rtl_dvbt --rtlsdr-serial 1007 --sr 8000000`
+opens the GUI with that frontend. The initial frequency is 436.100 MHz.
+
 On Raspberry Pi (ARM Linux), the **BATC Knucker** demodulates DVB-T in hardware
 and supplies an MPEG transport stream. Obtain `CombiTunerExpress` separately
 from BATC's Ryde repository. It requires a 32-bit ARM (armhf) runtime, including

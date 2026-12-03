@@ -12,6 +12,7 @@ typedef struct {
     GtkWidget *area, *floor_controls, *span_controls, *level_buttons[4], *filter_toggle, *filter_controls;
     int fd, port, rows;
     guint timer;
+    gboolean ts_only;
     IQMonitorFrame frame;
     float history[IQ_VIEW_ROWS][IQ_MONITOR_BINS];
     double bandwidth, center, rate, floor, span, receiver_offset;
@@ -30,6 +31,7 @@ static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
     double top=h/2+25, bottom=h-30;
     double floor=v->mt_scan ? v->mt_floor : v->floor, span=v->mt_scan ? v->mt_span : v->span;
     cairo_set_source_rgb(cr, 0,0,0); cairo_paint(cr);
+    if (v->ts_only) return FALSE;
     plot_font(cr,"sans",CAIRO_FONT_SLANT_NORMAL,CAIRO_FONT_WEIGHT_NORMAL); cairo_set_font_size(cr,12);
     cairo_set_source_rgb(cr,.9,.9,.9);
     char text[200];
@@ -224,6 +226,10 @@ static gboolean iq_view_control_position(GtkOverlay *overlay, GtkWidget *child, 
     GtkRequisition size;
     gtk_widget_get_preferred_size(child,NULL,&size);
     int w=gtk_widget_get_allocated_width(v->area), h=gtk_widget_get_allocated_height(v->area);
+    if (v->ts_only && child==v->filter_controls) {
+        *rect=(GdkRectangle){8,(h-size.height)/2,size.width,size.height};
+        return TRUE;
+    }
     *rect=(GdkRectangle){child==v->filter_controls ? 69 : w-size.width-5,
                          child==v->floor_controls ? h-33-size.height : h/2+28,
                          size.width, size.height};

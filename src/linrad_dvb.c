@@ -62,14 +62,27 @@
 #include "hackrf_gain.h"
 #include "../components/dab/channels.h"
 
+#include "../components/rtl_dvbt/options.h"
+#ifdef HAVE_RTL_DVBT
+#include "../components/rtl_dvbt/frontend.h"
+#endif
+
 #define PRESET_COUNT 10
 
 enum { SOURCE_AFEDRI = 4, SOURCE_RTLSDR = 5, SOURCE_FCDPP = 6, SOURCE_LIME = 7,
        SOURCE_RSP1A = 8, SOURCE_RSP1B = 9, SOURCE_RSP2 = 10, SOURCE_AIRSPYHF = 11, SOURCE_AIRSPYR2 = 12, SOURCE_PLUTO = 13, SOURCE_FILE,
 #ifdef HAVE_KNUCKER
-       SOURCE_KNUCKER, SOURCE_MT_EXPRESS
-#else
-       SOURCE_MT_EXPRESS, SOURCE_KNUCKER = -2
+       SOURCE_KNUCKER,
+#endif
+#ifdef HAVE_MT_EXPRESS
+       SOURCE_MT_EXPRESS,
+#endif
+       SOURCE_RTL_DVBT,
+#ifndef HAVE_KNUCKER
+       SOURCE_KNUCKER = -2,
+#endif
+#ifndef HAVE_MT_EXPRESS
+       SOURCE_MT_EXPRESS = -3,
 #endif
 };
 
@@ -90,6 +103,8 @@ typedef struct {
     gboolean batc_receiver;
     char knucker_fft[12], knucker_constellation[12];
     GtkWidget *knucker_program;
+    GtkWidget *rtl_device, *rtl_options[G_N_ELEMENTS(rtl_dvbt_options)];
+    guint64 rtl_dvr_overflows;
     GtkWidget *mt_mode, *mt_rate, *mt_code, *mt_input, *mt_search, *mt_dx, *mt_scan, *mt_detector[2], *mt_loop[4];
     gboolean mt_loading;
     SdrRxStatus sdr_status;
@@ -201,8 +216,14 @@ static gboolean knucker_source(const App *a) {
     return FALSE;
 #endif
 }
+static gboolean terrestrial_ts_source(const App *a) {
+    return knucker_source(a) || a->source == SOURCE_RTL_DVBT;
+}
+static gboolean rtl_dvbt_bandwidth(int hz) {
+    return hz == 6000000 || hz == 7000000 || hz == 8000000;
+}
 static gboolean hardware_ts_source(const App *a) {
-    return knucker_source(a) || a->source == SOURCE_MT_EXPRESS;
+    return terrestrial_ts_source(a) || a->source == SOURCE_MT_EXPRESS;
 }
 static const char *mt_s1_codes[]={"Auto","QPSK 1/2","QPSK 2/3","QPSK 3/4","QPSK 5/6","QPSK 6/7","QPSK 7/8"};
 static const char *mt_s2_codes[]={"Auto","QPSK 1/4","QPSK 1/3","QPSK 2/5","QPSK 1/2","QPSK 3/5","QPSK 2/3",
@@ -238,6 +259,9 @@ static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "
 #ifdef HAVE_MT_EXPRESS
     , "mt_express"
 #endif
+#ifdef HAVE_RTL_DVBT
+    , "rtl_dvbt"
+#endif
 };
 static const char *source_labels[] = {"Linrad (NET input)", "Hackrf One", "B210 (Kintex-7)", "SDR-IQ (RFspace)", "Afedri Net", "RTL-SDR", "FUNcube Pro+", "LimeSDR Mini v1.2", "SDRplay RSP1A", "SDRplay RSP1B", "SDRplay RSP2 / RSP2pro", "Airspy HF+ Dual Port (VHF)", "Airspy R2", "Pluto / PlutoSky (RX1)", "File (IQ)"
 #ifdef HAVE_KNUCKER
@@ -245,6 +269,9 @@ static const char *source_labels[] = {"Linrad (NET input)", "Hackrf One", "B210 
 #endif
 #ifdef HAVE_MT_EXPRESS
     , "MT Express (Serit FTS-4334)"
+#endif
+#ifdef HAVE_RTL_DVBT
+    , "RTL-SDR (DVB-T hardware)"
 #endif
 };
 static const char *b210_ports[]={"TRX1","RX1","RX2","TRX2"};
@@ -502,6 +529,13 @@ static const char *moon_problem(App *a) {
 }
 
 static const char *receiver_offset_problem(App *a) {
+    if (a->source == SOURCE_RTL_DVBT) {
+        double hz = g_key_file_get_double(a->config,"rtl_dvbt","frequency",NULL);
+        if (!rx_frequency_valid("rtlsdr",hz)) return "Set an RTL-SDR receive frequency within the tuner range.";
+        if (a->standard != 2 || !rtl_dvbt_bandwidth(a->sr))
+            return "RTL2832 hardware requires DVB-T with 6, 7 or 8 MHz channel bandwidth.";
+        return NULL;
+    }
     if (a->source==SOURCE_MT_EXPRESS) {
         double hz=g_key_file_get_double(a->config,"mt_express","frequency",NULL);
         if (!isfinite(hz) || hz<144e6 || hz>2450e6 || fmod(hz,1000)!=0)
@@ -934,6 +968,17 @@ static void build_pipeline(App *a) {
         add_number(s,NULL,!!mt_setting(a,"dx_relock"));
         add_number(s,NULL,mt_setting(a,"detector1"));
         add_number(s,NULL,mt_setting(a,"detector2"));
+    } else if (a->source == SOURCE_RTL_DVBT) {
+        s = new_stage(a,"rtl_dvbt");
+        add_number(s,"--freq",g_key_file_get_double(a->config,"rtl_dvbt","frequency",NULL));
+        add_number(s,"--bw",a->sr/1000000);
+        char *device = setting(a,"rtl_dvbt","device");
+        if (*device) { add(s,"--device"); add(s,device); }
+        g_free(device);
+        for (guint i=0;i<G_N_ELEMENTS(rtl_dvbt_options);i++) {
+            g_ptr_array_add(s->args,g_strconcat("--",rtl_dvbt_options[i].key,NULL));
+            g_ptr_array_add(s->args,setting(a,"rtl_dvbt",rtl_dvbt_options[i].key));
+        }
     } else if (knucker_source(a)) {
         s = new_stage(a,"knucker");
         a->batc_receiver=TRUE;
@@ -1131,6 +1176,44 @@ static void record_log(App *a, const char *text, size_t length) {
         if (text[i] == '\n') {
             a->record_log_line[a->record_log_used] = 0;
             const char *line = a->record_log_line;
+            if (a->source == SOURCE_RTL_DVBT && a->running && !a->stopping) {
+                unsigned lock, viterbi;
+                char cnr[32], fft[5], mod[7], fec[8], gi[8];
+                guint64 bytes, overflows, bitrate, cc;
+                int fields=sscanf(line,"[rtl-dvbt] lock=%u cnr_db=%31s ts_bytes=%" G_GUINT64_FORMAT
+                           " dvr_overflows=%" G_GUINT64_FORMAT " bps=%" G_GUINT64_FORMAT " cc=%" G_GUINT64_FORMAT
+                           " viterbi=%u fft=%4s mod=%6s fec=%7s gi=%7s",
+                           &lock,cnr,&bytes,&overflows,&bitrate,&cc,&viterbi,fft,mod,fec,gi);
+                if (fields>=6) {
+                    DecoderStatus *v=&a->decoder_view.status;
+                    v->lock_valid |= DECODER_OFDM;
+                    if (lock) v->locks |= DECODER_OFDM; else v->locks &= ~DECODER_OFDM;
+                    v->locks &= ~DECODER_FEC;
+                    v->lock_valid &= ~DECODER_FEC;
+                    if (fields>=7) {
+                        v->lock_valid |= DECODER_FEC;
+                        if (viterbi) v->locks |= DECODER_FEC;
+                    }
+                    v->modulation[0]=v->fec[0]=v->guard[0]=0;
+                    if (lock && fields==11) {
+                        const char *constellation=strcmp(mod,"-") ? mod : "";
+                        const char *carriers=strcmp(fft,"-") ? fft : "";
+                        g_snprintf(v->modulation,sizeof(v->modulation),"%s%s%s",constellation,
+                                   *constellation && *carriers ? " " : "",carriers);
+                        for (char *c=v->modulation; *c; c++) *c=g_ascii_toupper(*c);
+                        if (strcmp(fec,"-")) g_strlcpy(v->fec,fec,sizeof(v->fec));
+                        if (strcmp(gi,"-")) g_strlcpy(v->guard,gi,sizeof(v->guard));
+                    }
+                    v->snr_db=g_ascii_strtod(cnr,NULL);
+                    v->cc_errors=MIN(cc,G_MAXUINT32);
+                    a->decoder_view.rtl_ts_bps=bitrate;
+                    v->plp_id=-1;
+                    v->mer_db=v->rms_dbfs=v->peak_dbfs=v->pilot_lock=v->cfo_hz=NAN;
+                    v->packets=MIN(bytes/188,G_MAXUINT32);
+                    a->rtl_dvr_overflows=overflows;
+                    a->decoder_view.status_time=g_get_monotonic_time();
+                }
+            }
 #ifdef HAVE_KNUCKER
             if (knucker_source(a) && a->running && !a->stopping) {
                 g_strchomp(a->record_log_line);
@@ -1140,7 +1223,7 @@ static void record_log(App *a, const char *text, size_t length) {
                 if (updated) a->decoder_view.status_time=g_get_monotonic_time();
             }
 #endif
-            if (a->running && !a->stopping && a->standard==2 && !knucker_source(a)) {
+            if (a->running && !a->stopping && a->standard==2 && !terrestrial_ts_source(a)) {
                 double offset;
                 if (sscanf(line,"[bond] detected offset=%lf",&offset)==1) {
                     a->bond_detected=TRUE;a->bond_peer_offset=offset;bonding_refresh(a);
@@ -1251,13 +1334,13 @@ static void framestack_changed(GtkToggleButton *button, gpointer data) {
 }
 
 static void scatter_refresh(App *a) {
-    if (a->gi_box) gtk_widget_set_visible(a->gi_box,a->standard==2);
-    if (a->gi_label) gtk_widget_set_visible(a->gi_label,a->standard==2);
+    if (a->gi_box) gtk_widget_set_visible(a->gi_box,a->standard==2 && a->source!=SOURCE_RTL_DVBT);
+    if (a->gi_label) gtk_widget_set_visible(a->gi_label,a->standard==2 && a->source!=SOURCE_RTL_DVBT);
     if (a->t2_controls) gtk_widget_set_visible(a->t2_controls,a->standard==3);
     if (a->s2_controls) gtk_widget_set_visible(a->s2_controls,a->standard==1 && !hardware_ts_source(a));
-    if (a->local_pilot_box) gtk_widget_set_visible(a->local_pilot_box,a->standard==2 && !knucker_source(a));
-    if (a->bonding_box) gtk_widget_set_visible(a->bonding_box,a->standard==2 && !knucker_source(a));
-    if (a->bonding_button) gtk_widget_set_visible(a->bonding_button,a->standard==2);
+    if (a->local_pilot_box) gtk_widget_set_visible(a->local_pilot_box,a->standard==2 && !terrestrial_ts_source(a));
+    if (a->bonding_box) gtk_widget_set_visible(a->bonding_box,a->standard==2 && !terrestrial_ts_source(a));
+    if (a->bonding_button) gtk_widget_set_visible(a->bonding_button,a->standard==2 && !terrestrial_ts_source(a));
     if (a->scatter_view.frame) gtk_widget_set_visible(a->scatter_view.frame, use_scatter(a));
     gboolean fmatv = analog_tv(a);
     gboolean radio=broadcast_radio(a);
@@ -1285,7 +1368,14 @@ static void scatter_refresh(App *a) {
     for (unsigned i=0;i<G_N_ELEMENTS(a->wbfm_mpx_captions);i++)
         if (a->wbfm_mpx_captions[i])
             gtk_widget_set_visible(a->wbfm_mpx_captions[i],a->standard==STANDARD_WBFM);
-    if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),!radio);
+    if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),!radio && a->source!=SOURCE_RTL_DVBT);
+    if (a->iq_view.area) {
+        gboolean ts_only=a->source==SOURCE_RTL_DVBT;
+        a->iq_view.ts_only=ts_only;
+        gtk_widget_set_size_request(a->iq_view.area,600,ts_only ? 48 : 280);
+        gtk_widget_set_visible(a->iq_view.floor_controls,!ts_only);
+        gtk_widget_set_visible(a->iq_view.span_controls,!ts_only);
+    }
     if (a->analog_service.stack)
         gtk_stack_set_visible_child_name(GTK_STACK(a->analog_service.stack),radio ? "wbfm" : fmatv ? "fmatv" : "digital");
     if (a->framestack_box) {
@@ -1304,11 +1394,11 @@ static void scatter_refresh(App *a) {
     if (a->controls && a->constellation_box) {
         int rows[] = {1, 2, 4}; /* rate, FEC, constellation */
         for (unsigned i = 0; i < G_N_ELEMENTS(rows); ++i) {
-            gtk_widget_set_visible(gtk_grid_get_child_at(GTK_GRID(a->controls),0,rows[i]), !fmatv && !radio);
+            gtk_widget_set_visible(gtk_grid_get_child_at(GTK_GRID(a->controls),0,rows[i]), !fmatv && !radio && (rows[i]==1 || a->source!=SOURCE_RTL_DVBT));
         }
-        gtk_widget_set_visible(a->sr_box, !radio && !fmatv && !hardware_ts_source(a));
-        gtk_widget_set_visible(a->fec_box, !radio && !fmatv);
-        gtk_widget_set_visible(a->constellation_box, !radio && !fmatv);
+        gtk_widget_set_visible(a->sr_box, !radio && !fmatv && (!hardware_ts_source(a) || a->source==SOURCE_RTL_DVBT));
+        gtk_widget_set_visible(a->fec_box, !radio && !fmatv && a->source!=SOURCE_RTL_DVBT);
+        gtk_widget_set_visible(a->constellation_box, !radio && !fmatv && a->source!=SOURCE_RTL_DVBT);
     }
     if (a->programs.frame) gtk_widget_set_visible(a->programs.frame, a->standard<4 && !use_scatter(a));
     if (a->dab.info) {
@@ -1539,7 +1629,7 @@ static void start_pipeline(App *a) {
     a->bond_detected=a->bond_active=a->bond_pair=FALSE;
     g_clear_pointer(&a->bond_json,g_free);bonding_refresh(a);
     if (a->bond_control) {g_unlink(a->bond_control);g_clear_pointer(&a->bond_control,g_free);}
-    if (!knucker_source(a) && a->standard==2 && a->sr==40000) {
+    if (!terrestrial_ts_source(a) && a->standard==2 && a->sr==40000) {
         int fd=g_file_open_tmp("linrad-bond-XXXXXX",&a->bond_control,NULL);
         if (fd<0) {status(a,"Cannot create bonding control path");a->exit_code=1;return;}
         close(fd);g_unlink(a->bond_control);
@@ -1608,7 +1698,7 @@ static void start_pipeline(App *a) {
         g_free(path); g_free(resolved);
     }
     a->tune_fd = -1;
-    if (a->window && !knucker_source(a)) {
+    if (a->window && !terrestrial_ts_source(a)) {
         if (!g_unix_open_pipe(tune_pipe, FD_CLOEXEC, NULL)) goto pipe_error;
         if (!g_unix_set_fd_nonblocking(tune_pipe[1], TRUE, NULL)) goto pipe_error;
     }
@@ -1699,8 +1789,9 @@ static void start_pipeline(App *a) {
             a->exit_code = 1; goto pipe_error;
         }
     }
-    if (!knucker_source(a) && (a->window || a->status_http) && !decoder_view_start(&a->decoder_view))
+    if (!terrestrial_ts_source(a) && (a->window || a->status_http) && !decoder_view_start(&a->decoder_view))
         log_text(a, "Decoder telemetry unavailable; reception continues.\n");
+    a->rtl_dvr_overflows = 0;
     a->knucker_sync_bytes = 0;
     a->knucker_fft[0]=a->knucker_constellation[0]=0;
     a->rtlsdr_readback_hz = 0;
@@ -1764,7 +1855,7 @@ static void start_pipeline(App *a) {
         if (i==1 && a->bond_control) env=g_environ_setenv(env,"LINRAD_BOND_CONTROL",a->bond_control,TRUE);
         if (!hardware_ts_source(a) && i == 0 && a->usb_receiver)
             env = g_environ_setenv(env,"LINRAD_USB_TAP",usb_receiver_tap_path(a->usb_receiver),TRUE);
-        if (!knucker_source(a) && i == (a->source==SOURCE_MT_EXPRESS ? 0 : 1) && a->decoder_view.port) {
+        if (!terrestrial_ts_source(a) && i == (a->source==SOURCE_MT_EXPRESS ? 0 : 1) && a->decoder_view.port) {
             char port[16]; g_snprintf(port, sizeof(port), "%d", a->decoder_view.port);
             env = g_environ_setenv(env, "LINRAD_DECODER_MONITOR_PORT", port, TRUE);
         }
@@ -1798,7 +1889,7 @@ static void start_pipeline(App *a) {
         char *message=g_date_time_format(target,"Waiting to play IQ file at %H:%M:%S");
         status(a,message);
         g_free(message); g_date_time_unref(target);
-    } else if (!a->stopping) status(a, a->source==SOURCE_MT_EXPRESS ? "MT Express · acquiring satellite signal" : knucker_source(a) ? "Knucker running · acquiring DVB-T" : a->source==SOURCE_FILE ? "Playing IQ file in real time" : "Pipeline running - waiting for/receiving IQ");
+    } else if (!a->stopping) status(a, a->source==SOURCE_MT_EXPRESS ? "MT Express · acquiring satellite signal" : a->source==SOURCE_RTL_DVBT ? "RTL2832 · acquiring DVB-T" : knucker_source(a) ? "Knucker running · acquiring DVB-T" : a->source==SOURCE_FILE ? "Playing IQ file in real time" : "Pipeline running - waiting for/receiving IQ");
     return;
 pipe_error:
     if (a->wbfm_splatter_control) { g_unlink(a->wbfm_splatter_control); g_clear_pointer(&a->wbfm_splatter_control,g_free); }
@@ -1824,7 +1915,7 @@ static void refresh_summaries(App *a) {
         (a->standard ? mt_s2_codes : mt_s1_codes)[mt_code_index(a)]) :
         g_strdup_printf("%s · %s %d%s · FEC %s",
         standards[a->standard], a->standard >= 2 ? "BW" : "Symb/s", a->sr,
-        a->standard >= 2 ? " Hz" : "", (a->standard >= 3 || hardware_ts_source(a)) ? "auto" : fecs[a->fec]);
+        a->standard >= 2 ? " Hz" : "", a->source==SOURCE_RTL_DVBT ? "in Input" : (a->standard >= 3 || hardware_ts_source(a)) ? "auto" : fecs[a->fec]);
     gtk_label_set_text(GTK_LABEL(a->mode_summary), text); g_free(text);
     scatter_refresh(a);
 }
@@ -1895,10 +1986,10 @@ static void tuning_refresh(App *a) {
         gtk_label_set_text(GTK_LABEL(a->frequency_calculation),"Click the receive frequency to tune the MT Express; arrow keys step by 1 kHz.");
         return;
     }
-    if (knucker_source(a)) {
-        char *label=g_strdup_printf("%.3f MHz",g_key_file_get_double(a->config,"knucker","frequency",NULL)/1e6);
+    if (terrestrial_ts_source(a)) {
+        char *label=g_strdup_printf("%.3f MHz",g_key_file_get_double(a->config,sources[a->source],"frequency",NULL)/1e6);
         gtk_label_set_text(GTK_LABEL(a->frequency_display),label);
-        gtk_label_set_text(GTK_LABEL(a->frequency_calculation),"Set the Knucker receive frequency in kHz.");
+        gtk_label_set_text(GTK_LABEL(a->frequency_calculation),"Set the receive frequency in Input (kHz).");
         g_free(label); return;
     }
     if (a->source==SOURCE_FILE) {
@@ -3062,8 +3153,8 @@ static void source_changed(GtkWidget *widget, gpointer data) {
             a->before_hardware_ts.constellation=a->constellation;
             a->before_hardware_ts.valid=TRUE;
         }
-        a->standard=knucker ? 2 : 1; a->constellation=0; a->fec=0; a->gi=3;
-        if (knucker) a->sr=g_key_file_get_integer(a->config,"knucker","bandwidth",NULL);
+        a->standard=terrestrial_ts_source(a) ? 2 : 1; a->constellation=0; a->fec=0; a->gi=3;
+        if (terrestrial_ts_source(a)) a->sr=g_key_file_get_integer(a->config,sources[a->source],"bandwidth",NULL);
         else { mt_load_mode(a); mt_fields_refresh(a); }
         g_signal_handlers_block_by_func(a->standard_box,standard_changed,a);
         select_standard(a->standard_box,a->standard);
@@ -3098,7 +3189,8 @@ static void source_changed(GtkWidget *widget, gpointer data) {
         if (widget == a->source_box) {
             g_signal_handlers_block_by_func(a->frequency_box,source_changed,a);
             gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->frequency_box),0);
-            gtk_spin_button_set_range(GTK_SPIN_BUTTON(a->frequency_box),knucker ? KNUCKER_MIN_KHZ : 144000,knucker ? KNUCKER_MAX_KHZ : 2450000);
+            gtk_spin_button_set_range(GTK_SPIN_BUTTON(a->frequency_box),knucker ? KNUCKER_MIN_KHZ : a->source==SOURCE_RTL_DVBT ? rx_frequency_min("rtlsdr")/1000 : 144000,
+                knucker ? KNUCKER_MAX_KHZ : a->source==SOURCE_RTL_DVBT ? rx_frequency_max("rtlsdr")/1000 : 2450000);
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box),
                 g_key_file_get_double(a->config,section,"frequency",NULL)/1000);
             g_signal_handlers_unblock_by_func(a->frequency_box,source_changed,a);
@@ -3167,7 +3259,15 @@ static void source_changed(GtkWidget *widget, gpointer data) {
 
 static void selection_changed(GtkWidget *widget, gpointer data) {
     App *a = data; (void)widget;
-    if (a->running || hardware_ts_source(a)) return;
+    if (a->running) return;
+    if (a->source==SOURCE_RTL_DVBT && widget==a->sr_box) {
+        int index=gtk_combo_box_get_active(GTK_COMBO_BOX(widget));
+        if (index<0 || index>2) return;
+        a->sr=(index+6)*1000000;
+        g_key_file_set_integer(a->config,"rtl_dvbt","bandwidth",a->sr);
+        refresh_preview(a);
+    }
+    if (hardware_ts_source(a)) return;
     char *sr = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(a->sr_box));
     if (!sr) return;
     a->sr = atoi(sr);
@@ -3214,10 +3314,24 @@ static void knucker_bandwidth_changed(GtkWidget *widget, gpointer data) {
 static void populate_rates(App *a) {
     if (broadcast_radio(a)) { a->sr=WBFM_BANDWIDTH; return; }
     if (analog_tv(a)) return;
-    gtk_widget_set_visible(a->sr_box,!hardware_ts_source(a));
+    gtk_widget_set_visible(a->sr_box,!hardware_ts_source(a) || a->source==SOURCE_RTL_DVBT);
     if (a->knucker_bw_row) gtk_widget_set_visible(a->knucker_bw_row,knucker_source(a));
     if (a->source==SOURCE_MT_EXPRESS) {
         gtk_label_set_text(GTK_LABEL(a->sr_label),"MT Express settings in Input");
+        gtk_widget_set_sensitive(a->gi_box,FALSE);
+        return;
+    }
+    if (a->source==SOURCE_RTL_DVBT) {
+        gtk_label_set_text(GTK_LABEL(a->sr_label),"BW (MHz)");
+        g_signal_handlers_block_by_func(a->sr_box,selection_changed,a);
+        gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(a->sr_box));
+        for (int mhz=6;mhz<=8;mhz++) {
+            char label[8]; g_snprintf(label,sizeof(label),"%d",mhz);
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(a->sr_box),label);
+        }
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),a->sr/1000000-6);
+        g_signal_handlers_unblock_by_func(a->sr_box,selection_changed,a);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(a->gi_box),3);
         gtk_widget_set_sensitive(a->gi_box,FALSE);
         return;
     }
@@ -3719,11 +3833,12 @@ static gboolean decoder_tick(gpointer data) {
             ts_info_snapshot_clear(&snapshot);
         }
     }
+    a->decoder_view.rtl_dvbt=a->source==SOURCE_RTL_DVBT;
     a->decoder_view.hardware_ts=hardware_ts_source(a);
     a->decoder_view.mt_expected_khz=a->source==SOURCE_MT_EXPRESS ? configured_channel_hz(a)/1000 : 0;
     if (a->decoder_view.hardware_ts) {
         DecoderStatus *status=&a->decoder_view.status;
-        if ((a->batc_receiver || a->source==SOURCE_MT_EXPRESS) && a->scatter_backend) {
+        if ((a->batc_receiver || a->source==SOURCE_RTL_DVBT || a->source==SOURCE_MT_EXPRESS) && a->scatter_backend) {
             ScatterBackend *relay=a->scatter_backend;
             g_mutex_lock(&relay->mutex);
             guint64 packets=relay->received_bytes/188;
@@ -3841,6 +3956,22 @@ static GtkWidget *spin(GtkWidget *grid, const char *label, int row, double low, 
 
 /* Keep older Linrad-only configuration files usable. */
 static void source_defaults(App *a) {
+#ifdef HAVE_RTL_DVBT
+    char *exe=g_file_read_link("/proc/self/exe",NULL);
+    char *dir=exe ? g_path_get_dirname(exe) : g_strdup("build");
+    char *helper=g_build_filename(dir,"rtl_dvbt_rx",NULL);
+    if (!g_key_file_has_key(a->config,"paths","rtl_dvbt",NULL))
+        g_key_file_set_string(a->config,"paths","rtl_dvbt",helper);
+    g_free(helper); g_free(dir); g_free(exe);
+    const char *rtl_keys[]={"frequency","bandwidth","device"};
+    const char *rtl_defaults[]={"436100000","8000000",""};
+    for (guint i=0;i<G_N_ELEMENTS(rtl_keys);i++)
+        if (!g_key_file_has_key(a->config,"rtl_dvbt",rtl_keys[i],NULL))
+            g_key_file_set_string(a->config,"rtl_dvbt",rtl_keys[i],rtl_defaults[i]);
+    for (guint i=0;i<G_N_ELEMENTS(rtl_dvbt_options);i++)
+        if (!g_key_file_has_key(a->config,"rtl_dvbt",rtl_dvbt_options[i].key,NULL))
+            g_key_file_set_string(a->config,"rtl_dvbt",rtl_dvbt_options[i].key,"auto");
+#endif
     int emphasis=g_key_file_get_integer(a->config,"wbfm","deemphasis_us",NULL);
     if (!g_key_file_has_key(a->config,"wbfm","deemphasis_us",NULL) ||
         (emphasis!=0 && emphasis!=50 && emphasis!=75))
@@ -4147,6 +4278,41 @@ static GtkWidget *entry_field(GtkWidget *grid, const char *label, int row, App *
     gtk_entry_set_text(GTK_ENTRY(entry), value); g_free(value);
     return entry;
 }
+
+#ifdef HAVE_RTL_DVBT
+static void rtl_input_changed(GtkComboBox *box, gpointer data) {
+    App *a=data;
+    const char *key="device";
+    for (guint i=0;i<G_N_ELEMENTS(rtl_dvbt_options);i++)
+        if (GTK_WIDGET(box)==a->rtl_options[i]) key=rtl_dvbt_options[i].key;
+    const char *value=gtk_combo_box_get_active_id(box);
+    if (value) g_key_file_set_string(a->config,"rtl_dvbt",key,value);
+    if (a->source==SOURCE_RTL_DVBT && !a->running) refresh_preview(a);
+}
+
+static void rtl_devices_refresh(GtkWidget *button, gpointer data) {
+    (void)button;
+    App *a=data;
+    GtkComboBoxText *box=GTK_COMBO_BOX_TEXT(a->rtl_device);
+    char *saved=setting(a,"rtl_dvbt","device");
+    g_signal_handlers_block_by_func(box,rtl_input_changed,a);
+    gtk_combo_box_text_remove_all(box);
+    gtk_combo_box_text_append(box,"","Auto (single frontend)");
+    GPtrArray *devices=rtl_dvbt_devices();
+    for (guint i=0;i<devices->len;i++) {
+        RtlDvbDevice *dev=devices->pdata[i];
+        gtk_combo_box_text_append(box,dev->selector,dev->name);
+    }
+    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(box),saved)) {
+        char *label=g_strdup_printf("%s (unavailable)",saved);
+        gtk_combo_box_text_append(box,saved,label);
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(box),saved);
+        g_free(label);
+    }
+    g_signal_handlers_unblock_by_func(box,rtl_input_changed,a);
+    g_ptr_array_unref(devices); g_free(saved);
+}
+#endif
 
 static void knucker_program_changed(GtkEditable *entry, gpointer data) {
     App *a=data;
@@ -4672,6 +4838,25 @@ static void create_config(App *a) {
             GtkWidget *fields[]={a->mt_detector[0],a->mt_detector[1],a->mt_mode,a->mt_input,a->mt_rate,a->mt_code,a->mt_search};
             for (unsigned i=0;i<G_N_ELEMENTS(fields);++i)
                 g_signal_connect(fields[i],GTK_IS_SPIN_BUTTON(fields[i]) ? "value-changed" : "changed",G_CALLBACK(mt_changed),a);
+#ifdef HAVE_RTL_DVBT
+        } else if (source==SOURCE_RTL_DVBT) {
+            a->rtl_device=combo(grid,"DVB frontend",0,NULL,0,-1);
+            GtkWidget *refresh=gtk_button_new_with_label("Refresh");
+            gtk_grid_attach(GTK_GRID(grid),refresh,2,0,1,1);
+            g_signal_connect(refresh,"clicked",G_CALLBACK(rtl_devices_refresh),a);
+            g_signal_connect(a->rtl_device,"changed",G_CALLBACK(rtl_input_changed),a);
+            rtl_devices_refresh(NULL,a);
+            for (guint i=0;i<G_N_ELEMENTS(rtl_dvbt_options);i++) {
+                GtkWidget *box=a->rtl_options[i]=combo(grid,rtl_dvbt_options[i].label,i+1,NULL,0,-1);
+                for (int j=0;rtl_dvbt_options[i].values[j];j++) {
+                    const char *value=rtl_dvbt_options[i].values[j];
+                    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(box),value,value);
+                }
+                char *value=setting(a,"rtl_dvbt",rtl_dvbt_options[i].key);
+                gtk_combo_box_set_active_id(GTK_COMBO_BOX(box),value); g_free(value);
+                g_signal_connect(box,"changed",G_CALLBACK(rtl_input_changed),a);
+            }
+#endif
         } else if (source==SOURCE_KNUCKER) {
             a->knucker_program=entry_field(grid,"Path to CombiTunerExpress binary",0,a,"paths","knucker");
             gtk_entry_set_placeholder_text(GTK_ENTRY(a->knucker_program),"/home/pi/dvbt/CombiTunerExpress");
@@ -5708,14 +5893,14 @@ static void create_mode_renderer(App *a) {
     gtk_widget_set_tooltip_text(a->local_pilot_box,"Estimate phase from nearby pilots and give faded carriers less weight during decoding. Applies at the next start.");
     gtk_grid_attach(GTK_GRID(a->controls),a->local_pilot_box,0,15,2,1);
     gtk_widget_set_no_show_all(a->local_pilot_box,TRUE);
-    gtk_widget_set_visible(a->local_pilot_box,a->standard==2 && !knucker_source(a));
+    gtk_widget_set_visible(a->local_pilot_box,a->standard==2 && !terrestrial_ts_source(a));
     g_signal_connect(a->local_pilot_box,"toggled",G_CALLBACK(local_pilot_changed),a);
     a->bonding_box=gtk_check_button_new_with_label("Disable automatic DVB-T bonding");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->bonding_box),g_key_file_get_boolean(a->config,"dvbt","disable_bonding",NULL));
     gtk_widget_set_tooltip_text(a->bonding_box,"Off (default): a valid bonding announcement automatically starts the partner and merger. On: detect only; click the Bonding indicator to join manually. First channel stays centered for both live IQ and files; partner is normally +50 or −50 kHz. Applies at next start. 8 s recovery buffer.");
     gtk_grid_attach(GTK_GRID(a->controls),a->bonding_box,0,14,2,1);
     gtk_widget_set_no_show_all(a->bonding_box,TRUE);
-    gtk_widget_set_visible(a->bonding_box,a->standard==2 && !knucker_source(a));
+    gtk_widget_set_visible(a->bonding_box,a->standard==2 && !terrestrial_ts_source(a));
     g_signal_connect(a->bonding_box,"toggled",G_CALLBACK(bonding_changed),a);
     a->dab_controls=gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(a->dab_controls),8);
@@ -6716,6 +6901,11 @@ static const char *network_control(gpointer data,const char *command,const char 
             if (number<144000000 || number>2450000000LL || number%1000)
                 return control_failure(error,bad,"MT Express requires 144–2450 MHz in whole kHz");
             if (!tune_frequency(a,number,FALSE)) return control_failure(error,conflict,a->status_message);
+        } else if (a->source==SOURCE_RTL_DVBT) {
+            if (a->running) return control_failure(error,conflict,"Stop the frontend before tuning");
+            if (!rx_frequency_valid("rtlsdr",number) || number%1000)
+                return control_failure(error,bad,"Expected an RTL-SDR receive frequency in whole kHz");
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box),number/1000);
         } else if (knucker_source(a)) {
             if (a->running) return control_failure(error,conflict,"Stop the Knucker before tuning");
             if (number<KNUCKER_MIN_KHZ*1000 || number>KNUCKER_MAX_KHZ*1000 || number%1000)
@@ -6733,7 +6923,7 @@ static const char *network_control(gpointer data,const char *command,const char 
             char *name=g_ascii_strup(value,-1);
             int mode=find_choice(name,standards,G_N_ELEMENTS(standards));
             g_free(name);
-            if (mode<0 || (knucker_source(a) && mode!=2))
+            if (mode<0 || (terrestrial_ts_source(a) && mode!=2))
                 return control_failure(error,bad,"Unsupported mode for this input");
             select_standard(a->standard_box,mode);
         } else if (g_str_has_prefix(command,"rate/")) {
@@ -6744,10 +6934,10 @@ static const char *network_control(gpointer data,const char *command,const char 
             unsigned count=a->standard==2 ? G_N_ELEMENTS(terrestrial_rates) : G_N_ELEMENTS(sat_rates);
             gboolean valid=a->source==SOURCE_FILE;
             for (unsigned i=0;i<count;++i) if (rate==rates[i]) valid=TRUE;
-            if (!(knucker_source(a) ? knucker_band_index(rate)>=0 : valid))
+            if (!(knucker_source(a) ? knucker_band_index(rate)>=0 : a->source==SOURCE_RTL_DVBT ? rtl_dvbt_bandwidth(rate) : valid))
                 return control_failure(error,bad,"Unsupported rate for this input and mode");
             a->sr=rate;
-            if (knucker_source(a)) g_key_file_set_integer(a->config,"knucker","bandwidth",rate);
+            if (terrestrial_ts_source(a)) g_key_file_set_integer(a->config,sources[a->source],"bandwidth",rate);
             populate_rates(a);refresh_preview(a);
         } else if (g_str_has_prefix(command,"gpu-ldpc/")) {
             gboolean enable=!g_ascii_strcasecmp(value,"on");
@@ -6779,7 +6969,7 @@ static const char *network_control(gpointer data,const char *command,const char 
             if (gi<0) return control_failure(error,bad,"Expected 1/32, 1/16, 1/8 or auto");
             gtk_combo_box_set_active(GTK_COMBO_BOX(a->gi_box),gi);
         } else if (g_str_has_prefix(command,"fec/")) {
-            gboolean automatic=knucker_source(a) || a->standard>=3;
+            gboolean automatic=terrestrial_ts_source(a) || a->standard>=3;
             int fec=automatic ? (!strcmp(value,"auto") ? 0 : -1) : find_choice(value,fecs,G_N_ELEMENTS(fecs));
             if (!valid_fec(a,fec)) return control_failure(error,bad,"Unsupported FEC for this mode and constellation");
             a->fec=fec;populate_fecs(a);refresh_preview(a);
@@ -6814,7 +7004,7 @@ static char *network_constellation(gpointer data) {
     DecoderView *v = &a->decoder_view;
     json_object *root = json_object_new_object();
     json_object *points = json_object_new_array();
-    gboolean supported=a->source==SOURCE_MT_EXPRESS || (a->standard==2 && !knucker_source(a));
+    gboolean supported=a->source==SOURCE_MT_EXPRESS || (a->standard==2 && !terrestrial_ts_source(a));
     gint64 stamp = supported ? v->points_time : 0;
     json_object_object_add(root,"standard",json_object_new_string(standards[a->standard]));
     json_object_object_add(root,"supported",json_object_new_boolean(supported));
@@ -6867,6 +7057,12 @@ static char *network_status(gpointer data) {
         STR(root,"configured_constellation",parts[1] ? parts[0] : a->standard ? "auto" : "QPSK");
         STR(root,"configured_fec",parts[1] ? parts[1] : "auto");
         g_strfreev(parts);
+    } else if (a->source==SOURCE_RTL_DVBT) {
+        const char *names[]={"configured_fft","configured_constellation","configured_fec","configured_gi"};
+        for (guint i=0;i<G_N_ELEMENTS(names);i++) {
+            char *value=setting(a,"rtl_dvbt",rtl_dvbt_options[i].key);
+            STR(root,names[i],value); g_free(value);
+        }
     } else STR(root,"configured_fec",a->standard>=3 || hardware_ts_source(a) ? "auto" : fecs[a->fec]);
     if (a->standard==2 && !hardware_ts_source(a)) STR(root,"configured_gi",guards[a->gi]);
     BOOL(root,"control_enabled",a->presets && g_key_file_get_boolean(a->config,"status","control",NULL));
@@ -6953,7 +7149,7 @@ static char *network_status(gpointer data) {
         NUM(tuning,"rf_frequency_hz",readback + lo + offset);
         json_object_object_add(root,"tuning",tuning);
     }
-    if (a->standard==2 && !knucker_source(a)) {
+    if (a->standard==2 && !terrestrial_ts_source(a)) {
         json_object *window=NULL;
         if (a->decoder_view.health_time) {
             const DecoderDvbtHealth *h=&a->decoder_view.health;
@@ -7024,6 +7220,11 @@ static char *network_status(gpointer data) {
                     NUM(d,"agc1_raw",a->decoder_view.mt_agc1);
                     NUM(d,"agc2_raw",a->decoder_view.mt_agc2);
                     if (a->decoder_view.mt_bch_flag>=0) BOOL(d,"bch_error_flag",a->decoder_view.mt_bch_flag);
+                }
+                if (a->source==SOURCE_RTL_DVBT) {
+                    json_object_object_add(d,"dvr_overflows",status_counter(a->rtl_dvr_overflows));
+                    NUM(d,"ts_bitrate_bps",a->decoder_view.rtl_ts_bps);
+                    NUM(d,"cc_errors",v->cc_errors);
                 }
                 if (knucker_source(a) && !a->batc_receiver) json_object_object_add(d,"sync_discarded_bytes",status_counter(a->knucker_sync_bytes));
             } else {
@@ -7099,7 +7300,7 @@ int main(int argc, char **argv) {
         {"status-bind",0,0,G_OPTION_ARG_STRING,&status_bind,"HTTP status listen address (default 127.0.0.1)","IP"},
         {"renderer",0,0,G_OPTION_ARG_STRING,&renderer,"embedded, udp, srt, cvlc, vlc, ffplay, custom or mpegts","OUTPUT"},
         {"srt-output",0,0,G_OPTION_ARG_STRING,&srt_url,"Select gated 1920x1080 H.264/AAC SRT caller output","URL"},
-        {"rtlsdr-serial",0,0,G_OPTION_ARG_STRING,&rtlsdr_serial,"Select RTL-SDR by USB serial number (implies --source rtlsdr)","SERIAL"},
+        {"rtlsdr-serial",0,0,G_OPTION_ARG_STRING,&rtlsdr_serial,"Select RTL-SDR by USB serial number (IQ by default, or --source rtl_dvbt)","SERIAL"},
         {"usb",0,0,G_OPTION_ARG_NONE,&start_usb,"Enable the USB audio and TCI monitor when the window opens",NULL},
         {"iq-file",0,0,G_OPTION_ARG_FILENAME,&iq_file,"Play an IQ file in real time (with JSON metadata)","FILE"},
         {"constellation", 0, 0, G_OPTION_ARG_STRING, &constellation, "DVB-S2: QPSK or 8PSK", "MODULATION"},
@@ -7109,6 +7310,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef HAVE_MT_EXPRESS
           ", mt_express"
+#endif
+#ifdef HAVE_RTL_DVBT
+          ", rtl_dvbt"
 #endif
           , "SOURCE"},
         {"config", 'c', 0, G_OPTION_ARG_FILENAME, &config, "Custom configuration file", "FILE"},
@@ -7202,14 +7406,18 @@ int main(int argc, char **argv) {
             g_clear_pointer(&fec,g_free); g_clear_pointer(&constellation,g_free);
         }
     }
-    if (knucker_source(&a)) {
-        if (standard && strcmp(standard,"DVB-T")) fatal("Knucker supports DVB-T only");
+    if (terrestrial_ts_source(&a)) {
+        if (standard && strcmp(standard,"DVB-T")) fatal("This hardware input supports DVB-T only");
         a.standard=2; a.constellation=0; a.fec=0; a.gi=3;
-        a.sr=g_key_file_get_integer(a.config,"knucker","bandwidth",NULL);
+        a.sr=g_key_file_get_integer(a.config,sources[a.source],"bandwidth",NULL);
     }
     if (rtlsdr_serial) {
-        if (iq_file || (source && a.source != SOURCE_RTLSDR)) fatal("--rtlsdr-serial requires RTL-SDR input");
-        select_rtlsdr_serial(&a, rtlsdr_serial);
+        if (iq_file || (source && a.source != SOURCE_RTLSDR && a.source != SOURCE_RTL_DVBT)) fatal("--rtlsdr-serial requires RTL-SDR input");
+        if (source && a.source==SOURCE_RTL_DVBT) {
+            char *selector=g_strconcat("serial:",rtlsdr_serial,NULL);
+            g_key_file_set_string(a.config,"rtl_dvbt","device",selector);
+            g_free(selector);
+        } else select_rtlsdr_serial(&a, rtlsdr_serial);
         g_free(rtlsdr_serial);
     }
     if (iq_file && !select_iq_file(&a,iq_file,&error)) fatal("%s",error->message);
@@ -7227,7 +7435,7 @@ int main(int argc, char **argv) {
     }
     g_free(constellation);
     if (a.constellation && a.standard != 1) fatal("8PSK requires DVB-S2");
-    if (a.standard >= 3 || knucker_source(&a)) {
+    if (a.standard >= 3 || terrestrial_ts_source(&a)) {
         if ((fec && strcmp(fec,"auto")) || (gi && strcmp(gi,"auto")))
             fatal("This mode detects FEC and guard interval automatically; use auto");
         a.fec = 0; a.gi = 3;
@@ -7245,7 +7453,7 @@ int main(int argc, char **argv) {
         if (a.sr == rates[i]) valid = TRUE;
     if (broadcast_radio(&a)) a.sr=WBFM_BANDWIDTH;
     if (!valid && !broadcast_radio(&a) && !analog_tv(&a) && !hardware_ts_source(&a) && !(a.standard < 3 && a.source==SOURCE_FILE && a.sr>0 && a.sr<=100000000)) fatal("Invalid SR %d for %s", a.sr, standards[a.standard]);
-    if (knucker_source(&a)) g_key_file_set_integer(a.config,"knucker","bandwidth",a.sr);
+    if (terrestrial_ts_source(&a)) g_key_file_set_integer(a.config,sources[a.source],"bandwidth",a.sr);
     if (scatter && no_scatter) fatal("Choose either --scatterfix or --no-scatterfix");
     if (scatter) a.scatter = TRUE;
     if (no_scatter) a.scatter = FALSE;
