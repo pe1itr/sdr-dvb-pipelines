@@ -581,9 +581,11 @@ DVB-S, 125 ksym/s, FEC 1/2 een voorlopige instelling.
 Druk in de GUI op **Play file**. Via **Input → File (IQ) → Browse** kun je een
 andere opname kiezen. Bewaar de `.raw.json` naast de bijbehorende `.raw`.
 
+Kies onder **Audio Modes** voor **WBFM-CCIR** bij FM-stereo met een 19 kHz-piloottoon, of **WBFM-OIRT** bij polaire stereo met een 31,25 kHz-draaggolf. Beide tonen PI, PS en RadioText in Service Info wanneer de zender RDS op 57 kHz meestuurt. Opgeslagen instellingen met `WBFM` openen als WBFM-CCIR.
+
 ### Splatterkiller voor WBFM-omroepontvangst
 
-**Splatterkiller is bedoeld om een naastgelegen FM-zender te onderdrukken die sterker binnenkomt dan de gewenste zender en daardoor in het luisterkanaal stoort.** Stem in **WBFM** af op de zender die je wilt horen. Klik tijdens het luisteren op **Splatterkiller**, direct naast **BW** in het spectrum. Klik nogmaals om de onderdrukking uit te schakelen en op dezelfde frequentie te vergelijken.
+**Splatterkiller is bedoeld om een naastgelegen FM-zender te onderdrukken die sterker binnenkomt dan de gewenste zender en daardoor in het luisterkanaal stoort.** Stem in **WBFM-CCIR** of **WBFM-OIRT** af op de zender die je wilt horen. Klik tijdens het luisteren op **Splatterkiller**, direct naast **BW** in het spectrum. Klik nogmaals om de onderdrukking uit te schakelen en op dezelfde frequentie te vergelijken.
 
 De ontvanger controleert beide kanten van de afgestemde frequentie en kan aan elke kant één sterke buur onderdrukken, ook tegelijk. Luister je bijvoorbeeld op **106,5 MHz**, dan kunnen zowel **106,4 MHz** als **106,6 MHz** storen. Je hoeft geen van beide stoorfrequenties in te stellen.
 

@@ -1,4 +1,5 @@
 #include "wbfm.h"
+#include "../components/oirt/stereo.h"
 #include "decoder_monitor.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -17,12 +18,14 @@
 #include <io.h>
 #endif
 
-enum { MPX_RATE=RDS_MPX_RATE, AUDIO_RATE=48000, PERIOD=240, TAPS=193, BLOCK=4096 };
+enum { MPX_RATE=RDS_MPX_RATE, AUDIO_RATE=48000, PERIOD=240, MAX_TAPS=641, BLOCK=4096 };
 typedef struct {
     float previous_i,previous_q;
     double pilot_s,pilot_c,filtered_s,filtered_c,dc;
     double sine[PERIOD];
-    float taps[TAPS],sum[2*TAPS],difference[2*TAPS];
+    float taps[MAX_TAPS],sum[2*MAX_TAPS],difference[2*MAX_TAPS];
+    OirtStereo polar;
+    int oirt,tap_count;
     int phase,pos,decimation;
     double audio[2],alpha,blend_sum,iq_power_sum,iq_power_squared_sum;
     double mpx_peak, mpx_square_sum, mpx_seconds[60];
@@ -30,20 +33,40 @@ typedef struct {
     unsigned iq_power_count;
 } Stereo;
 
-static void stereo_init(Stereo *s,int emphasis) {
+static void stereo_init(Stereo *s,int emphasis,int oirt) {
+    s->oirt=oirt;
+    s->tap_count=oirt ? MAX_TAPS : 193;
+    if (oirt) oirt_stereo_init(&s->polar);
     for (int k=0;k<PERIOD;k++) s->sine[k]=sin(2*G_PI*k/PERIOD);
     // Filter both matrix components identically before decimating to 48 kHz.
     double gain=0;
-    for (int k=0;k<TAPS;k++) {
-        int n=k-TAPS/2;
-        double w=2*G_PI*k/(TAPS-1);
-        double cutoff=16000.0/MPX_RATE;
+    for (int k=0;k<s->tap_count;k++) {
+        int n=k-s->tap_count/2;
+        double w=2*G_PI*k/(s->tap_count-1);
+        double cutoff=(oirt ? 15625.0 : 16000.0)/MPX_RATE;
         s->taps[k]=(n ? sin(2*G_PI*cutoff*n)/(G_PI*n) : 2*cutoff)*
             (.42-.5*cos(w)+.08*cos(2*w));
         gain+=s->taps[k];
     }
-    for (int k=0;k<TAPS;k++) s->taps[k]/=gain;
+    for (int k=0;k<s->tap_count;k++) s->taps[k]/=gain;
     s->alpha=emphasis ? -expm1(-1e6/(emphasis*AUDIO_RATE)) : 1;
+}
+
+static double ccir_difference(Stereo *s,double m,double *blend) {
+    // Quadrature detection tracks the phase of the 19 kHz pilot. Squaring
+    // its phasor gives the phase of the suppressed 38 kHz stereo carrier.
+    int phase=s->phase;
+    s->phase=(phase+19)%PERIOD;
+    const double beta=.0026;
+    s->pilot_s+=beta*(m*s->sine[phase]-s->pilot_s);
+    s->pilot_c+=beta*(m*s->sine[(phase+PERIOD/4)%PERIOD]-s->pilot_c);
+    s->filtered_s+=beta*(s->pilot_s-s->filtered_s);
+    s->filtered_c+=beta*(s->pilot_c-s->filtered_c);
+    double a=s->filtered_s,b=s->filtered_c,power=a*a+b*b;
+    *blend=CLAMP((power-.0001)/.0003,0.,1.);
+    double carrier=((a*a-b*b)*s->sine[(2*phase)%PERIOD]+
+        2*a*b*s->sine[(2*phase+PERIOD/4)%PERIOD])/MAX(power,1e-10);
+    return 2*m*carrier*(*blend);
 }
 
 static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds) {
@@ -70,28 +93,17 @@ static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds
             s->mpx_square_sum=0;
         }
         rds_sample(rds,(float)m);
-        // Quadrature detection tracks the phase of the 19 kHz pilot. Squaring
-        // its phasor gives the phase of the suppressed 38 kHz stereo carrier.
-        int phase=s->phase;
-        s->phase=(phase+19)%PERIOD;
-        const double beta=.0026;
-        s->pilot_s+=beta*(m*s->sine[phase]-s->pilot_s);
-        s->pilot_c+=beta*(m*s->sine[(phase+PERIOD/4)%PERIOD]-s->pilot_c);
-        s->filtered_s+=beta*(s->pilot_s-s->filtered_s);
-        s->filtered_c+=beta*(s->pilot_c-s->filtered_c);
-        double a=s->filtered_s,b=s->filtered_c,power=a*a+b*b;
-        double blend=CLAMP((power-.0001)/.0003,0.,1.);
-        double carrier=((a*a-b*b)*s->sine[(2*phase)%PERIOD]+
-            2*a*b*s->sine[(2*phase+PERIOD/4)%PERIOD])/MAX(power,1e-10);
+        double blend;
+        double difference=s->oirt ? oirt_difference(&s->polar,m,&blend) : ccir_difference(s,m,&blend);
         int p=s->pos;
-        s->sum[p]=s->sum[p+TAPS]=m;
-        s->difference[p]=s->difference[p+TAPS]=2*m*carrier*blend;
-        s->pos=(p+1)%TAPS;
+        s->sum[p]=s->sum[p+s->tap_count]=m;
+        s->difference[p]=s->difference[p+s->tap_count]=difference;
+        s->pos=(p+1)%s->tap_count;
         if (++s->decimation!=MPX_RATE/AUDIO_RATE) continue;
         s->decimation=0;
         s->blend_sum+=blend;
         float sum=0,diff=0;
-        for (int k=0;k<TAPS;k++) {
+        for (int k=0;k<s->tap_count;k++) {
             sum+=s->taps[k]*s->sum[s->pos+k];
             diff+=s->taps[k]*s->difference[s->pos+k];
         }
@@ -106,6 +118,7 @@ static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds
 
 int wbfm_worker(int argc,char **argv) {
     if (argc!=4 && argc!=5) return 2;
+    int oirt=!strcmp(argv[0],"--decoder-worker=wbfm-oirt");
     int rate=atoi(argv[1]),emphasis=atoi(argv[3]);
     gboolean u8=!strcmp(argv[2],"u8");
     if (rate<WBFM_MIN_RATE || rate>WBFM_MAX_RATE || (!u8 && strcmp(argv[2],"s16")) ||
@@ -124,7 +137,7 @@ int wbfm_worker(int argc,char **argv) {
     int error=0;
     SRC_STATE *filter=src_new(SRC_SINC_FASTEST,2,&error);
     Stereo stereo={0};
-    stereo_init(&stereo,emphasis);
+    stereo_init(&stereo,emphasis,oirt);
     float input[2*BLOCK],iq[2*BLOCK],pcm[2*BLOCK];
     unsigned char raw[4*BLOCK];
     const char *mute_file=g_getenv("LINRAD_WBFM_MUTE");
@@ -166,7 +179,7 @@ int wbfm_worker(int argc,char **argv) {
             // resampler and decoder with only samples beyond the source ack.
             if (boundary>consumed) skip=boundary-consumed;
             src_reset(filter);
-            memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis);
+            memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis,oirt);
             rds_reset(rds); measured_frames=0;
             report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested,.mpx_peak_khz=NAN,.mpx_power_dbr=NAN,.signal_dbfs=NAN,.snr_db=NAN};
         }

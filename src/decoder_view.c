@@ -344,7 +344,7 @@ static void update_rds(DecoderView *v,gboolean active) {
 void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     v->active=active;
     receive_frames(v);
-    if (!strcmp(mode,"WBFM")) {
+    if (g_str_has_prefix(mode,"WBFM")) {
         gboolean stereo=active && v->wbfm_stereo_time &&
             g_get_monotonic_time()-v->wbfm_stereo_time<G_USEC_PER_SEC;
         const char *markup=stereo ? "<span foreground='#36d866'>●</span> Stereo" :

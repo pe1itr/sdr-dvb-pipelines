@@ -301,7 +301,7 @@ static gboolean exercise_dab(gpointer data) {
     g_assert_cmpint(gtk_image_get_storage_type(GTK_IMAGE(a->dab.image)),==,GTK_IMAGE_EMPTY);
     GtkComboBox *modes=GTK_COMBO_BOX(a->standard_box);
     GtkTreeModel *model=gtk_combo_box_get_model(modes);
-    const char *expected[]={"Video Modes","DVB-S","DVB-S2","DVB-T","DVB-T2","FM-ATV","Audio Modes","DAB","WBFM"};
+    const char *expected[]={"Video Modes","DVB-S","DVB-S2","DVB-T","DVB-T2","FM-ATV","AM-ATV","Audio Modes","DAB","WBFM-CCIR","WBFM-OIRT"};
     g_assert_cmpint(gtk_tree_model_iter_n_children(model,NULL),==,G_N_ELEMENTS(expected));
     for (unsigned i=0;i<G_N_ELEMENTS(expected);++i) {
         GtkTreeIter iter;
@@ -311,7 +311,7 @@ static gboolean exercise_dab(gpointer data) {
         char *label=NULL;
         gtk_tree_model_get(model,&iter,0,&label,-1);
         g_assert_cmpstr(label,==,expected[i]);
-        g_assert_cmpstr(id,==,(i==0 || i==6) ? NULL : expected[i]);
+        g_assert_cmpstr(id,==,(i==0 || i==7) ? NULL : expected[i]);
         GtkCellArea *area=gtk_cell_layout_get_area(GTK_CELL_LAYOUT(modes));
         gtk_cell_area_apply_attributes(area,model,&iter,FALSE,FALSE);
         GList *cells=gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(modes));
@@ -326,7 +326,15 @@ static gboolean exercise_dab(gpointer data) {
     GtkWidget *service_frame=a->decoder_view.service_frame;
     int dvb_width=gtk_widget_get_allocated_width(service_frame);
     int dvb_height=gtk_widget_get_allocated_height(service_frame);
+    select_standard(a->standard_box,STANDARD_WBFM_OIRT);
+    gtk_widget_show_all(a->decoder_view.service_frame);
+    g_assert_false(gtk_widget_get_visible(a->decoder_view.wbfm_peak));
+    g_assert_false(gtk_widget_get_visible(a->decoder_view.wbfm_power));
+    for (unsigned i=0;i<G_N_ELEMENTS(a->wbfm_mpx_captions);i++)
+        g_assert_false(gtk_widget_get_visible(a->wbfm_mpx_captions[i]));
     select_standard(a->standard_box,STANDARD_WBFM);
+    g_assert_true(gtk_widget_get_visible(a->decoder_view.wbfm_peak));
+    g_assert_true(gtk_widget_get_visible(a->decoder_view.wbfm_power));
     mode_window_size(a,&width,&height);
     g_assert_true(gtk_widget_get_mapped(service_frame));
     g_assert_cmpint(gtk_widget_get_allocated_width(service_frame),==,dvb_width);

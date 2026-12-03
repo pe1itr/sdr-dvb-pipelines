@@ -37,8 +37,8 @@ def broadcast(rate, fmt, stereo):
 
 
 def tones(samples, frequency):
-    osc = [cmath.exp(-1j * math.tau * n * frequency / 48000) for n in range(48)]
-    return [2 * abs(sum(v * osc[n % 48] for n, v in enumerate(samples[ch::2]))) /
+    osc = [cmath.exp(-1j * math.tau * n * frequency / 48000) for n in range(480)]
+    return [2 * abs(sum(v * osc[n % len(osc)] for n, v in enumerate(samples[ch::2]))) /
             (len(samples) // 2) for ch in range(2)]
 
 
@@ -115,6 +115,65 @@ class BroadcastRadioTests(unittest.TestCase):
                 if not transitions or transitions[-1] != stereo:
                     transitions.append(stereo)
             self.assertEqual(transitions, states)
+
+    def test_oirt_polar_stereo_with_radiotext(self):
+        # Encode a complete 2A RadioText segment and end marker.
+        bits = []
+        for data, offset in [(0x8203, 0xfc), (0x2000, 0x198),
+                             (0x4458, 0x168), (0x210d, 0x1b4)]:
+            check = data << 10
+            for k in range(25, 9, -1):
+                if check & (1 << k):
+                    check ^= 0x5b9 << (k - 10)
+            block = (data << 10) | (check ^ offset)
+            bits.extend((block >> k) & 1 for k in range(25, -1, -1))
+
+        # L=100 Hz exercises the BS.450 shelf, R=8 kHz the upper sideband.
+        rate = 240000
+        iq = array("h")
+        phase, sign, last_half = 0., 1, -1
+        def shaped(hz):
+            return (1 + .0064j*hz) / (5 + .0064j*hz)
+        low, high = shaped(100), shaped(8000)
+        for n in range(rate):
+            t = math.tau*n/rate
+            left, right = cmath.exp(100j*t), cmath.exp(8000j*t)
+            carrier = math.cos(31250*t + 1.1)
+            mpx = .1*(left.imag + right.imag)
+            mpx += (.2 + .1*(low*left - high*right).imag)*carrier
+            half = n*2375//rate
+            if half != last_half and not half%2 and bits[(half//2)%len(bits)]:
+                sign = -sign
+            last_half = half
+            mpx += .045*sign*(1 if half%2 else -1)*math.sin(57002*t)
+            phase += math.tau*50000/rate*mpx
+            iq.extend((round(30000*math.cos(phase)), round(30000*math.sin(phase))))
+
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.setblocking(False)
+            pcm = Path(directory, "oirt.raw")
+            env = dict(os.environ, SDL_AUDIODRIVER="disk", SDL_DISKAUDIOFILE=str(pcm),
+                       SDL_DISKAUDIODELAY="21", LINRAD_DECODER_MONITOR_PORT=str(sock.getsockname()[1]))
+            subprocess.run([WORKER, "--decoder-worker=wbfm-oirt", str(rate), "s16", "0"],
+                           input=iq.tobytes(), env=env, check=True, timeout=10)
+            reports = []
+            while True:
+                try:
+                    reports.append(sock.recv(256))
+                except BlockingIOError:
+                    break
+            self.assertTrue(any(struct.unpack_from("=I", r, 8)[0] == 1 and
+                                r[24] == 3 and r[33:36] == b"DX!" for r in reports))
+            audio = array("f")
+            audio.frombytes(pcm.read_bytes())
+            first = next(i for i in range(0, len(audio), 2) if abs(audio[i]) > .02)
+            samples = audio[first+19200:first+38400]
+            self.assertEqual(len(samples), 19200)
+            for hz, wanted in [(100, 0), (8000, 1)]:
+                level = tones(samples, hz)
+                self.assertGreater(level[wanted], .11)
+                self.assertGreater(level[wanted], 20*level[1-wanted])
 
     def test_channel_strength_after_retune(self):
         with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:

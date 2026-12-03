@@ -114,6 +114,7 @@ typedef struct {
     GtkWidget *amatv_controls, *amatv_detector_box, *amatv_norm_box, *amatv_sound_box, *fmatv_controls, *fmatv_detector_box;
     int fmatv_detector;
     GtkWidget *wbfm_controls;
+    GtkWidget *wbfm_mpx_captions[2];
     char *wbfm_mute, *wbfm_splatter_control;
     GtkWidget *wbfm_splatter_button;
     gboolean bond_detected, bond_active, bond_pair;
@@ -171,10 +172,11 @@ typedef struct {
     GtkWidget *pcm_udp_enabled, *pcm_udp_host, *pcm_udp_port;
 } App;
 
-enum { STANDARD_FMATV = 5, STANDARD_WBFM, STANDARD_AMATV };
+enum { STANDARD_FMATV = 5, STANDARD_WBFM, STANDARD_AMATV, STANDARD_WBFM_OIRT };
+static gboolean broadcast_radio(const App *a) { return a->standard==STANDARD_WBFM || a->standard==STANDARD_WBFM_OIRT; }
 static gboolean analog_tv(const App *a) { return a->standard==STANDARD_FMATV || a->standard==STANDARD_AMATV; }
 static const char *fmatv_detector_names[]={"FM0","FM1","FM2"};
-static const char *standards[] = {"DVB-S", "DVB-S2", "DVB-T", "DVB-T2", "DAB", [STANDARD_FMATV] = FMATV_NAME, [STANDARD_WBFM] = "WBFM", [STANDARD_AMATV] = "AM-ATV"};
+static const char *standards[] = {"DVB-S", "DVB-S2", "DVB-T", "DVB-T2", "DAB", [STANDARD_FMATV] = FMATV_NAME, [STANDARD_WBFM] = "WBFM-CCIR", [STANDARD_WBFM_OIRT] = "WBFM-OIRT", [STANDARD_AMATV] = "AM-ATV"};
 static const int deemphasis_values[]={0,50,75};
 
 static void select_standard(GtkWidget *box,int standard) {
@@ -408,7 +410,7 @@ static double fmatv_bandwidth(App *a) {
     return floor(width);
 }
 
-static double channel_bandwidth(App *a) { return a->standard==STANDARD_WBFM ? WBFM_BANDWIDTH : analog_tv(a) ? fmatv_bandwidth(a) : a->standard == 4 ? 1536000 : a->standard >= 2 ? a->sr : a->sr*1.35; }
+static double channel_bandwidth(App *a) { return broadcast_radio(a) ? WBFM_BANDWIDTH : analog_tv(a) ? fmatv_bandwidth(a) : a->standard == 4 ? 1536000 : a->standard >= 2 ? a->sr : a->sr*1.35; }
 static gboolean bonding_enabled(App *a) {
     return a->standard==2 && !g_key_file_get_boolean(a->config,"dvbt","disable_bonding",NULL);
 }
@@ -670,7 +672,7 @@ static void clear_stages(App *a) {
 }
 
 static gboolean wbfm_live_tuning(App *a) {
-    return a->standard==STANDARD_WBFM && a->window && hardware_source(a);
+    return broadcast_radio(a) && a->window && hardware_source(a);
 }
 static void build_iq_stages(App *a) {
     if (a->standard==4 || wbfm_live_tuning(a)) {
@@ -772,14 +774,14 @@ static void build_iq_stages(App *a) {
             fatal("IQ filter width must be between max(10, sample-rate/256) and 0.95*sample-rate");
         add_number(s, "--filter-bandwidth", width);
     }
-    if (analog_tv(a) || a->standard==STANDARD_WBFM) {
+    if (analog_tv(a) || broadcast_radio(a)) {
         s=&a->stages[a->stage_count++];
         s->args=g_ptr_array_new_with_free_func(g_free);
         char *self=g_file_read_link("/proc/self/exe",NULL);
         if (!self) fatal("Cannot locate the built-in analog receiver");
         add(s,self); g_free(self);
-        if (a->standard==STANDARD_WBFM) {
-            add(s,"--decoder-worker=wbfm"); add_number(s,NULL,sample_rate);
+        if (broadcast_radio(a)) {
+            add(s,a->standard==STANDARD_WBFM_OIRT ? "--decoder-worker=wbfm-oirt" : "--decoder-worker=wbfm"); add_number(s,NULL,sample_rate);
             add(s,format);
             add_number(s,NULL,g_key_file_get_integer(a->config,"wbfm","deemphasis_us",NULL));
             if (wbfm_live_tuning(a)) add(s,a->dab.directory);
@@ -888,7 +890,7 @@ static void build_iq_stages(App *a) {
 }
 
 static const char *pipeline_problem(App *a) {
-    if (a->standard==STANDARD_WBFM) {
+    if (broadcast_radio(a)) {
         if (hardware_ts_source(a)) return "WBFM requires an IQ source.";
         const char *section=sources[a->source];
         double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
@@ -1258,7 +1260,7 @@ static void scatter_refresh(App *a) {
     if (a->bonding_button) gtk_widget_set_visible(a->bonding_button,a->standard==2);
     if (a->scatter_view.frame) gtk_widget_set_visible(a->scatter_view.frame, use_scatter(a));
     gboolean fmatv = analog_tv(a);
-    gboolean radio=a->standard==STANDARD_WBFM;
+    gboolean radio=broadcast_radio(a);
     if (a->wbfm_splatter_button) {
         const char *section=sources[a->source];
         double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
@@ -1280,6 +1282,9 @@ static void scatter_refresh(App *a) {
         gtk_widget_set_sensitive(a->amatv_controls,!a->stopping);
     }
     if (a->wbfm_controls) gtk_widget_set_visible(a->wbfm_controls,radio);
+    for (unsigned i=0;i<G_N_ELEMENTS(a->wbfm_mpx_captions);i++)
+        if (a->wbfm_mpx_captions[i])
+            gtk_widget_set_visible(a->wbfm_mpx_captions[i],a->standard==STANDARD_WBFM);
     if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),!radio);
     if (a->analog_service.stack)
         gtk_stack_set_visible_child_name(GTK_STACK(a->analog_service.stack),radio ? "wbfm" : fmatv ? "fmatv" : "digital");
@@ -1607,7 +1612,7 @@ static void start_pipeline(App *a) {
         if (!g_unix_open_pipe(tune_pipe, FD_CLOEXEC, NULL)) goto pipe_error;
         if (!g_unix_set_fd_nonblocking(tune_pipe[1], TRUE, NULL)) goto pipe_error;
     }
-    for (; made < (a->standard == 4 || a->standard==STANDARD_WBFM || (a->standard < 4 && a->renderer == RENDER_FILE) ? 1 : 2); ++made)
+    for (; made < (a->standard == 4 || broadcast_radio(a) || (a->standard < 4 && a->renderer == RENDER_FILE) ? 1 : 2); ++made)
         if (!(hardware_ts_source(a) && made==0) && !g_unix_open_pipe(pipes[made], FD_CLOEXEC, NULL)) goto pipe_error;
     if (!g_unix_open_pipe(scatter_pipe, FD_CLOEXEC, NULL)) goto pipe_error;
     nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -1628,7 +1633,7 @@ static void start_pipeline(App *a) {
         if (!g_unix_open_pipe(log_pipe, FD_CLOEXEC, NULL)) goto pipe_error;
         if (!g_unix_set_fd_nonblocking(log_pipe[0], TRUE, NULL)) goto pipe_error;
     }
-    if (a->standard==STANDARD_WBFM && a->window) {
+    if (broadcast_radio(a) && a->window) {
         GError *error=NULL;
         int fd=g_file_open_tmp("linrad-splatter-XXXXXX",&a->wbfm_splatter_control,&error);
         if (fd>=0) close(fd);
@@ -1637,7 +1642,7 @@ static void start_pipeline(App *a) {
             status(a,error->message); g_error_free(error); a->exit_code=1; goto pipe_error;
         }
     }
-    if ((a->standard==STANDARD_WBFM || a->standard==STANDARD_AMATV) && a->window) {
+    if ((broadcast_radio(a) || a->standard==STANDARD_AMATV) && a->window) {
         GError *error=NULL;
         int fd=g_file_open_tmp("linrad-mute-XXXXXX",&a->wbfm_mute,&error);
         if (fd>=0) close(fd);
@@ -1718,7 +1723,7 @@ static void start_pipeline(App *a) {
         int in = i == 0 ? nullfd : pipes[i - 1][0];
         if (i == 0 && tune_pipe[0] >= 0) in = tune_pipe[0];
         int out = i == 1 && a->standard==4 ? nullfd : i == 1 && output_fd >= 0 ? output_fd : i < 2 ? pipes[i][1] : nullfd;
-        if (i == 1) out = a->standard==STANDARD_WBFM ? nullfd : analog_tv(a) ? pipes[1][1] : a->standard==4 ? dab_pipe[1] : scatter_pipe[1];
+        if (i == 1) out = broadcast_radio(a) ? nullfd : analog_tv(a) ? pipes[1][1] : a->standard==4 ? dab_pipe[1] : scatter_pipe[1];
         if (hardware_ts_source(a)) {
             in = i == 0 ? (tune_pipe[0]>=0 ? tune_pipe[0] : nullfd) : pipes[1][0];
             out = i == 0 ? scatter_pipe[1] : nullfd;
@@ -1743,7 +1748,7 @@ static void start_pipeline(App *a) {
             env=g_environ_setenv(env,"LINRAD_MT_TUNE_PIPE","1",TRUE);
         env = g_environ_unsetenv(env, "LINRAD_USB_TAP");
         env = g_environ_unsetenv(env,"LINRAD_WBFM_SPLATTER");
-        if (i==0 && a->standard==STANDARD_WBFM) {
+        if (i==0 && broadcast_radio(a)) {
             if (a->wbfm_splatter_control)
                 env=g_environ_setenv(env,"LINRAD_WBFM_SPLATTER",a->wbfm_splatter_control,TRUE);
             else if (g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL))
@@ -1815,7 +1820,7 @@ pipe_error:
 
 static void refresh_summaries(App *a) {
     if (!a->mode_summary) return;
-    char *text = a->standard==STANDARD_WBFM ? g_strdup("WBFM · FM broadcast radio") : analog_tv(a) ? g_strdup(standards[a->standard]) : a->source==SOURCE_MT_EXPRESS ? g_strdup_printf("%s · %d sym/s · %s",standards[a->standard],a->sr,
+    char *text = broadcast_radio(a) ? g_strdup_printf("%s · FM broadcast radio",standards[a->standard]) : analog_tv(a) ? g_strdup(standards[a->standard]) : a->source==SOURCE_MT_EXPRESS ? g_strdup_printf("%s · %d sym/s · %s",standards[a->standard],a->sr,
         (a->standard ? mt_s2_codes : mt_s1_codes)[mt_code_index(a)]) :
         g_strdup_printf("%s · %s %d%s · FEC %s",
         standards[a->standard], a->standard >= 2 ? "BW" : "Symb/s", a->sr,
@@ -2007,7 +2012,7 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
     if (a->running) {
         char command[64];
         int length = g_snprintf(command, sizeof(command), "%.0f\n", next);
-        if (a->standard==STANDARD_WBFM)
+        if (broadcast_radio(a))
             length=g_snprintf(command,sizeof(command),"dab %u %.0f\n",a->decoder_view.wbfm_generation+1,next);
         uint32_t khz=mt ? (uint32_t)(next/1000) : 0;
         const void *payload=command;
@@ -2016,12 +2021,12 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
         do { sent = a->tune_fd < 0 ? -1 : write(a->tune_fd, payload, (size_t)length); }
         while (sent < 0 && a->tune_fd >= 0 && errno == EINTR);
         if (sent != length) { status(a, "Tuning command not sent; try again"); return FALSE; }
-        if (a->standard==STANDARD_WBFM) {
+        if (broadcast_radio(a)) {
             DecoderView *v=&a->decoder_view;
             v->wbfm_generation++;
             v->wbfm_report=(DecoderWbfm){0};
             v->wbfm_report_time=v->wbfm_stereo_time=0;
-            decoder_view_tick(v,TRUE,"WBFM");
+            decoder_view_tick(v,TRUE,standards[a->standard]);
         }
         if (analog_tv(a)) {
             g_mutex_lock(&a->video_view.mutex);
@@ -2210,7 +2215,7 @@ static void filter_apply(App *a, int width, gboolean enabled) {
     if (enabled && analog_tv(a) && width<FMATV_MIN_BANDWIDTH_HZ) {
         status(a,"Analog TV needs at least 250 kHz of IQ bandwidth.");filter_refresh(a);return;
     }
-    if (enabled && a->standard==STANDARD_WBFM && width<WBFM_MIN_FILTER_HZ) {
+    if (enabled && broadcast_radio(a) && width<WBFM_MIN_FILTER_HZ) {
         status(a,"WBFM needs at least 50 kHz of IQ bandwidth."); filter_refresh(a); return;
     }
     if (enabled && a->standard==4 && width<1536000) {
@@ -2247,7 +2252,7 @@ static int mode_filter_minimum(const App *a) {
     switch (a->standard) {
     case 3: return 8000000;
     case 4: return 1536000;
-    case STANDARD_WBFM: return WBFM_MIN_FILTER_HZ;
+    case STANDARD_WBFM: case STANDARD_WBFM_OIRT: return WBFM_MIN_FILTER_HZ;
     case STANDARD_AMATV: case STANDARD_FMATV: return FMATV_MIN_BANDWIDTH_HZ;
     default: return 0;
     }
@@ -2528,7 +2533,7 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->points),"Leave empty for ordinary reception");
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->fields[LOG_TII]),"DAB only, when known");
     const char *hint=!strcmp(row[LOG_SOURCE],"file") ? "IQ replay: time is the logging time, not the original reception time." :
-        !strcmp(row[LOG_MODE],"WBFM") ? "PI and PS are captured when you click Log. Dots mark missing PS characters." :
+        g_str_has_prefix(row[LOG_MODE],"WBFM") ? "PI and PS are captured when you click Log. Dots mark missing PS characters." :
         !strcmp(row[LOG_SOURCE],"linrad") ? "Check the frequency against Linrad. Service and provider together identify the station." :
         "Service and provider together identify the station. Complete missing names before saving.";
     GtkWidget *help=gtk_label_new(hint);
@@ -2567,7 +2572,7 @@ static void show_reception_log(GtkWidget *widget, gpointer data) {
         g_strlcpy(service,ensemble,sizeof(service));provider[0]=0;
     }
     char pi[5]="", ps[sizeof(a->decoder_view.wbfm_report.rds.ps)*4+1]="";
-    if (a->standard==STANDARD_WBFM) {
+    if (broadcast_radio(a)) {
         const RdsInfo *r=&a->decoder_view.wbfm_report.rds;
         if (r->pi) {
             g_snprintf(pi,sizeof(pi),"%04X",r->pi);
@@ -2939,8 +2944,15 @@ static void input_fields_visible(App *a) {
     gtk_widget_set_visible(a->sdriq_rate_box,fixed_rate);
 }
 
+static int find_choice(const char *value, const char **choices, unsigned count) {
+    if (choices==standards && !strcmp(value,"WBFM")) return STANDARD_WBFM;
+    for (unsigned i=0; i<count; ++i) if (!strcmp(value,choices[i])) return (int)i;
+    return -1;
+}
+
 static int choice(const char *value, const char **choices, int n, const char *name) {
-    for (int i = 0; i < n; ++i) if (!strcmp(value, choices[i])) return i;
+    int index=find_choice(value,choices,n);
+    if (index>=0) return index;
     fatal("Invalid %s: %s", name, value);
 }
 
@@ -3200,7 +3212,7 @@ static void knucker_bandwidth_changed(GtkWidget *widget, gpointer data) {
 }
 
 static void populate_rates(App *a) {
-    if (a->standard==STANDARD_WBFM) { a->sr=WBFM_BANDWIDTH; return; }
+    if (broadcast_radio(a)) { a->sr=WBFM_BANDWIDTH; return; }
     if (analog_tv(a)) return;
     gtk_widget_set_visible(a->sr_box,!hardware_ts_source(a));
     if (a->knucker_bw_row) gtk_widget_set_visible(a->knucker_bw_row,knucker_source(a));
@@ -3611,8 +3623,8 @@ static gboolean decoder_tick(gpointer data) {
     App *a=data;
     if (a->scatter_backend) dsmcc_messages_expire(&a->messages);
     update_hdmi_menu(a);
-    if (a->standard==STANDARD_WBFM) {
-        decoder_view_tick(&a->decoder_view,a->running && !a->stopping,"WBFM");
+    if (broadcast_radio(a)) {
+        decoder_view_tick(&a->decoder_view,a->running && !a->stopping,standards[a->standard]);
         return G_SOURCE_CONTINUE;
     }
     if (analog_tv(a)) {
@@ -4001,10 +4013,7 @@ static void source_defaults(App *a) {
 }
 
 static void bonding_changed(GtkToggleButton *button,gpointer data);
-static int find_choice(const char *value, const char **choices, unsigned count) {
-    for (unsigned i=0; i<count; ++i) if (!strcmp(value,choices[i])) return (int)i;
-    return -1;
-}
+
 
 /* Validate everything first; selecting a bad file leaves the current receiver intact. */
 static gboolean select_iq_file(App *a, const char *path, GError **error) {
@@ -4256,7 +4265,7 @@ static void populate_help(GtkWidget *box) {
         "the selected preset. Changing settings clears that selection. W still saves the regular INI.",NULL);
     about_label(box,"Receiver controls","about-heading");
     about_label(box,"Power: start / stop reception. Input: Linrad, SDR hardware or IQ-file playback. "
-        "Mode: select DVB, AM-ATV or FM-ATV television, or DAB or WBFM radio. WBFM de-emphasis can be set to 50 µs, 75 µs or off. "
+        "Mode: select DVB, AM-ATV or FM-ATV television, or DAB, WBFM-CCIR or WBFM-OIRT radio. WBFM de-emphasis can be set to 50 µs, 75 µs or off. "
         "For DVB-S2, choose Soft-decision LDPC or Bit-flipping, 1–8 LDPC workers, "
         "and automatic acquisition/processing based on symbol rate: up to 333 ksym/s, "
         "continuous search and low latency; above that, normal search and throughput. "
@@ -5602,6 +5611,7 @@ static void create_mode_renderer(App *a) {
     gtk_combo_box_text_append(modes,NULL,"Audio Modes");
     gtk_combo_box_text_append(modes,standards[4],standards[4]);
     gtk_combo_box_text_append(modes,standards[STANDARD_WBFM],standards[STANDARD_WBFM]);
+    gtk_combo_box_text_append(modes,standards[STANDARD_WBFM_OIRT],standards[STANDARD_WBFM_OIRT]);
     GList *mode_cells=gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(modes));
     gtk_cell_layout_set_cell_data_func(GTK_CELL_LAYOUT(modes),mode_cells->data,mode_cell_data,modes,NULL);
     g_list_free(mode_cells);
@@ -6113,7 +6123,7 @@ static void gui(App *a, gboolean start_usb) {
     GtkWidget *stereo_lamp=a->decoder_view.stereo_lamp=gtk_label_new(NULL);
     gtk_label_set_xalign(GTK_LABEL(stereo_lamp),0);
     gtk_label_set_yalign(GTK_LABEL(stereo_lamp),0);
-    gtk_widget_set_tooltip_text(stereo_lamp,"Green when the WBFM decoder detects the 19 kHz stereo pilot");
+    gtk_widget_set_tooltip_text(stereo_lamp,"Green when the WBFM decoder detects the CCIR 19 kHz pilot or OIRT 31.25 kHz carrier");
     GtkWidget *radio=gtk_grid_new();
     gtk_container_set_border_width(GTK_CONTAINER(radio),8);
     gtk_grid_set_column_spacing(GTK_GRID(radio),12);
@@ -6153,16 +6163,19 @@ static void gui(App *a, gboolean start_usb) {
         "Average received multiplex power over the last 60 complete seconds. A sine with 19 kHz peak deviation gives 0 dBr."};
     GtkWidget **mpx_values[]={&a->decoder_view.wbfm_peak,&a->decoder_view.wbfm_power};
     for (unsigned i=0;i<G_N_ELEMENTS(mpx_values);i++) {
-        GtkWidget *caption=gtk_label_new(mpx_captions[i]);
+        GtkWidget *caption=a->wbfm_mpx_captions[i]=gtk_label_new(mpx_captions[i]);
         GtkWidget *value=*mpx_values[i]=gtk_label_new("—");
         gtk_label_set_xalign(GTK_LABEL(caption),0);
         gtk_label_set_xalign(GTK_LABEL(value),0);
+        gtk_widget_set_no_show_all(caption,TRUE);
+        gtk_widget_set_no_show_all(value,TRUE);
+        g_object_bind_property(caption,"visible",value,"visible",G_BINDING_SYNC_CREATE);
         gtk_widget_set_tooltip_text(value,mpx_tips[i]);
         gtk_grid_attach(GTK_GRID(radio),caption,0,6+i,1,1);
         gtk_grid_attach(GTK_GRID(radio),value,1,6+i,1,1);
     }
     gtk_stack_add_named(GTK_STACK(a->analog_service.stack),radio,"wbfm");
-    decoder_view_tick(&a->decoder_view,FALSE,"WBFM");
+    decoder_view_tick(&a->decoder_view,FALSE,standards[STANDARD_WBFM]);
     gtk_box_pack_start(GTK_BOX(service_column),a->decoder_view.service_frame,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(service_column),status_frame,FALSE,FALSE,0);
     g_object_unref(a->decoder_view.service_frame);
@@ -7059,7 +7072,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     argv=g_win32_get_command_line();
 #endif
-    if (argc>1 && !strcmp(argv[1],"--decoder-worker=wbfm")) return wbfm_worker(argc-1,argv+1);
+    if (argc>1 && (!strcmp(argv[1],"--decoder-worker=wbfm") || !strcmp(argv[1],"--decoder-worker=wbfm-oirt"))) return wbfm_worker(argc-1,argv+1);
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=amatv")) return amatv_worker(argc-1,argv+1);
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=fmatv")) return fmatv_worker(argc-1,argv+1);
     if (argc > 1 && !strcmp(argv[1], "--srt-worker"))
@@ -7099,7 +7112,7 @@ int main(int argc, char **argv) {
 #endif
           , "SOURCE"},
         {"config", 'c', 0, G_OPTION_ARG_FILENAME, &config, "Custom configuration file", "FILE"},
-        {"standard", 0, 0, G_OPTION_ARG_STRING, &standard, "DVB-S, DVB-S2, DVB-T, DVB-T2, AM-ATV, FM-ATV, DAB or WBFM", "MODE"},
+        {"standard", 0, 0, G_OPTION_ARG_STRING, &standard, "DVB-S, DVB-S2, DVB-T, DVB-T2, AM-ATV, FM-ATV, DAB, WBFM-CCIR or WBFM-OIRT", "MODE"},
         {"sr", 0, 0, G_OPTION_ARG_INT, &sr, "Symbol rate (35000, 66000, 125000, 250000, 333000, 500000, 1000000, 1500000, 2000000, 4000000, 5000000; DVB-T BW: 35000, 40000, 150000, 250000, 333000, 500000; DVB-T2 BW: 8000000)", "RATE"},
         {"plp", 0, 0, G_OPTION_ARG_INT, &plp, "DVB-T2 PLP ID (-1 = automatic, 0..255 = explicit)", "ID"},
         {"fec", 0, 0, G_OPTION_ARG_STRING, &fec, "FEC supported by the standard/constellation (e.g. 3/4)", "FEC"},
@@ -7230,8 +7243,8 @@ int main(int argc, char **argv) {
     gboolean valid = FALSE;
     for (int i = 0; i < (a.standard >= 3 ? 1 : a.standard == 2 ? (int)G_N_ELEMENTS(terrestrial_rates) : (int)G_N_ELEMENTS(sat_rates)); ++i)
         if (a.sr == rates[i]) valid = TRUE;
-    if (a.standard==STANDARD_WBFM) a.sr=WBFM_BANDWIDTH;
-    if (!valid && a.standard != STANDARD_WBFM && !analog_tv(&a) && !hardware_ts_source(&a) && !(a.standard < 3 && a.source==SOURCE_FILE && a.sr>0 && a.sr<=100000000)) fatal("Invalid SR %d for %s", a.sr, standards[a.standard]);
+    if (broadcast_radio(&a)) a.sr=WBFM_BANDWIDTH;
+    if (!valid && !broadcast_radio(&a) && !analog_tv(&a) && !hardware_ts_source(&a) && !(a.standard < 3 && a.source==SOURCE_FILE && a.sr>0 && a.sr<=100000000)) fatal("Invalid SR %d for %s", a.sr, standards[a.standard]);
     if (knucker_source(&a)) g_key_file_set_integer(a.config,"knucker","bandwidth",a.sr);
     if (scatter && no_scatter) fatal("Choose either --scatterfix or --no-scatterfix");
     if (scatter) a.scatter = TRUE;
