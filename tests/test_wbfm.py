@@ -94,6 +94,42 @@ class BroadcastRadioTests(unittest.TestCase):
                     else:
                         self.assertGreater(min(quality), 35, quality)
 
+    def test_live_detector_selection(self):
+        # A 40 kHz composite tone is attenuated by the eight-sample FM1 window.
+        rate = 240000
+        iq = bytearray()
+        for n in range(6):
+            phase = .2 * math.sin(math.tau*n/6)
+            iq.extend(struct.pack("<hh", round(30000*math.cos(phase)), round(30000*math.sin(phase))))
+        burst = iq * 20480  # 30 input blocks, just over five telemetry intervals
+        for worker in ("wbfm", "wbfm-oirt"):
+            with self.subTest(worker=worker), tempfile.TemporaryDirectory() as tmp, socket.socket(
+                    socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.bind(("127.0.0.1", 0))
+                sock.settimeout(4)
+                control = Path(tmp, "detector")
+                env = dict(os.environ, SDL_AUDIODRIVER="dummy", LINRAD_WBFM_DETECTOR=str(control),
+                           LINRAD_DECODER_MONITOR_PORT=str(sock.getsockname()[1]))
+                with subprocess.Popen([WORKER, "--decoder-worker="+worker, str(rate), "s16", "0", "--fm1"],
+                                      stdin=subprocess.PIPE, env=env) as proc:
+                    peaks = []
+                    try:
+                        for selection in (None, "fm0", "fm1"):
+                            if selection:
+                                control.write_text(selection)
+                            proc.stdin.write(burst)
+                            proc.stdin.flush()
+                            # The last report in each burst is past the control polling delay.
+                            for _ in range(5):
+                                peak, = struct.unpack_from("=f", sock.recv(256), -16)
+                            peaks.append(peak)
+                    finally:
+                        proc.stdin.close()
+                    self.assertEqual(proc.wait(timeout=5), 0)
+                self.assertGreater(peaks[1], 6)
+                self.assertGreater(peaks[1], peaks[0]*1.3)
+                self.assertAlmostEqual(peaks[0], peaks[2], delta=.05)
+
     def test_stereo_pilot_reports(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as monitor:
             monitor.bind(("127.0.0.1", 0))

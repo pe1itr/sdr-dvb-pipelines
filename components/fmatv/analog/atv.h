@@ -8,8 +8,7 @@
 #define FFT_SIZE 2048
 #define BLOCK 32768
 #define PI 3.14159265358979323846
-/* Interleaved float32 I,Q, matching UHD fc32 and Soapy CF32. */
-typedef struct { float i, q; } IQ;
+#include "fm_demod.h"
 typedef struct {
     const char *mode, *args, *images, *antenna, *ref, *file, *snapshot;
     double lo; /* Display frequency = SDR frequency + external converter LO. */
@@ -53,17 +52,6 @@ void video_deemphasis_process(IFFilter *f, float *video, size_t count);
 void if_filter_process(IFFilter *f, IQ *iq, size_t count);
 void if_filter_reset(IFFilter *f);
 void if_filter_destroy(IFFilter *f);
-/* Independent FM state, with output held on the original IQ sample clock. */
-typedef struct {
-    float pi, pq, filtered, scale, alpha;
-    unsigned stride;
-    uint64_t tick, previous_tick;
-    int valid, mode;
-    IQ history[8];
-    unsigned history_pos, history_count;
-} FMDemod;
-void fm_demod_init(FMDemod *d, double rate, double deviation, int invert, unsigned stride);
-void fm_demod_process(FMDemod *d, const IQ *iq, float *video, size_t n);
 typedef void (*FrameFn)(void *, const uint32_t *);
 /* Most recent completed detector decisions; totals since decoder initialization. */
 typedef struct {

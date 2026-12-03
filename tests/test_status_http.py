@@ -259,6 +259,13 @@ class ReceiverControlTests(unittest.TestCase):
         self.assertEqual(state['presets'][1], {'slot': 2, 'label': 'Test RTL', 'saved': True})
         self.assertEqual(self.get('/control/start')[0], 405)
         put('fmatv/framestack/on', 409)
+        put('wbfm/fmdetector/fm1', 409)
+        for mode in ('wbfm-ccir', 'wbfm-oirt'):
+            put('mode/' + mode)
+            for detector in ('fm1', 'fm0'):
+                put('wbfm/fmdetector/' + detector)
+                self.assertEqual(self.get()[1]['wbfm_fmdetector'], detector)
+            put('wbfm/fmdetector/fm2', 400)
         put('fmatv/fmdetector/fm1', 409)
         put('mode/fm-atv')
         self.assertEqual(self.get()[1]['fmatv_fmdetector'], 'fm0')

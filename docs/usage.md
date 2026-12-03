@@ -583,6 +583,8 @@ andere opname kiezen. Bewaar de `.raw.json` naast de bijbehorende `.raw`.
 
 Kies onder **Audio Modes** voor **WBFM-CCIR** bij FM-stereo met een 19 kHz-piloottoon, of **WBFM-OIRT** bij polaire stereo met een 31,25 kHz-draaggolf. Beide tonen PI, PS en RadioText in Service Info wanneer de zender RDS op 57 kHz meestuurt. Opgeslagen instellingen met `WBFM` openen als WBFM-CCIR.
 
+Onder **Mode → FM detector** kies je ook tijdens het luisteren tussen **FM0** (standaard, faseverschil tussen opeenvolgende IQ-samples) en **FM1** (de achtpunts-FFT-fasedetector uit FM-ATV). CCIR en OIRT delen deze instelling.
+
 ### Splatterkiller voor WBFM-omroepontvangst
 
 **Splatterkiller is bedoeld om een naastgelegen FM-zender te onderdrukken die sterker binnenkomt dan de gewenste zender en daardoor in het luisterkanaal stoort.** Stem in **WBFM-CCIR** of **WBFM-OIRT** af op de zender die je wilt horen. Klik tijdens het luisteren op **Splatterkiller**, direct naast **BW** in het spectrum. Klik nogmaals om de onderdrukking uit te schakelen en op dezelfde frequentie te vergelijken.

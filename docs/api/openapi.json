@@ -351,6 +351,21 @@
         }
       }
     },
+    "/control/wbfm/fmdetector/{mode}": {
+      "put": {
+        "tags": ["Receiver control"],
+        "summary": "Select the WBFM detector",
+        "description": "Select before starting or during WBFM reception. WBFM-CCIR and WBFM-OIRT share this setting. FM0 is the default phase-difference detector. FM1 uses the eight-point FFT phase detector. GET /status reports the selection in wbfm_fmdetector.",
+        "parameters": [{ "name": "mode", "in": "path", "required": true, "example": "fm1", "description": "FM detector mode.", "schema": { "type": "string", "enum": ["fm0", "fm1"] } }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/200" },
+          "400": { "$ref": "#/components/responses/400" },
+          "403": { "$ref": "#/components/responses/403" },
+          "409": { "$ref": "#/components/responses/409" },
+          "500": { "description": "Could not notify the WBFM worker." }
+        }
+      }
+    },
     "/control/fmatv/framestack/{action}": {
       "put": {
         "tags": ["Receiver control"],
@@ -779,6 +794,7 @@
           "selected_program": { "type": "integer", "nullable": true, "description": "Service ID selected for playback, or null when none is selected in the current list." },
           "hdmi_monitor": { "type": "integer", "description": "Display number starting at 1, or zero when off." },
           "hdmi_osd": { "type": "string", "enum": ["left", "right", "off"] },
+          "wbfm_fmdetector": { "type": "string", "enum": ["fm0", "fm1"] },
           "fmatv_fmdetector": { "type": "string", "enum": ["fm0", "fm1", "fm2"] },
           "fmatv_framestack_enabled": { "type": "boolean" },
           "tsscatterfix_enabled": { "type": "boolean" },

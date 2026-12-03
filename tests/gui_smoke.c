@@ -3336,6 +3336,15 @@ static gboolean exercise_wbfm_meter_height(gpointer data) {
     if (phase<=2) {
         g_assert_cmpint(meter_height,>,compact_height);
         g_assert_cmpint(meter_height,==,gtk_widget_get_allocated_height(a->decoder_view.service_frame));
+        show_mode(NULL,a);
+        GtkComboBox *detector=GTK_COMBO_BOX(a->wbfm_detector_box);
+        g_assert_true(gtk_widget_get_mapped(GTK_WIDGET(detector)));
+        gtk_widget_set_sensitive(a->controls,FALSE);
+        g_assert_true(gtk_widget_is_sensitive(GTK_WIDGET(detector)));
+        g_assert_cmpint(gtk_tree_model_iter_n_children(gtk_combo_box_get_model(detector),NULL),==,2);
+        gtk_combo_box_set_active(detector,phase==1);
+        g_assert_cmpint(wbfm_fft_detector(a),==,phase==1);
+        gtk_widget_set_sensitive(a->controls,TRUE);
         select_standard(a->standard_box,phase==1 ? STANDARD_WBFM_OIRT : initial_mode);
         phase++;
         return G_SOURCE_CONTINUE;

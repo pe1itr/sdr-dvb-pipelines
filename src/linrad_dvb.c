@@ -128,9 +128,9 @@ typedef struct {
     char *bond_control, *bond_json, *fmatv_control;
     GtkWidget *amatv_controls, *amatv_detector_box, *amatv_norm_box, *amatv_sound_box, *fmatv_controls, *fmatv_detector_box;
     int fmatv_detector;
-    GtkWidget *wbfm_controls;
+    GtkWidget *wbfm_controls, *wbfm_detector_box;
     GtkWidget *wbfm_mpx_captions[2];
-    char *wbfm_mute, *wbfm_splatter_control;
+    char *wbfm_mute, *wbfm_splatter_control, *wbfm_detector_control;
     GtkWidget *wbfm_splatter_button;
     gboolean bond_detected, bond_active, bond_pair;
     double bond_peer_offset;
@@ -706,6 +706,12 @@ static void clear_stages(App *a) {
     a->stage_count = 0;
 }
 
+static gboolean wbfm_fft_detector(App *a) {
+    char *value=g_key_file_get_string(a->config,"wbfm","detector",NULL);
+    gboolean fft=g_strcmp0(value,"fm1")==0;
+    g_free(value);
+    return fft;
+}
 static gboolean wbfm_live_tuning(App *a) {
     return broadcast_radio(a) && a->window && hardware_source(a);
 }
@@ -820,6 +826,7 @@ static void build_iq_stages(App *a) {
             add(s,format);
             add_number(s,NULL,g_key_file_get_integer(a->config,"wbfm","deemphasis_us",NULL));
             if (wbfm_live_tuning(a)) add(s,a->dab.directory);
+            if (wbfm_fft_detector(a)) add(s,"--fm1");
         } else {
             add(s,a->standard==STANDARD_AMATV ? "--decoder-worker=amatv" : "--decoder-worker=fmatv"); add_number(s,NULL,sample_rate);
             add_number(s,NULL,fmatv_bandwidth(a)); add(s,format);
@@ -1508,6 +1515,7 @@ static void finish_if_stopped(App *a) {
         gtk_widget_set_sensitive(a->frequency_box, a->standard!=4 && (hardware_source(a) || hardware_ts_source(a)));
     }
     if (a->wbfm_splatter_control) { g_unlink(a->wbfm_splatter_control); g_clear_pointer(&a->wbfm_splatter_control,g_free); }
+    if (a->wbfm_detector_control) { g_unlink(a->wbfm_detector_control); g_clear_pointer(&a->wbfm_detector_control,g_free); }
     if (a->wbfm_mute) { g_unlink(a->wbfm_mute); g_clear_pointer(&a->wbfm_mute,g_free); }
     if (a->fmatv_control) { g_unlink(a->fmatv_control); g_clear_pointer(&a->fmatv_control,g_free); }
     if (a->pending_preset && !a->closing) {
@@ -1728,6 +1736,11 @@ static void start_pipeline(App *a) {
     }
     if (broadcast_radio(a) && a->window) {
         GError *error=NULL;
+        int detector_fd=g_file_open_tmp("linrad-wbfm-detector-XXXXXX",&a->wbfm_detector_control,&error);
+        if (detector_fd<0) {
+            status(a,error->message); g_error_free(error); a->exit_code=1; goto pipe_error;
+        }
+        close(detector_fd);
         int fd=g_file_open_tmp("linrad-splatter-XXXXXX",&a->wbfm_splatter_control,&error);
         if (fd>=0) close(fd);
         gboolean enabled=g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL);
@@ -1848,6 +1861,9 @@ static void start_pipeline(App *a) {
             else if (g_key_file_get_boolean(a->config,"wbfm","splatter_killer",NULL))
                 env=g_environ_setenv(env,"LINRAD_WBFM_SPLATTER","1",TRUE);
         }
+        env = g_environ_unsetenv(env,"LINRAD_WBFM_DETECTOR");
+        if (i==1 && a->wbfm_detector_control)
+            env=g_environ_setenv(env,"LINRAD_WBFM_DETECTOR",a->wbfm_detector_control,TRUE);
         env = g_environ_unsetenv(env,"LINRAD_WBFM_MUTE");
         env = g_environ_unsetenv(env,"LINRAD_AMATV_MUTE");
         if (i==1 && a->wbfm_mute) env=g_environ_setenv(env,a->standard==STANDARD_AMATV ? "LINRAD_AMATV_MUTE" : "LINRAD_WBFM_MUTE",a->wbfm_mute,TRUE);
@@ -1896,6 +1912,7 @@ static void start_pipeline(App *a) {
     return;
 pipe_error:
     if (a->wbfm_splatter_control) { g_unlink(a->wbfm_splatter_control); g_clear_pointer(&a->wbfm_splatter_control,g_free); }
+    if (a->wbfm_detector_control) { g_unlink(a->wbfm_detector_control); g_clear_pointer(&a->wbfm_detector_control,g_free); }
     if (a->wbfm_mute) { g_unlink(a->wbfm_mute); g_clear_pointer(&a->wbfm_mute,g_free); }
     if (a->fmatv_control) { g_unlink(a->fmatv_control); g_clear_pointer(&a->fmatv_control,g_free); }
     if (dab_pipe[0]>=0) close(dab_pipe[0]);
@@ -5712,6 +5729,27 @@ static void splatter_toggled(GtkToggleButton *button,gpointer data) {
     g_key_file_set_boolean(a->config,"wbfm","splatter_killer",enabled);
 }
 
+static gboolean wbfm_set_detector(App *a,gboolean fft) {
+    if (fft==wbfm_fft_detector(a)) return TRUE;
+    const char *value=fft ? "fm1" : "fm0";
+    if (a->running && (!a->wbfm_detector_control ||
+        !g_file_set_contents(a->wbfm_detector_control,value,-1,NULL))) return FALSE;
+    g_key_file_set_string(a->config,"wbfm","detector",value);
+    if (a->wbfm_detector_box) gtk_combo_box_set_active(GTK_COMBO_BOX(a->wbfm_detector_box),fft);
+    if (!a->running && a->preview) refresh_preview(a);
+    return TRUE;
+}
+
+static void wbfm_detector_changed(GtkComboBox *box,gpointer data) {
+    App *a=data;
+    int mode=gtk_combo_box_get_active(box);
+    if (mode<0 || mode==wbfm_fft_detector(a)) return;
+    if (a->stopping || !wbfm_set_detector(a,mode==1)) {
+        gtk_combo_box_set_active(box,wbfm_fft_detector(a));
+        status(a,"Cannot update WBFM detector");
+    }
+}
+
 static void deemphasis_changed(GtkComboBox *box,gpointer data) {
     App *a=data;
     int index=gtk_combo_box_get_active(box);
@@ -5806,10 +5844,19 @@ static void create_mode_renderer(App *a) {
     select_standard(a->standard_box,a->standard);
     a->wbfm_controls=gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(a->wbfm_controls),12);
-    gtk_grid_attach(GTK_GRID(a->controls),a->wbfm_controls,0,16,2,1);
+    gtk_container_set_border_width(GTK_CONTAINER(a->wbfm_controls),12);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->mode_dialog))),
+        a->wbfm_controls,FALSE,FALSE,0);
     int us=g_key_file_get_integer(a->config,"wbfm","deemphasis_us",NULL);
     GtkWidget *emphasis=combo(a->wbfm_controls,"De-emphasis",0,
         (const char *[]){"Off","50 µs","75 µs"},3,us==75 ? 2 : us==50 ? 1 : 0);
+    g_object_bind_property(a->controls,"sensitive",emphasis,"sensitive",G_BINDING_SYNC_CREATE);
+    a->wbfm_detector_box=combo(a->wbfm_controls,"FM detector",1,
+        (const char *[]){"FM0","FM1"},2,wbfm_fft_detector(a));
+    gtk_widget_set_tooltip_text(a->wbfm_detector_box,"FM0: phase difference. FM1: eight-point FFT phase detector.");
+    g_signal_connect(a->wbfm_detector_box,"changed",G_CALLBACK(wbfm_detector_changed),a);
+    gtk_widget_show_all(a->wbfm_controls);
+    gtk_widget_set_no_show_all(a->wbfm_controls,TRUE);
     g_signal_connect(emphasis,"changed",G_CALLBACK(deemphasis_changed),a);
     a->sr_box = combo(a->controls, "Symbol rate (sym/s)", 1, NULL, 0, -1);
 #ifdef HAVE_KNUCKER
@@ -6812,6 +6859,15 @@ static const char *network_control(gpointer data,const char *command,const char 
         return "200 OK";
     }
     if (a->stopping) return control_failure(error,conflict,"Wait until the receiver has stopped");
+    if (g_str_has_prefix(command,"wbfm/fmdetector/")) {
+        const char *value=command+strlen("wbfm/fmdetector/");
+        if (strcmp(value,"fm0") && strcmp(value,"fm1"))
+            return control_failure(error,bad,"Expected fm0 or fm1");
+        if (!broadcast_radio(a)) return control_failure(error,conflict,"Select WBFM-CCIR or WBFM-OIRT first");
+        if (!wbfm_set_detector(a,!strcmp(value,"fm1")))
+            return control_failure(error,"500 Internal Server Error","Cannot update WBFM detector");
+        return "200 OK";
+    }
     if (g_str_has_prefix(command,"fmatv/fmdetector/")) {
         const char *value=command+strlen("fmatv/fmdetector/");
         if (strcmp(value,"fm0") && strcmp(value,"fm1") && strcmp(value,"fm2"))
@@ -7078,6 +7134,7 @@ static char *network_status(gpointer data) {
     STR(root,"hdmi_osd",hdmi_menu_side(a));
     gboolean hdmi_text=a->information.hdmi_page && gtk_widget_get_visible(a->information.hdmi_page);
     BOOL(root,"tsscatterfix_enabled",use_scatter(a));
+    STR(root,"wbfm_fmdetector",wbfm_fft_detector(a) ? "fm1" : "fm0");
     STR(root,"fmatv_fmdetector",a->fmatv_detector==2 ? "fm2" : a->fmatv_detector==1 ? "fm1" : "fm0");
     BOOL(root,"fmatv_framestack_enabled",a->framestack_box && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a->framestack_box)));
     gboolean monitor_on=usb_receiver_running(a->usb_receiver);

@@ -758,6 +758,7 @@ Send an HTTP `PUT` with an empty body to one of these paths.
 | `/control/frequency/144600000` | Tune the requested RF frequency in whole Hz. In DAB mode you can also use a Band III channel, e.g. `/control/frequency/5A`. Supports live tuning on inputs that support it in the GUI. |
 | `/control/program/101` | During DVB reception with the embedded player, watch a program using its service ID. Read `programs` (ID, name and provider) and `selected_program` from `/status`. |
 | `/control/fmatv/framestack/on`, `/control/fmatv/framestack/off` | Toggle six-field stacking above 10 MS/s. Read `fmatv_framestack_enabled` in `/status`. |
+| `/control/wbfm/fmdetector/{mode}` | Select `fm0` (phase difference, default) or `fm1` (eight-point FFT) in WBFM-CCIR or WBFM-OIRT, including during reception. Both modes share the **FM detector** setting in **Mode**. Read `wbfm_fmdetector` in `/status`. |
 | `/control/fmatv/fmdetector/{mode}` | Select `fm0` (default), `fm1` or `fm2` before or during FM-ATV reception. Read `fmatv_fmdetector` in `/status`. |
 | `/control/tsscatterfix/on`, `/control/tsscatterfix/off` | Operate the TSscatterFix button. While enabled, the lower-right HDMI inset shows recovery progress until the recovered image is available. Read `tsscatterfix_enabled` in `/status`. |
 | `/control/eit/on`, `/control/eit/off`, `/control/eit/toggle` | Open, close or toggle the desktop EIT window and the programme overlay on active HDMI output, just like the EIT button. Read `eit_overlay_enabled` in `/status`. |

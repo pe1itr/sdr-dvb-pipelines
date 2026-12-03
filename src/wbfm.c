@@ -1,4 +1,5 @@
 #include "wbfm.h"
+#include "../components/fmatv/analog/fm_demod.h"
 #include "../components/oirt/stereo.h"
 #include "decoder_monitor.h"
 #include <arpa/inet.h>
@@ -69,7 +70,12 @@ static double ccir_difference(Stereo *s,double m,double *blend) {
     return 2*m*carrier*(*blend);
 }
 
-static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds) {
+static void reset_fft_detector(FMDemod *fft) {
+    fm_demod_init(fft,MPX_RATE,75000,0,1);
+    fft->mode=1;
+}
+
+static int decode(Stereo *s,const float *iq,const float *fm1,int count,float *pcm,RdsDecoder *rds) {
     int out=0;
     s->iq_power_count+=count;
     for (int n=0;n<count;n++) {
@@ -77,7 +83,7 @@ static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds
         double iq_power=(double)i*i+(double)q*q;
         s->iq_power_sum+=iq_power;
         s->iq_power_squared_sum+=iq_power*iq_power;
-        double m=atan2f(q*s->previous_i-i*s->previous_q,i*s->previous_i+q*s->previous_q)
+        double m=fm1 ? fm1[n] : atan2f(q*s->previous_i-i*s->previous_q,i*s->previous_i+q*s->previous_q)
             *(MPX_RATE/(2*G_PI*75000));
         s->previous_i=i; s->previous_q=q;
         s->dc+=.0002*(m-s->dc);
@@ -117,6 +123,8 @@ static int decode(Stereo *s,const float *iq,int count,float *pcm,RdsDecoder *rds
 }
 
 int wbfm_worker(int argc,char **argv) {
+    gboolean fft_mode=argc>4 && !strcmp(argv[argc-1],"--fm1");
+    if (fft_mode) argc--;
     if (argc!=4 && argc!=5) return 2;
     int oirt=!strcmp(argv[0],"--decoder-worker=wbfm-oirt");
     int rate=atoi(argv[1]),emphasis=atoi(argv[3]);
@@ -139,6 +147,13 @@ int wbfm_worker(int argc,char **argv) {
     Stereo stereo={0};
     stereo_init(&stereo,emphasis,oirt);
     float input[2*BLOCK],iq[2*BLOCK],pcm[2*BLOCK];
+    IQ fft_iq[BLOCK];
+    float composite[BLOCK];
+    G_STATIC_ASSERT(sizeof(IQ)==2*sizeof(float));
+    FMDemod fft;
+    reset_fft_detector(&fft);
+    const char *detector_file=g_getenv("LINRAD_WBFM_DETECTOR");
+    gint64 next_detector_check=0;
     unsigned char raw[4*BLOCK];
     const char *mute_file=g_getenv("LINRAD_WBFM_MUTE");
     gboolean muted=FALSE;
@@ -162,6 +177,19 @@ int wbfm_worker(int argc,char **argv) {
         if (ferror(stdin) || n%bytes) { error=-1; break; }
         size_t skip=0;
         gint64 now=g_get_monotonic_time();
+        if (detector_file && now>=next_detector_check) {
+            char *value=NULL;
+            if (g_file_get_contents(detector_file,&value,NULL,NULL) &&
+                (!strcmp(value,"fm0") || !strcmp(value,"fm1"))) {
+                gboolean requested_fft=!strcmp(value,"fm1");
+                if (requested_fft && !fft_mode) {
+                    reset_fft_detector(&fft);
+                }
+                fft_mode=requested_fft;
+            }
+            g_free(value);
+            next_detector_check=now+100000;
+        }
         if (tuned && now>=check_tune) {
             char *ack=NULL;
             if (g_file_get_contents(tuned,&ack,NULL,NULL)) {
@@ -179,6 +207,7 @@ int wbfm_worker(int argc,char **argv) {
             // resampler and decoder with only samples beyond the source ack.
             if (boundary>consumed) skip=boundary-consumed;
             src_reset(filter);
+            reset_fft_detector(&fft);
             memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis,oirt);
             rds_reset(rds); measured_frames=0;
             report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested,.mpx_peak_khz=NAN,.mpx_power_dbr=NAN,.signal_dbfs=NAN,.snr_db=NAN};
@@ -194,7 +223,11 @@ int wbfm_worker(int argc,char **argv) {
         do {
             error=src_process(filter,&block);
             if (error) break;
-            int samples=decode(&stereo,iq,block.output_frames_gen,pcm,rds);
+            if (fft_mode) {
+                memcpy(fft_iq,iq,block.output_frames_gen*sizeof(IQ));
+                fm_demod_process(&fft,fft_iq,composite,block.output_frames_gen);
+            }
+            int samples=decode(&stereo,iq,fft_mode ? composite : NULL,block.output_frames_gen,pcm,rds);
             measured_frames+=samples/2;
             uint16_t previous_pi=report.rds.pi;
             uint8_t detected=report.rds.detected;
