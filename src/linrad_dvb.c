@@ -137,6 +137,7 @@ typedef struct {
     DabView dab;
     GtkWidget *dab_channel_box, *dab_profile_box, *dab_filter_box, *dab_mixer_box, *dab_lo_box, *dab_if_box, *dab_input_box, *dab_lo_port_box;
     GtkWidget *video_frame, *dab_previous, *dab_next;
+    GtkSizeGroup *wbfm_meter_height;
     GtkWidget *dab_controls, *dab_free_box, *dab_frequency_box;
     GtkWidget *s2_controls, *ldpc_mode_box, *ldpc_workers_box, *ldpc_latency_box, *s2_acquisition_box, *s2_gpu_box;
     GtkWidget *renderer_program, *renderer_args, *output_file, *renderer_error;
@@ -1344,6 +1345,8 @@ static void scatter_refresh(App *a) {
     if (a->scatter_view.frame) gtk_widget_set_visible(a->scatter_view.frame, use_scatter(a));
     gboolean fmatv = analog_tv(a);
     gboolean radio=broadcast_radio(a);
+    if (a->wbfm_meter_height)
+        gtk_size_group_set_mode(a->wbfm_meter_height,radio ? GTK_SIZE_GROUP_VERTICAL : GTK_SIZE_GROUP_NONE);
     if (a->wbfm_splatter_button) {
         const char *section=sources[a->source];
         double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
@@ -6385,6 +6388,9 @@ static void gui(App *a, gboolean start_usb) {
     gtk_box_pack_start(GTK_BOX(video_column),video_frame,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(video_column),a->dab.image_frame,FALSE,FALSE,0);
     GtkWidget *meter=signal_meter_create(&a->iq_view.meter,a->config);
+    a->wbfm_meter_height=gtk_size_group_new(GTK_SIZE_GROUP_NONE);
+    gtk_size_group_add_widget(a->wbfm_meter_height,a->decoder_view.service_frame);
+    gtk_size_group_add_widget(a->wbfm_meter_height,meter);
     gtk_box_pack_start(GTK_BOX(video_column),meter,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(receiver_row),video_column,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(receiver_row), scatter_view_create(&a->scatter_view), FALSE, FALSE, 0);
@@ -6413,6 +6419,7 @@ static void gui(App *a, gboolean start_usb) {
     if (start_usb && a->usb_receiver)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->usb_toggle), TRUE);
     gtk_main();
+    g_clear_object(&a->wbfm_meter_height);
     g_clear_pointer(&a->presets,g_key_file_unref);
     g_clear_pointer(&a->preset_signature,g_free);
     g_source_remove(decoder_timer);

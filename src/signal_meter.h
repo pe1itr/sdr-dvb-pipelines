@@ -76,6 +76,12 @@ static void signal_meter_feed(SignalMeter *m, const IQMonitorFrame *frame, doubl
     if (!m->mt) signal_meter_accumulate(m,signal_meter_power(frame,m->filtered,m->bandwidth,m->offset),now);
 }
 
+static double signal_meter_scale_step(double minimum) {
+    double decade=pow(10,floor(log10(minimum)));
+    double fraction=minimum/decade;
+    return (fraction<=1 ? 1 : fraction<=2 ? 2 : fraction<=5 ? 5 : 10)*decade;
+}
+
 static gboolean signal_meter_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
     SignalMeter *m=data;
     double w=gtk_widget_get_allocated_width(widget), h=gtk_widget_get_allocated_height(widget);
@@ -91,10 +97,19 @@ static gboolean signal_meter_draw(GtkWidget *widget, cairo_t *cr, gpointer data)
     double floor_db=(m->mt ? m->mt_reference : m->reference)-m->span/2;
     /* Linrad uses horizontal grid lines, a left dB scale and a yellow RMS
      * trace. The six arrows occupy the same corners as meter_graph.c. */
-    double raw=m->span/5, decade=pow(10,floor(log10(raw)));
-    double step=(raw/decade<=1 ? 1 : raw/decade<=2 ? 2 : raw/decade<=5 ? 5 : 10)*decade;
-    for (double db=ceil(floor_db/step)*step; db<=floor_db+m->span; db+=step) {
+    double db_per_pixel=m->span/(bottom-top);
+    double step=signal_meter_scale_step(MAX(.1,4*db_per_pixel));
+    cairo_font_extents_t font;
+    cairo_font_extents(cr,&font);
+    int label_every=(int)signal_meter_scale_step(MAX(1.0,(font.height+4)*db_per_pixel/step));
+    for (int tick=(int)ceil(floor_db/step); tick<=(int)floor((floor_db+m->span)/step); ++tick) {
+        double db=tick*step;
         double y=bottom-(db-floor_db)/m->span*(bottom-top);
+        if (tick%label_every!=0) {
+            cairo_set_source_rgb(cr,.55,.55,.55);
+            cairo_move_to(cr,left-5,y+.5); cairo_line_to(cr,left,y+.5); cairo_stroke(cr);
+            continue;
+        }
         cairo_set_source_rgb(cr,0,22.0/63,29.0/63);
         cairo_move_to(cr,left,y+.5); cairo_line_to(cr,right,y+.5); cairo_stroke(cr);
         cairo_set_source_rgb(cr,.75,.75,.75);

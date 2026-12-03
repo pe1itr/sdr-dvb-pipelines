@@ -3322,6 +3322,29 @@ static gboolean exercise_amatv(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean exercise_wbfm_meter_height(gpointer data) {
+    App *a=data;
+    static int phase, initial_mode, compact_height;
+    int meter_height=gtk_widget_get_allocated_height(a->iq_view.meter.area);
+    if (!phase) {
+        initial_mode=a->standard;
+        compact_height=meter_height;
+        select_standard(a->standard_box,STANDARD_WBFM);
+        phase++;
+        return G_SOURCE_CONTINUE;
+    }
+    if (phase<=2) {
+        g_assert_cmpint(meter_height,>,compact_height);
+        g_assert_cmpint(meter_height,==,gtk_widget_get_allocated_height(a->decoder_view.service_frame));
+        select_standard(a->standard_box,phase==1 ? STANDARD_WBFM_OIRT : initial_mode);
+        phase++;
+        return G_SOURCE_CONTINUE;
+    }
+    g_assert_cmpint(meter_height,==,compact_height);
+    gtk_main_quit();
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean exercise_splatter_button(gpointer data) {
     App *a=data;
     g_assert_false(gtk_widget_get_visible(a->wbfm_splatter_button));
@@ -3370,11 +3393,12 @@ int main(int argc, char **argv) {
     gboolean amatv_test=argc==3 && !strcmp(argv[1],"--test-amatv");
     gboolean detector_test=argc==3 && !strcmp(argv[1],"--test-fmatv-detector");
     gboolean splatter_test=argc==3 && !strcmp(argv[1],"--test-splatter");
+    gboolean meter_test=argc==3 && !strcmp(argv[1],"--test-wbfm-meter");
     gboolean fmatv_test=argc==3 && !strcmp(argv[1],"--test-fmatv");
     gboolean preset_test=argc==3 && !strcmp(argv[1],"--test-presets");
     gboolean moon_test=argc==3 && !strcmp(argv[1],"--test-moon");
     gboolean network_test=argc==3 && !strcmp(argv[1],"--test-network-info");
-    if (amatv_test || detector_test || splatter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
+    if (amatv_test || detector_test || splatter_test || meter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
     g_assert_cmpint(argc, ==, 2);
     App a = {.sr = 125000, .tune_fd = -1};
     a.config = g_key_file_new();
@@ -3382,7 +3406,7 @@ int main(int argc, char **argv) {
     a.directory = g_path_get_dirname(a.config_path);
     g_assert_true(g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL));
     signal(SIGPIPE, SIG_IGN);
-    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
+    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : meter_test ? exercise_wbfm_meter_height : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
     gui(&a,FALSE);
     g_assert_false(a.running);
     g_assert_cmpint(a.exit_code, ==, 0);
