@@ -779,6 +779,10 @@ static void build_iq_stages(App *a) {
             }
             add(s, "--channel-bandwidth"); add(s,g_ascii_dtostr(value,sizeof(value),channel_bandwidth(a)));
         }
+        if (a->source==2) {
+            char *clock=setting(a,"b210","clock_source");
+            add(s,"--clock-source"); add(s,clock); g_free(clock);
+        }
         if (a->standard==4 && a->source==2) {
             if (g_key_file_get_boolean(a->config,"dab","mixer_enabled",NULL)) {
                 add_number(s,"--dab-if",integer_setting(a,"dab","if_hz",46000000,126428000));
@@ -4049,6 +4053,8 @@ static void source_defaults(App *a) {
     g_key_file_set_integer(a->config,"hackrf","gain",hg.lna+hg.vga);
     if (!g_key_file_has_key(a->config,"hackrf","rf_amp",NULL))
         g_key_file_set_string(a->config,"hackrf","rf_amp","auto");
+    if (!g_key_file_has_key(a->config,"b210","clock_source",NULL))
+        g_key_file_set_string(a->config,"b210","clock_source","internal");
     const char *dk[]={"channel","profile","channel_filter","audio_device","mixer_enabled","lo_output_enabled","if_hz","rx_input","lo_port","free_tuning","frequency_hz"};
     const char *dv[]={"12C","normal","true","default","false","false","53000000","RX1","TRX1","false","227360000"};
     for (unsigned i=0;i<G_N_ELEMENTS(dk);++i)
@@ -4395,6 +4401,14 @@ static void config_response(GtkDialog *dialog, gint response, gpointer data) {
 static gboolean config_close(GtkWidget *widget, GdkEvent *event, gpointer data) {
     (void)event;
     config_response(GTK_DIALOG(widget), GTK_RESPONSE_CLOSE, data); return TRUE;
+}
+
+static void b210_clock_changed(GtkComboBox *box, gpointer data) {
+    App *a=data;
+    const char *clock=gtk_combo_box_get_active_id(box);
+    if (a->running || !clock) return;
+    g_key_file_set_string(a->config,"b210","clock_source",clock);
+    refresh_preview(a);
 }
 
 static void b210_port_changed(GtkComboBox *box,gpointer data) {
@@ -4943,6 +4957,19 @@ static void create_config(App *a) {
                 }
                 a->hardware_entries[source][field] = entry;
                 g_signal_connect(entry, "changed", G_CALLBACK(hardware_entry_changed), a);
+            }
+            if (source == 2) {
+                GtkWidget *label=gtk_label_new("Clock reference");
+                gtk_widget_set_halign(label,GTK_ALIGN_START);
+                gtk_grid_attach(GTK_GRID(grid),label,0,3,1,1);
+                GtkWidget *box=gtk_combo_box_text_new();
+                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(box),"internal","Internal");
+                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(box),"external","External (10 MHz)");
+                char *clock=setting(a,"b210","clock_source");
+                gtk_combo_box_set_active_id(GTK_COMBO_BOX(box),clock);
+                g_free(clock);
+                gtk_grid_attach(GTK_GRID(grid),box,1,3,1,1);
+                g_signal_connect(box,"changed",G_CALLBACK(b210_clock_changed),a);
             }
             if (source == 1) {
                 GtkWidget *label=gtk_label_new("RF amplifier (AMP)");

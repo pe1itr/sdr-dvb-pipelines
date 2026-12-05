@@ -134,6 +134,7 @@ int main(int argc, char **argv) {
     int control_stdin = 0, dab_lo=0, hackrf_amp=-1;
     double dab_if=0;
     const char *b210_port="", *lo_port="TRX1", *dab_state_dir="";
+    const char *clock_source = NULL;
     B210Mixer mixer={0};
     MoonTracker moon={0};
     IQRecord capture = {0};
@@ -142,7 +143,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--dab-lo-output")) {dab_lo=1;continue;}
         if (!strcmp(argv[i], "--control-stdin")) { control_stdin = 1; continue; }
         if (!strcmp(argv[i], "--help")) {
-            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|rsp2|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--hackrf-amp auto|off|on] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
+            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|rsp2|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--hackrf-amp auto|off|on] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--clock-source internal|external] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
         }
         if (i + 1 == argc) { fprintf(stderr, "Missing option value\n"); return 2; }
         const char *key = argv[i++], *v = argv[i];
@@ -155,6 +156,13 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(key,"--dab-state-dir")) dab_state_dir=v;
         else if (!strcmp(key,"--dab-if")) dab_if=number(v);
+        else if (!strcmp(key,"--clock-source")) {
+            if (strcmp(v,"internal") && strcmp(v,"external")) {
+                fprintf(stderr,"Invalid clock source: use internal or external (10 MHz)\n");
+                return 2;
+            }
+            clock_source=v;
+        }
         else if (!strcmp(key,"--b210-input")) b210_port=v;
         else if (!strcmp(key,"--dab-lo-port")) lo_port=v;
         else if (!strcmp(key, "--ip")) ip = v;
@@ -174,8 +182,8 @@ int main(int argc, char **argv) {
         else { fprintf(stderr, "Unknown option: %s\n", key); return 2; }
     }
     size_t channel=0;
-    if ((*b210_port || dab_if || dab_lo) && strcmp(source,"b210")) {
-        fprintf(stderr,"B210 input / DAB mixer options require --source b210\n");return 2;
+    if ((clock_source || *b210_port || dab_if || dab_lo) && strcmp(source,"b210")) {
+        fprintf(stderr,"B210 clock, input and DAB mixer options require --source b210\n");return 2;
     }
     if (*b210_port && b210_input(b210_port,&channel,&antenna)) {fprintf(stderr,"Unknown B210 physical input\n");return 2;}
     if ((dab_if || dab_lo) && (!b210_mixer_valid(freq,dab_if,b210_port,lo_port,dab_lo) || receiver_offset)) {
@@ -405,7 +413,10 @@ int main(int argc, char **argv) {
         U(uhd_usrp_make(&usrp, args));
         fprintf(stderr,"[B210 Kintex-7] Device opened; configuring RX channel %zu\n", channel);
         fflush(stderr);
-        U(uhd_usrp_set_clock_source(usrp, "internal", 0));
+        if (!clock_source) clock_source="internal";
+        U(uhd_usrp_set_clock_source(usrp, clock_source, 0));
+        fprintf(stderr,"[B210 Kintex-7] Clock reference selected: %s\n",
+            !strcmp(clock_source,"external") ? "external (10 MHz)" : "internal");
         U(uhd_usrp_set_rx_rate(usrp, rate, channel));
         U(uhd_usrp_get_rx_rate(usrp, channel, &actual));
         U(uhd_usrp_set_rx_bandwidth(usrp, rate, channel));

@@ -97,7 +97,11 @@ voor 8 MHz omroep, met automatische FEC/modulatie/GI en PLP-keuze in **Mode**.
 Voor de vrije NPO-multiplex in Eindhoven staat een aparte voorbeeldconfiguratie
 klaar: **570 MHz, kanaal 33, 8 MHz BW, 10 Msps**. Deze overschrijft de gewone
 configuratie niet. Stel bij een B210-clone eerst de juiste firmwaremap in bij
-Input; kies ook de aansluiting waarop de antenne zit.
+Input; kies ook de aansluiting waarop de antenne zit. De B210 gebruikt standaard
+zijn interne klok. Voor een externe frequentiereferentie sluit je de bron aan op
+de 10 MHz-referentie-ingang. Stop de ontvangst, kies bij **Input → B210 Kintex-7
+→ Clock reference** de optie **External (10 MHz)** en start de ontvanger opnieuw.
+Met **W** bewaar je de keuze.
 
 ```sh
 ./build/linrad_dvb -c linrad-dvbt2-eindhoven.example.ini
