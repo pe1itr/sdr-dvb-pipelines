@@ -17,5 +17,7 @@ void rds_reset(RdsDecoder *d);
 void rds_destroy(RdsDecoder *d);
 void rds_sample(RdsDecoder *d, float multiplex);
 uint32_t rds_character(uint8_t byte);
+int rds_complete_ps(const RdsDecoder *d);
+int rds_complete_rt(const RdsDecoder *d);
 void rds_snapshot(const RdsDecoder *d, RdsInfo *info);
 #endif

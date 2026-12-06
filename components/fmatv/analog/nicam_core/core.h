@@ -8,6 +8,7 @@ typedef struct {
     void (*quality)(void *, int);
     void *opaque;
     void (*discard_bits)(void *, size_t); /* Optional sync realignment diagnostic. */
+    void (*metadata)(void *, int ad); /* Good AD word, or -1 on discontinuity. */
 } NicamCoreIO;
 int nicam_core_run(NicamCoreIO *io);
 #endif

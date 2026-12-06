@@ -1,4 +1,5 @@
 #include "worker.h"
+#include "../uecp/output.h"
 #include "../fmatv/analog/nicam_core/core.h"
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
@@ -24,6 +25,10 @@ typedef struct {
     float input[2*BLOCK], output[2*BLOCK];
     union { uint8_t bytes[4*BLOCK]; int16_t shorts[2*BLOCK]; } raw;
     unsigned good, bad;
+    UecpOutput uecp;
+    NicamRtDecoder metadata;
+    gboolean have_sent;
+    char sent[65];
 } Receiver;
 
 static long read_float(void *opaque, float **samples)
@@ -77,6 +82,21 @@ static void quality(void *opaque, int valid)
     else r->bad++;
 }
 
+static void metadata(void *opaque, int ad)
+{
+    Receiver *r=opaque;
+    if (ad<0) {
+        r->metadata.used=0;
+        return;
+    }
+    size_t n=nicam_rt_feed(&r->metadata,ad);
+    if (n && (!r->have_sent || strcmp(r->sent,r->metadata.text)) &&
+        uecp_output_send(&r->uecp,r->metadata.packet,n)) {
+        strcpy(r->sent,r->metadata.text);
+        r->have_sent=TRUE;
+    }
+}
+
 static int play(void *opaque, const void *pcm, size_t bytes)
 {
     Receiver *r=opaque;
@@ -121,7 +141,10 @@ int nicam_worker(int argc, char **argv)
     if (r.ratio==1.0 || r.converter) {
         SDL_PauseAudioDevice(r.device,0);
         NicamCoreIO io={.read=read_iq,.pcm=play,.quality=quality,.opaque=&r};
+        uecp_output_open(&r.uecp);
+        if (r.uecp.socket) io.metadata=metadata;
         result=nicam_core_run(&io);
+        g_clear_object(&r.uecp.socket);
         if (!result && !r.failed)
             while (SDL_GetQueuedAudioSize(r.device)) SDL_Delay(2);
         if (r.converter) src_delete(r.converter);

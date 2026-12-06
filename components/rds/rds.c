@@ -22,6 +22,7 @@ struct RdsDecoder {
     unsigned until_block, expected, failures, good, valid;
     uint16_t group[4], candidate, ps_candidate[4];
     unsigned ps_seen, ps_valid, rt_seen, rt_format;
+    int rt_complete;
     uint8_t transmitted_rt[64];
     uint64_t samples,last_block,last_pi,last_candidate;
     RdsInfo info;
@@ -54,6 +55,7 @@ static void identify(RdsDecoder *d,uint16_t pi) {
         if (d->info.pi!=pi) {
             memset(&d->info,0,sizeof(d->info));
             d->ps_seen=d->ps_valid=d->rt_seen=0;
+            d->rt_complete=0;
             d->info.pi=pi;
         }
         d->last_pi=d->samples;
@@ -99,6 +101,7 @@ static void radiotext(RdsDecoder *d,unsigned header) {
     while (n<16*size && (d->rt_seen & (1u<<(n/size))) && d->transmitted_rt[n]!=13) n++;
     memcpy(d->info.rt,d->transmitted_rt,n);
     d->info.rt_length=n;
+    d->rt_complete = n==16*size || ((d->rt_seen & (1u<<(n/size))) && d->transmitted_rt[n]==13);
 }
 
 static void accept_block(RdsDecoder *d,unsigned type,uint32_t word) {
@@ -185,6 +188,8 @@ void rds_sample(RdsDecoder *d,float m) {
     receive_bit(d,phase,symbol.i*prev.i+symbol.q*prev.q<0);
     d->phase=(phase+1)&7;
 }
+int rds_complete_ps(const RdsDecoder *d) { return d->ps_valid==15; }
+int rds_complete_rt(const RdsDecoder *d) { return d->rt_complete; }
 void rds_snapshot(const RdsDecoder *d,RdsInfo *info) {
     *info=d->info;
     info->detected=d->last_block && d->samples-d->last_block<RDS_MPX_RATE/2;

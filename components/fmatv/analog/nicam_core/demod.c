@@ -623,6 +623,18 @@ static void write_status_json(
     free(tmp_path);
 }
 
+/* A silent, scrambled payload can repeat the frame alignment word at
+ * the same false offset indefinitely. When acquisition fails, verify two
+ * successive stereo headers and their audio parity before realigning. */
+static int valid_stereo_frame(const uint8_t *frame, const Config *cfg) {
+    uint8_t body[BODY_BITS];
+    int16_t pcm[PCM_SAMPLES];
+    return faw_errors_at(frame,0)==0 &&
+        descramble_body_phase(frame,body,cfg->scramble_phase)==0 &&
+        ctrl_mode_supported_for_pcm(body) &&
+        decode_payload_pcm(body,pcm,cfg->ram_read_start,cfg->ram_read_stride)<=cfg->max_parity_errors;
+}
+
 static int run_adaptive_quality(const Config *cfg, FrontendFilter *frontend, MatchedFilter *matched) {
     AdaptiveHypothesisState *hps = NULL;
     size_t hyp_count = 0;
@@ -657,6 +669,7 @@ static int run_adaptive_quality(const Config *cfg, FrontendFilter *frontend, Mat
     int pending_conceal_frames = 0;
     int adaptive_frames = 0;
     int adaptive_bad_frames = 0;
+    unsigned consecutive_bad = 0;
     int adaptive_align_drops = 0;
     int adaptive_sync_bit_drops = 0;
     int adaptive_last_stat_frame = 0;
@@ -744,6 +757,7 @@ static int run_adaptive_quality(const Config *cfg, FrontendFilter *frontend, Mat
             if (best_stream_hits == 0) {
                 adaptive_no_faw_chunks++;
                 if (adaptive_no_faw_chunks >= 20) {
+                    if (core_io->metadata) core_io->metadata(core_io->opaque,-1);
                     for (size_t hyp = 0; hyp < hyp_count; hyp++) {
                         adaptive_init_hypothesis(&hps[hyp], cfg);
                     }
@@ -759,13 +773,24 @@ static int run_adaptive_quality(const Config *cfg, FrontendFilter *frontend, Mat
                 adaptive_no_faw_chunks = 0;
             }
             BitBuffer *bb = &hps[best_stream_hyp].bits;
+            if (consecutive_bad>=4) {
+                for (size_t off=0; off<FRAME_BITS && off+2*FRAME_BITS<=bb->len; ++off) {
+                    if (valid_stereo_frame(bb->bits+off,cfg) &&
+                        valid_stereo_frame(bb->bits+off+FRAME_BITS,cfg)) {
+                        best_stream_offset=(ssize_t)off;
+                        break;
+                    }
+                }
+            }
             if (best_stream_offset > 0) {
+                if (core_io->metadata) core_io->metadata(core_io->opaque,-1);
                 adaptive_align_drops += (int)best_stream_offset;
                 if(core_io->discard_bits) core_io->discard_bits(core_io->opaque,(size_t)best_stream_offset);
                 bitbuf_drop(bb, (size_t)best_stream_offset);
             }
             while (bb->len >= FRAME_BITS) {
                 if (faw_errors_at(bb->bits, 0) != 0) {
+                    if (core_io->metadata) core_io->metadata(core_io->opaque,-1);
                     ssize_t next_faw = find_next_faw_offset(bb, FRAME_BITS * 3);
                     if (next_faw > 0) {
                         adaptive_sync_bit_drops += (int)next_faw;
@@ -789,6 +814,7 @@ static int run_adaptive_quality(const Config *cfg, FrontendFilter *frontend, Mat
                 uint8_t body[BODY_BITS];
                 int16_t pcm[PCM_SAMPLES];
                 if (descramble_body_phase(bb->bits, body, cfg->scramble_phase) != 0) {
+                    if (core_io->metadata) core_io->metadata(core_io->opaque,-1);
                     bitbuf_drop(bb, 1);
                     continue;
                 }
@@ -798,8 +824,16 @@ static int run_adaptive_quality(const Config *cfg, FrontendFilter *frontend, Mat
                 int mode_supported = ctrl_mode_supported_for_pcm(body);
                 int pcm_step = pcm_max_step(pcm, last_output, have_last_output);
                 int pcm_continuity_ok = cfg->max_pcm_step <= 0 || !have_last_output || pcm_step <= cfg->max_pcm_step;
-                core_io->quality(core_io->opaque,mode_supported && parity_errors <= cfg->max_parity_errors && pcm_continuity_ok);
-                if (mode_supported && parity_errors <= cfg->max_parity_errors && pcm_continuity_ok) {
+                int valid = mode_supported && parity_errors <= cfg->max_parity_errors && pcm_continuity_ok;
+                if (valid) consecutive_bad=0;
+                else if (consecutive_bad<4) ++consecutive_bad;
+                core_io->quality(core_io->opaque,valid);
+                if (core_io->metadata) {
+                    int ad=0;
+                    for (int bit=0;bit<11;bit++) ad |= body[5+bit]<<bit;
+                    core_io->metadata(core_io->opaque,valid ? ad : -1);
+                }
+                if (valid) {
                     station_id_update(&station_id, body);
                     if (pending_conceal_frames > 0 && have_last_output) {
                         int16_t bridge_pcm[PCM_SAMPLES];

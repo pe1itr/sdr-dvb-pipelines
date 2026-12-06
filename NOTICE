@@ -21,6 +21,8 @@ Explicit licenses in individual files or component directories take precedence.
 The combined linrad_dvb application is distributed under GNU GPL version 3.
 
 Bundled code retains its own copyright notices and license terms:
+- components/uecp/uecp.c and uecp.h: adapted from NICAM Direct QPSK Experiments
+  by Rob Hardenberg, Apache-2.0. See components/uecp/LICENSE and NOTICE.
 - third_party/leansdr: GPL-3.0-or-later; see LICENSE.txt and ORIGIN there.
 - third_party/ldpc: 0BSD; see LICENSE and ORIGIN there.
 - components/dvbt2: OnAir, GPL version 3; see LICENSE and UPSTREAM.json there.

@@ -143,6 +143,7 @@ typedef struct {
     GtkWidget *s2_controls, *ldpc_mode_box, *ldpc_workers_box, *ldpc_latency_box, *s2_acquisition_box, *s2_gpu_box;
     GtkWidget *renderer_program, *renderer_args, *output_file, *renderer_error;
     GtkWidget *udp_enabled, *udp_host, *udp_port;
+    GtkWidget *uecp_enabled, *uecp_host, *uecp_port;
     GtkWidget *dsmcc_enabled, *dsmcc_host, *dsmcc_port;
     GtkWidget *file_path, *file_format, *file_header, *file_center, *file_minute, *file_details;
     int renderer;
@@ -1872,6 +1873,14 @@ static void start_pipeline(App *a) {
         if (i==0 && a->source==SOURCE_MT_EXPRESS && tune_pipe[0]>=0)
             env=g_environ_setenv(env,"LINRAD_MT_TUNE_PIPE","1",TRUE);
         env = g_environ_unsetenv(env, "LINRAD_USB_TAP");
+        env = g_environ_unsetenv(env,"LINRAD_UECP_OUT");
+        if (i==1 && direct_audio(a) && g_key_file_get_boolean(a->config,"renderer","uecp_enabled",NULL)) {
+            char *host=setting(a,"renderer","uecp_host");
+            char *endpoint=g_strdup_printf("%s:%d",host,integer_setting(a,"renderer","uecp_port",1,65535));
+            env=g_environ_setenv(env,"LINRAD_UECP_OUT",endpoint,TRUE);
+            g_free(endpoint);
+            g_free(host);
+        }
         env = g_environ_unsetenv(env,"LINRAD_WBFM_SPLATTER");
         if (i==0 && broadcast_radio(a)) {
             if (a->wbfm_splatter_control)
@@ -4117,8 +4126,8 @@ static void source_defaults(App *a) {
     for (unsigned i=0;i<G_N_ELEMENTS(usb_keys);++i)
         if (!g_key_file_has_key(a->config,"usb",usb_keys[i],NULL))
             g_key_file_set_string(a->config,"usb",usb_keys[i],usb_values[i]);
-    const char *udp_keys[] = {"udp_enabled", "udp_host", "udp_port", "dsmcc_enabled", "dsmcc_host", "dsmcc_port"};
-    const char *udp_values[] = {"false", "127.0.0.1", "1234", "false", "127.0.0.1", "1235"};
+    const char *udp_keys[] = {"udp_enabled", "udp_host", "udp_port", "dsmcc_enabled", "dsmcc_host", "dsmcc_port", "uecp_enabled", "uecp_host", "uecp_port"};
+    const char *udp_values[] = {"false", "127.0.0.1", "1234", "false", "127.0.0.1", "1235", "false", "127.0.0.1", "5006"};
     for (unsigned i = 0; i < G_N_ELEMENTS(udp_keys); ++i)
         if (!g_key_file_has_key(a->config, "renderer", udp_keys[i], NULL))
             g_key_file_set_string(a->config, "renderer", udp_keys[i], udp_values[i]);
@@ -5668,6 +5677,19 @@ static gboolean apply_renderer(App *a) {
     g_key_file_set_string(a->config, "renderer", "dsmcc_host", data_host);
     g_key_file_set_integer(a->config, "renderer", "dsmcc_port",
         gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(a->dsmcc_port)));
+    gboolean uecp_enabled = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a->uecp_enabled));
+    const char *uecp_host = gtk_entry_get_text(GTK_ENTRY(a->uecp_host));
+    struct in_addr uecp_address;
+    if (uecp_enabled && (inet_pton(AF_INET, uecp_host, &uecp_address) != 1 ||
+        uecp_address.s_addr == INADDR_ANY || uecp_address.s_addr == INADDR_BROADCAST)) {
+        gtk_label_set_text(GTK_LABEL(a->renderer_error), "Enter a UECP destination IPv4 address.");
+        return FALSE;
+    }
+    gtk_spin_button_update(GTK_SPIN_BUTTON(a->uecp_port));
+    g_key_file_set_boolean(a->config, "renderer", "uecp_enabled", uecp_enabled);
+    g_key_file_set_string(a->config, "renderer", "uecp_host", uecp_host);
+    g_key_file_set_integer(a->config, "renderer", "uecp_port",
+        gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(a->uecp_port)));
     /* Only store active fields, so an unfinished inactive command cannot break a later preview. */
     if (a->renderer == RENDER_CUSTOM) {
         g_key_file_set_string(a->config, "paths", "custom_renderer", program);
@@ -6054,7 +6076,7 @@ static void create_mode_renderer(App *a) {
     g_signal_connect(a->ldpc_latency_box,"changed",G_CALLBACK(ldpc_settings_changed),a);
     g_signal_connect(a->s2_acquisition_box,"changed",G_CALLBACK(ldpc_settings_changed),a);
     g_signal_connect(a->s2_gpu_box,"toggled",G_CALLBACK(ldpc_settings_changed),a);
-    a->renderer_dialog = settings_dialog(a, "Renderer · MPEG-TS output", &a->renderer_panel);
+    a->renderer_dialog = settings_dialog(a, "Renderer · Output", &a->renderer_panel);
     a->renderer_box = combo(a->renderer_panel, "Output", 0,
         (const char *[]) {"VLC (cvlc)", "VLC with controls", "FFplay", "Custom program", "MPEG-TS file", "Embedded player (right panel)", "UDP stream (external player)", "SRT Full HD (configure [srt] in INI)"},
         G_N_ELEMENTS(renderers), a->renderer);
@@ -6078,6 +6100,13 @@ static void create_mode_renderer(App *a) {
     a->dsmcc_host = entry_field(a->renderer_panel, "DSM-CC destination IPv4", 8, a, "renderer", "dsmcc_host");
     a->dsmcc_port = spin(a->renderer_panel, "DSM-CC destination port", 9, 1, 65535, 1);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->dsmcc_port), integer_setting(a, "renderer", "dsmcc_port", 1, 65535));
+    a->uecp_enabled = gtk_check_button_new_with_label("Send UECP 5.1 (WBFM RDS / NICAM RadioText) via UDP");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->uecp_enabled),
+        g_key_file_get_boolean(a->config, "renderer", "uecp_enabled", NULL));
+    gtk_grid_attach(GTK_GRID(a->renderer_panel), a->uecp_enabled, 0, 10, 2, 1);
+    a->uecp_host = entry_field(a->renderer_panel, "UECP destination IPv4", 11, a, "renderer", "uecp_host");
+    a->uecp_port = spin(a->renderer_panel, "UECP destination port", 12, 1, 65535, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->uecp_port), integer_setting(a, "renderer", "uecp_port", 1, 65535));
     GtkWidget *hint = gtk_label_new("Embedded player: fixed panel; video scales to fit without changing its shape.\n"
         "During DVB reception, click Extern op GPU below Received video for NVIDIA CUDA/Vulkan playback.\n"
         "Terug in venster or closing FFplay returns to embedded playback; reception continues.\n"
@@ -6087,11 +6116,11 @@ static void create_mode_renderer(App *a) {
         "TSscatterFix receives a parallel copy; all outputs keep the original stream.\n"
         "Relative paths start in the INI directory. Existing files will not be overwritten.");
     gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE); gtk_label_set_max_width_chars(GTK_LABEL(hint), 64);
-    gtk_grid_attach(GTK_GRID(a->renderer_panel), hint, 0, 10, 2, 1);
+    gtk_grid_attach(GTK_GRID(a->renderer_panel), hint, 0, 13, 2, 1);
     a->renderer_error = gtk_label_new("");
     gtk_label_set_line_wrap(GTK_LABEL(a->renderer_error), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(a->renderer_error), 64);
-    gtk_grid_attach(GTK_GRID(a->renderer_panel), a->renderer_error, 0, 11, 2, 1);
+    gtk_grid_attach(GTK_GRID(a->renderer_panel), a->renderer_error, 0, 14, 2, 1);
     gtk_widget_set_sensitive(a->renderer_program, a->renderer == RENDER_CUSTOM);
     gtk_widget_set_sensitive(a->renderer_args, a->renderer == RENDER_CUSTOM);
     gtk_widget_set_sensitive(a->output_file, a->renderer == RENDER_FILE);

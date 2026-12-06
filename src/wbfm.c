@@ -1,4 +1,5 @@
 #include "wbfm.h"
+#include "../components/uecp/output.h"
 #include "../components/fmatv/analog/fm_demod.h"
 #include "../components/oirt/stereo.h"
 #include "decoder_monitor.h"
@@ -68,6 +69,38 @@ static double ccir_difference(Stereo *s,double m,double *blend) {
     double carrier=((a*a-b*b)*s->sine[(2*phase)%PERIOD]+
         2*a*b*s->sine[(2*phase+PERIOD/4)%PERIOD])/MAX(power,1e-10);
     return 2*m*carrier*(*blend);
+}
+
+typedef struct {
+    uint16_t pi;
+    uint8_t ps[8], rt[64];
+    int have_ps, rt_length;
+} SentRds;
+
+static gboolean send_element(UecpOutput *out, uint8_t mec, const uint8_t *data, size_t length) {
+    uint8_t wire[UECP_WIRE_MAX];
+    size_t size=uecp_write_element(mec,data,length,wire);
+    return uecp_output_send(out,wire,size);
+}
+
+static void forward_rds(UecpOutput *out, SentRds *sent, const RdsDecoder *decoder, const RdsInfo *r) {
+    if (!r->pi || !r->detected || r->pi_age_ms>=500) return;
+    if (r->pi!=sent->pi) {
+        uint8_t pi[]={r->pi>>8, (uint8_t)r->pi};
+        if (!send_element(out,1,pi,sizeof(pi))) return;
+        *sent=(SentRds){.pi=r->pi,.rt_length=-1};
+    }
+    if (rds_complete_ps(decoder) && (!sent->have_ps || memcmp(sent->ps,r->ps,8)) &&
+        send_element(out,2,r->ps,8)) {
+        memcpy(sent->ps,r->ps,8);
+        sent->have_ps=1;
+    }
+    if (rds_complete_rt(decoder) &&
+        (sent->rt_length!=r->rt_length || memcmp(sent->rt,r->rt,r->rt_length)) &&
+        send_element(out,10,r->rt,r->rt_length)) {
+        memcpy(sent->rt,r->rt,r->rt_length);
+        sent->rt_length=r->rt_length;
+    }
 }
 
 static void reset_fft_detector(FMDemod *fft) {
@@ -164,6 +197,9 @@ int wbfm_worker(int argc,char **argv) {
         .sin_port=htons(port)};
     int monitor=port>0 && port<=65535 ? socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0) : -1;
     DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.mpx_peak_khz=NAN,.mpx_power_dbr=NAN,.signal_dbfs=NAN,.snr_db=NAN};
+    UecpOutput output={0};
+    uecp_output_open(&output);
+    SentRds sent={0};
     RdsDecoder *rds=rds_create();
     if (!rds) error=-1;
     char *tuned=argc==5 ? g_build_filename(argv[4],"tuned",NULL) : NULL;
@@ -209,7 +245,7 @@ int wbfm_worker(int argc,char **argv) {
             src_reset(filter);
             reset_fft_detector(&fft);
             memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis,oirt);
-            rds_reset(rds); measured_frames=0;
+            rds_reset(rds); measured_frames=0; sent=(SentRds){0};
             report=(DecoderWbfm){.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.generation=requested,.mpx_peak_khz=NAN,.mpx_power_dbr=NAN,.signal_dbfs=NAN,.snr_db=NAN};
         }
         consumed+=n;
@@ -232,6 +268,7 @@ int wbfm_worker(int argc,char **argv) {
             uint16_t previous_pi=report.rds.pi;
             uint8_t detected=report.rds.detected;
             rds_snapshot(rds,&report.rds);
+            if (output.socket) forward_rds(&output,&sent,rds,&report.rds);
             gboolean heartbeat=measured_frames>=AUDIO_RATE/10;
             if (heartbeat) {
                 report.mpx_peak_khz=75*stereo.mpx_peak;
@@ -285,6 +322,7 @@ int wbfm_worker(int argc,char **argv) {
         if (!playing) SDL_PauseAudioDevice(device,0);
         while (SDL_GetQueuedAudioSize(device)) SDL_Delay(5);
     }
+    g_clear_object(&output.socket);
     rds_destroy(rds); g_free(tuned);
     if (monitor>=0) close(monitor);
     if (filter) src_delete(filter);

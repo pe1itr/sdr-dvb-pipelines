@@ -763,6 +763,19 @@ De rendererkeuze staat in dit menu; Scatterfix bedien je met
 de knop naast **BW** in het spectrum.
 Stop de ontvangst voordat je de uitvoer wijzigt. **W** bewaart de keuze in de INI.
 
+Voor een RDS-encoder vink je **Send UECP 5.1 (WBFM RDS / NICAM RadioText) via UDP** aan.
+Vul het doel-IPv4-adres en de UDP-poort in. De uitgang staat standaard uit en het
+voorgestelde doel is `127.0.0.1:5006`. WBFM-CCIR en WBFM-OIRT sturen de bevestigde
+PI, de volledige acht tekens van PS en complete RadioText door. Een lege titel wist
+de RadioText. Iedere wijziging gaat als één UECP-bericht naar de encoder.
+
+Bij **NICAM-728** blijft het signaal stereo. De ontvanger leest RadioText uit
+AD0–AD10 volgens de afspraak van `datv-transmitter` en de NICAM-referentie.
+Alleen een compleet bericht met geldige CRC gaat naar de encoder. De stationsnaam
+van de studioverbinding blijft lokaal. ETSI definieert de positie van de elf
+AD-bits en reserveert hun toepassing. De UECP-tekstcodering is een afspraak
+tussen deze zender en ontvanger. [ETSI EN 300 163 §4.2.3](https://www.etsi.org/deliver/etsi_en/300100_300199/300163/01.02.01_60/en_300163v010201p.pdf#page=9)
+
 De ingebouwde player toont beeld in het vaste rechterkader en speelt geluid af.
 Met **M** (of **m**) in het hoofdvenster schakel je speaker-mute aan of uit
 voor de ingebouwde DVB-player en de USB/FM/FM-DATA-monitor; TCI-audio blijft doorlopen. Het videokader
