@@ -589,6 +589,8 @@ Kies onder **Audio Modes** voor **WBFM-CCIR** bij FM-stereo met een 19 kHz-piloo
 
 Onder **Mode → FM detector** kies je ook tijdens het luisteren tussen **FM0** (standaard, faseverschil tussen opeenvolgende IQ-samples) en **FM1** (de achtpunts-FFT-fasedetector uit FM-ATV). CCIR en OIRT delen deze instelling.
 
+Kies **Audio Modes → NICAM-728** voor een zelfstandige NICAM-draaggolf. Stem rechtstreeks af op de draaggolffrequentie en gebruik bijvoorbeeld 1.456.000 IQ-samples/s. De ontvanger speelt 32 kHz stereo af. Laat het IQ-filter uit of kies een breedte van minstens 510 kHz.
+
 ### Splatterkiller voor WBFM-omroepontvangst
 
 **Splatterkiller is bedoeld om een naastgelegen FM-zender te onderdrukken die sterker binnenkomt dan de gewenste zender en daardoor in het luisterkanaal stoort.** Stem in **WBFM-CCIR** of **WBFM-OIRT** af op de zender die je wilt horen. Klik tijdens het luisteren op **Splatterkiller**, direct naast **BW** in het spectrum. Klik nogmaals om de onderdrukking uit te schakelen en op dezelfde frequentie te vergelijken.

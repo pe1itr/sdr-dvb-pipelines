@@ -51,7 +51,7 @@ def main():
     gui_sources = [f"src/{name}.{'cc' if name in cpp else 'c'}" for name in gui]
     gui_sources += ["third_party/leansdr/src/apps/leandvb.cc"]
     moon_sources = ["components/moon/moon.c", "third_party/astronomy/astronomy.c"]
-    gui_sources += ["components/rds/rds.c", "src/wbfm.c", "components/oirt/stereo.c", "src/fmatv_view.c", *map(str, Path("components/amatv").glob("*.c")), "components/fmatv/worker.c", "components/fmatv/analog/nicam_core/core.c", *map(str, Path("components/fmatv/analog").glob("*.c"))]
+    gui_sources += ["components/nicam/worker.c", "components/rds/rds.c", "src/wbfm.c", "components/oirt/stereo.c", "src/fmatv_view.c", *map(str, Path("components/amatv").glob("*.c")), "components/fmatv/worker.c", "components/fmatv/analog/nicam_core/core.c", *map(str, Path("components/fmatv/analog").glob("*.c"))]
     gui_sources += moon_sources
     gui_sources += [str(p) for p in Path("components/bonding/src").glob("*.c")]
     gui_sources += [str(p) for p in Path("components/dvbt/src").glob("*.c") if p.name != "main.c"]
@@ -111,7 +111,7 @@ def main():
         compiler = "x86_64-w64-mingw32-g++" if source.endswith((".cc", ".cpp")) else "x86_64-w64-mingw32-gcc"
         flags = ["-std=gnu++20"] if compiler.endswith("g++") else ["-std=gnu11"]
         flags += ["-I" + str(build / "generated")]
-        if source.startswith(("components/fmatv/analog/", "components/amatv/")):
+        if source.startswith(("components/fmatv/analog/", "components/amatv/", "components/nicam/")):
             flags += ["-DLINRAD_WIN32_IMPLEMENTATION", "-I" + str(sdk / "include/SDL2")]
         if source.startswith("components/dvbt2/") or source == "src/dvbt2_backend.cc":
             # Match OnAir's Release build and our Linux CXXFLAGS: the OFDM/FEC
