@@ -5,9 +5,11 @@ Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital t
 | Analog TV mode | What to tune | Picture and sound |
 | --- | --- | --- |
 | [AM-ATV reception](#am-atv-reception) | Video carrier of a vestigial-sideband AM signal (C3F) | PAL B/G or SECAM D/K, selectable Envelope, Synchronous or Hybrid detection, mono FM sound at +5.5, +6.0 or +6.5 MHz |
-| [FM-ATV reception](#fm-atv-reception) | Wideband FM television carrier | PAL video with three FM detectors, FM sound-carrier indicators and NICAM frame-lock monitoring. The integrated FM-ATV mode provides video playback only. |
+| [FM-ATV reception](#fm-atv-reception) | Wideband FM television carrier | PAL video with three FM detectors, FM sound-carrier indicators and frame-lock monitoring of the 6.552 MHz NICAM sound subcarrier. The integrated FM-ATV mode provides video playback only. |
 
 Both modes accept live IQ or a recording and display 4:3 video internally and on HDMI. Above 10 MS/s, **Frame stacking** averages the last six fields for weak-signal viewing.
+
+**Audio → NICAM-728** receives a direct stereo audio link between transmitter and receiver. Tune to the frequency of the transmitted NICAM signal. If the receiver input carries a 6.552 MHz NICAM subcarrier from an already demodulated television signal, tune the audio receiver to **6.552 MHz**.
 
 Linrad DVB is developed by **Rob Hardenberg / PE1ITR**. His work includes
 the application and user interface, direct SDR control, the DVB-T receiver,
@@ -628,7 +630,7 @@ On one 28.43-second off-air PAL recording at 12 MS/s, Envelope and Hybrid each h
 
 Tune the wideband FM carrier, select **Mode → FM-ATV** and start reception. Use 20 MS/s as a starting point for PAL colour. **FM0** is the default detector, **FM1** uses an eight-point FFT phase detector, and **FM2** combines FM1 with a search for repeating vertical sync pulses. The internal screen and selected HDMI output show the same 4:3 PAL picture. Under the internal picture, the UTC timestamp appears alongside the callsign and locator configured in **Log → My Station**.
 
-**Service info** shows the current FM detector, sync, colour burst and audio indicators, video SNR, line and raster frequencies, and a received-field counter. A grey lamp means the detector is inactive, blue means it is listening, and green means it has detected a signal. NICAM goes green after valid NICAM frames are received. Changing **BW** during reception updates the detectors as the available bandwidth crosses their thresholds. The [FM-ATV component guide](components/fmatv/README.md) lists the sample-rate and bandwidth requirements for each indicator.
+**Service info** shows the current FM detector, sync, colour burst and audio indicators, video SNR, line and raster frequencies, and a received-field counter. A grey lamp means the detector is inactive, blue means it is listening, and green means it has detected a signal. In FM-ATV mode the receiver extracts the **6.552 MHz NICAM sound subcarrier** from the demodulated television signal while you stay tuned to the wideband FM television carrier. The NICAM lamp turns green when the decoder receives valid frames. Changing **BW** during reception updates the detectors as the available bandwidth crosses their thresholds. The [FM-ATV component guide](components/fmatv/README.md) lists the sample-rate and bandwidth requirements for each indicator.
 
 Above 10 MS/s, **Frame stacking** averages the last six PAL fields. Service info shows progress from **0/6** to **6/6**. Receiver Control can toggle stacking and select **FM0** (default), **FM1** or **FM2** during reception.
 
