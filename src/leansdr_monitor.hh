@@ -50,8 +50,9 @@ struct linrad_monitor : runnable {
         satellite_status.constellation_order=4;
         if (cfg.standard==config::DVB_S) {
             snprintf(satellite_status.modulation,sizeof(satellite_status.modulation),"DVB-S QPSK");
-            auto fec=&fec_specs[cfg.fec];
-            snprintf(satellite_status.fec,sizeof(satellite_status.fec),"%d/%d",fec->bits_in,fec->bits_out);
+            // QPSK Viterbi groups two 2/3 puncturing periods as FEC46.
+            snprintf(satellite_status.fec,sizeof(satellite_status.fec),"%s",
+                     fec_names[cfg.fec==FEC46 ? FEC23 : cfg.fec]);
         } else if (cfg.modcods && !(cfg.modcods & (cfg.modcods-1))) {
             // The GUI chooses one MODCOD. Show that fixed choice even before
             // lock, keeping frame length and pilots unknown until confirmed.

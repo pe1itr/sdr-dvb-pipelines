@@ -186,8 +186,14 @@ class LeanDvbTests(unittest.TestCase):
 
     def test_dvbs(self):
         for fec in ('1/2', '2/3'):
-            with self.subTest(fec=fec):
-                self.receive(self.iq(standard='DVB-S', fec=fec), standard='DVB-S', fec=fec)
+            with self.subTest(fec=fec), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.bind(('127.0.0.1', 0))
+                sock.settimeout(1)
+                env = dict(os.environ, LINRAD_DECODER_MONITOR_PORT=str(sock.getsockname()[1]))
+                self.receive(self.iq(standard='DVB-S', fec=fec), standard='DVB-S', fec=fec, env=env)
+                status = DecoderStatus.from_buffer_copy(sock.recv(8192))
+                self.assertEqual(status.type, 1)
+                self.assertEqual(status.fec.decode(), fec)
 
     def test_helper_fragmented_protocol_and_portable_equivalence(self):
         # All-zero codeword, plus deterministic sign errors: correction must
