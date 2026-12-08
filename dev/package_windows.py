@@ -141,7 +141,7 @@ def main():
         copy(archive, Path("source") / archive.name)
     for name in ["LICENSE", "NOTICE"]:
         copy(ROOT / name, name)
-    for name in ["credits.md", "windows.md", "usage.md"]:
+    for name in ["credits.md", "windows.md", "usage.md", "dvb-receiver-offset.md"]:
         copy(ROOT / "docs" / name, Path("docs") / name)
     for path in (ROOT / "docs/licenses").glob("*"):
         copy(path, Path("docs/licenses") / path.name)

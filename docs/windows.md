@@ -36,6 +36,11 @@ nodig om het programma te gebruiken. Gebruik Windows 10/11, 64-bit.
    volledige map verplaatsen. Een nieuwe ZIP bevat alleen de voorbeeldconfiguratie;
    uitpakken over een bestaande installatie overschrijft je eigen INI niet.
 
+Voor smalbandige DVB-S- en DVB-S2-contestsignalen tot 125 ksym/s kan een
+DC-piek op het SDR-midden de ontvangst hinderen. Begin dan met **+200 kHz**
+bij **Input / SDR → DVB receiver offset (kHz)**. Zie de
+[instelstappen en het voorbeeld op 1280 MHz](dvb-receiver-offset.md).
+
 Onder het constellatiescherm staan tien presetknoppen (twee kolommen, vijf rijen).
 Via **Presets** stel je per knop een label in en sla je met **Save current settings**
 de actuele ontvangerinstellingen op. Dit overschrijft de gewone INI niet.
