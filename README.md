@@ -475,13 +475,14 @@ are not implemented. See [decoder details](docs/decoders.md), the
 
 ## Tested computers and practical limits
 
-The table summarizes reception on the tested computers. The Ryzen measurements
+The table summarizes reception on the tested computers. The Ryzen DVB-T2 measurements
 date from **9 November 2026**.
 
 | Computer/platform | Testing performed | What the results establish |
 | --- | --- | --- |
 | **Linux x86-64, AMD Ryzen 7 5800H — 8 physical cores / 16 logical processors** | Main development/build machine; recorded-IQ DVB-S/S2/T/T2 tests, live 8 MHz DVB-T2 with B210-compatible Kintex-7 and HackRF, and live DAB+ with RTL-SDR/B210. | B210 live intervals sustained about 19,400 TS packets/s with very few bad blocks. HackRF also approached that throughput after the LNA-first gain change, though losses remained in its measured interval. |
 | **Native Windows x64, AMD Ryzen 5 5500H — 4 physical cores / 8 logical processors** | Live DVB-T2 with B210-compatible Kintex-7 and HackRF; RTL-SDR DVB-T/DVB-S and DAB+, plus B210 DAB+. GPU video rendering was also tried. | DAB+ comparisons had intervals without measured audio/IQ losses. Heavy DVB-T2 reception remained variable, with hardware overflows, decoder/FEC losses or jerky playback in several runs. |
+| **Linux, Intel Core i5 (2012)** | Live Pluto reception at 1280 MHz on 8 December 2026. DVB-S QPSK, 125 ksym/s, FEC 2/3, continuous search. The startup log confirmed the SSE2 Viterbi kernel. | Over 33.8 s the decoder input kept up with the SDR at 4.00 MS/s. The SDR output queue reported zero dropped samples. The decoder delivered 2,487 TS packets and counted 964 uncorrectable packets (28% of good plus bad FEC packets). |
 | **ODROID-XU4 and ODROID-N2** | Headless reception of low-bitrate DVB-S, DVB-S2 and DVB-T signals on both boards. | Both can serve as the receiver in a low-bitrate DATV repeater. |
 
 The Windows test computer has fewer physical cores than the Linux machine.
@@ -493,6 +494,27 @@ Windows executables also undergo software tests **under Wine on the Linux
 5800H**. Those tests check correctness and integration; they are not native
 Windows radio/performance measurements. For a headless repeater configuration with RTL-SDR input
 and SRT output, see the [headless setup guide](docs/headless.md).
+
+### DVB-S live reception on the 2012 Intel Core i5
+
+The 2012 Core i5 sustained the full 4.00 MS/s Pluto input with continuous
+search enabled. The operator observed higher decoder CPU usage in this mode.
+LeanDVB checks alternative synchronizations every block with continuous search
+and once every 32 blocks with normal search. The SDR output queue peaked at
+16.4 ms of its 508 ms capacity. The endpoint provided no process CPU percentage,
+and the live test did not measure a scalar-to-SSE2 speedup on this i5.
+
+### Separate offline DVB-S benchmark on the Ryzen 7 5800H
+
+On the Ryzen 7 5800H, the scalar and SSE2 decoders processed the same synthetic
+125 ksym/s QPSK IQ at FEC 2/3. Each time below is the mean of two complete
+decoder runs on 8 December 2026. Within each search mode, both kernels produced
+byte-identical transport streams.
+
+| Search mode | Scalar | SSE2 | Speedup on Ryzen 7 5800H |
+| --- | ---: | ---: | ---: |
+| Normal | 0.77 s | 0.19 s | 4.1× |
+| Continuous | 5.88 s | 0.79 s | 7.4× |
 
 ### DVB-T2 on Windows
 
