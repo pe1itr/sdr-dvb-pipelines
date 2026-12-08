@@ -452,6 +452,15 @@ test-leansdr: all $(BUILD_DIR)/leandvbtx
 
 test: test-leansdr
 
+$(BUILD_DIR)/test_dvbs_viterbi: tests/test_dvbs_viterbi.cc $(wildcard $(LEAN_DIR)/src/leansdr/*.h) | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LEAN_FLAGS) $< -o $@ $(LDFLAGS)
+
+.PHONY: test-dvbs-viterbi
+test-dvbs-viterbi: $(BUILD_DIR)/test_dvbs_viterbi
+	./$(BUILD_DIR)/test_dvbs_viterbi
+
+test: test-dvbs-viterbi
+
 $(BUILD_DIR)/test_bch: tests/test_bch.cc tests/leansdr_test_hooks.cc $(wildcard $(LEAN_DIR)/src/leansdr/*.h) | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LEAN_FLAGS) tests/test_bch.cc tests/leansdr_test_hooks.cc -o $@ $(LDFLAGS)
 

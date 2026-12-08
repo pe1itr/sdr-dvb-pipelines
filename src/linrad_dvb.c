@@ -140,6 +140,7 @@ typedef struct {
     GtkWidget *video_frame, *dab_previous, *dab_next;
     GtkSizeGroup *wbfm_meter_height;
     GtkWidget *dab_controls, *dab_free_box, *dab_frequency_box;
+    GtkWidget *dvbs_controls;
     GtkWidget *s2_controls, *ldpc_mode_box, *ldpc_workers_box, *ldpc_latency_box, *s2_acquisition_box, *s2_gpu_box;
     GtkWidget *renderer_program, *renderer_args, *output_file, *renderer_error;
     GtkWidget *udp_enabled, *udp_host, *udp_port;
@@ -204,6 +205,7 @@ static void select_standard(GtkWidget *box,int standard) {
 static const char *teletext_colors[] = {"red", "green", "yellow", "blue"};
 static const char *constellations[] = {"QPSK", "8PSK"};
 static const char *s2_latency_modes[] = {"auto", "low", "throughput"};
+static const char *dvbs_acquisition_modes[] = {"configured", "normal", "fast"};
 static const char *s2_acquisition_modes[] = {"auto", "fast", "normal"};
 static const char *fecs[] = {"1/2", "2/3", "3/4", "1/4", "1/3", "2/5", "3/5", "4/5", "5/6", "8/9", "9/10", "7/8"};
 /* DVB-S2 MODCOD numbers, indexed by constellation and the FEC list above.
@@ -655,6 +657,16 @@ static const char *receiver_offset_problem(App *a) {
     return NULL;
 }
 
+static int dvbs_acquisition(App *a) {
+    if (!g_key_file_has_key(a->config,"leandvb","dvbs_acquisition",NULL)) return 0;
+    char *value=setting(a,"leandvb","dvbs_acquisition");
+    for (unsigned i=0; i<G_N_ELEMENTS(dvbs_acquisition_modes); ++i) {
+        if (!strcmp(value,dvbs_acquisition_modes[i])) { g_free(value); return i; }
+    }
+    fatal("Invalid DVB-S acquisition: %s",value);
+    return 0;
+}
+
 static int s2_choice(App *a, const char *key, const char *const choices[], unsigned count) {
     char *value = setting(a, "leandvb", key);
     for (unsigned i=0; i<count; ++i) if (!strcmp(value, choices[i])) { g_free(value); return i; }
@@ -684,6 +696,7 @@ static Stage *new_stage(App *a, const char *key) {
 /* Parse quoting as argv; configuration text is never executed by a shell. */
 static void options(App *a, Stage *s, const char *section, const char *key, const char *reserved) {
     char *value = setting(a, section, key);
+    int acquisition=!strcmp(key,"dvbs_args") ? dvbs_acquisition(a) : 0;
     if (*value) {
         int count; char **args; GError *error = NULL;
         if (!g_shell_parse_argv(value, &count, &args, &error)) fatal("Config [%s] %s: %s", section, key, error->message);
@@ -694,10 +707,18 @@ static void options(App *a, Stage *s, const char *section, const char *key, cons
                 if (n && !strncmp(args[i], blocked[j], n) && (!args[i][n] || args[i][n] == '='))
                     fatal("Config [%s] %s: %s is controlled by the GUI/config fields", section, key, blocked[j]);
             }
-            add(s, args[i]);
+            if (acquisition && !strcmp(args[i],"--hq")) {
+                /* Keep the sampler selected by --hq, in its original position. */
+                add(s,"--sampler");
+                add(s,"rrc");
+            } else if (!acquisition || (strcmp(args[i],"--fastlock") && strcmp(args[i],"--viterbi"))) {
+                add(s,args[i]);
+            }
         }
         g_strfreev(blocked); g_strfreev(args);
     }
+    if (acquisition) add(s,"--viterbi");
+    if (acquisition==2) add(s,"--fastlock");
     g_free(value);
 }
 
@@ -1364,6 +1385,7 @@ static void scatter_refresh(App *a) {
     if (a->gi_box) gtk_widget_set_visible(a->gi_box,a->standard==2 && a->source!=SOURCE_RTL_DVBT);
     if (a->gi_label) gtk_widget_set_visible(a->gi_label,a->standard==2 && a->source!=SOURCE_RTL_DVBT);
     if (a->t2_controls) gtk_widget_set_visible(a->t2_controls,a->standard==3);
+    if (a->dvbs_controls) gtk_widget_set_visible(a->dvbs_controls,a->standard==0 && !hardware_ts_source(a));
     if (a->s2_controls) gtk_widget_set_visible(a->s2_controls,a->standard==1 && !hardware_ts_source(a));
     if (a->local_pilot_box) gtk_widget_set_visible(a->local_pilot_box,a->standard==2 && !terrestrial_ts_source(a));
     if (a->bonding_box) gtk_widget_set_visible(a->bonding_box,a->standard==2 && !terrestrial_ts_source(a));
@@ -5708,6 +5730,14 @@ static gboolean renderer_close(GtkWidget *widget, GdkEvent *event, gpointer data
     (void)event; renderer_response(GTK_DIALOG(widget), GTK_RESPONSE_CLOSE, data); return TRUE;
 }
 
+static void dvbs_acquisition_changed(GtkComboBox *box, gpointer data) {
+    App *a=data;
+    int index=gtk_combo_box_get_active(box);
+    if (index<0) return;
+    g_key_file_set_string(a->config,"leandvb","dvbs_acquisition",dvbs_acquisition_modes[index]);
+    if (!a->running) refresh_preview(a);
+}
+
 static void ldpc_settings_changed(GtkWidget *widget, gpointer data) {
     (void)widget; App *a=data;
     int mode=gtk_combo_box_get_active(GTK_COMBO_BOX(a->ldpc_mode_box));
@@ -5964,6 +5994,16 @@ static void create_mode_renderer(App *a) {
     gtk_widget_set_no_show_all(a->gi_box,TRUE);
     gtk_widget_set_no_show_all(a->gi_label,TRUE);
     a->constellation_box = combo(a->controls, "Constellation", 4, constellations, 2, a->constellation);
+    a->dvbs_controls=gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(a->dvbs_controls),12);
+    gtk_grid_attach(GTK_GRID(a->controls),a->dvbs_controls,0,5,2,1);
+    GtkWidget *dvbs_search=combo(a->dvbs_controls,"DVB-S acquisition",0,
+        (const char *[]){"Use configured decoder arguments","Normal search (Viterbi)","Continuous search (Viterbi)"},3,
+        dvbs_acquisition(a));
+    gtk_widget_show_all(a->dvbs_controls);
+    gtk_widget_set_no_show_all(a->dvbs_controls,TRUE);
+    gtk_widget_set_visible(a->dvbs_controls,a->standard==0 && !hardware_ts_source(a));
+    g_signal_connect(dvbs_search,"changed",G_CALLBACK(dvbs_acquisition_changed),a);
     a->s2_controls=gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(a->s2_controls),8);
     gtk_grid_set_column_spacing(GTK_GRID(a->s2_controls),12);

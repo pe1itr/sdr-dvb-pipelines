@@ -20,6 +20,10 @@
 #include "leansdr_backend.h"
 
 #include <stdint.h>
+#if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
+#include <emmintrin.h>
+#define LEANSDR_DVBS_SSE2 1
+#endif
 
 #include "leansdr/viterbi.h"
 #include "leansdr/convolutional.h"
@@ -1173,6 +1177,67 @@ namespace leansdr {
     typedef trellis<TS,64, TUS,16, 64> trellis_46;
     typedef viterbi_dec<TS,64, TUS,16, TCS,64, TBM, TPM, path_46> dvb_dec_46;
 
+#ifdef LEANSDR_DVBS_SSE2
+    // Each group of 16 destinations has the same 16 predecessors
+    // (destination % 4 selects the group). Only one label carries a cost.
+    struct dvb_dec_46_sse2 : dvb_dec_46 {
+      alignas(16) uint8_t labels[4][16][16];
+
+      explicit dvb_dec_46_sse2(trellis_46 *t) : dvb_dec_46(t) {
+        for (int s=0; s<64; ++s)
+          for (int label=0; label<64; ++label) {
+            TS pred=t->states[s].branches[label].pred;
+            if (pred!=t->NOSTATE) labels[s%4][pred%16][s/4]=label;
+          }
+      }
+
+      __attribute__((target("sse2")))
+      TUS update(TCS symbol, TBM cost, TPM *quality=NULL) override {
+        for (int group=0; group<4; ++group) {
+          const state *inputs=&(*states)[group*16];
+          TPM minimum=inputs[0].cost;
+          __m128i winners=_mm_load_si128((const __m128i *)labels[group][0]);
+          for (int p=1; p<16; ++p) {
+            if (inputs[p].cost>minimum) continue;
+            __m128i candidate=_mm_load_si128((const __m128i *)labels[group][p]);
+            // Generic neutral scan takes the last (highest) label on ties.
+            winners=inputs[p].cost==minimum ? _mm_max_epu8(winners,candidate) : candidate;
+            minimum=inputs[p].cost;
+          }
+          alignas(16) uint8_t neutral[16];
+          _mm_store_si128((__m128i *)neutral,winners);
+          for (int lane=0; lane<16; ++lane) {
+            int s=4*lane+group;
+            const auto *branches=trell->states[s].branches;
+            const auto *winner=&branches[neutral[lane]];
+            TPM metric=minimum;
+            const auto *special=&branches[symbol];
+            if (special->pred!=trell->NOSTATE) {
+              TPM discounted=(*states)[special->pred].cost+cost;
+              if (discounted<minimum) { winner=special; metric=discounted; }
+            }
+            state &next=(*newstates)[s];
+            next.path=(*states)[winner->pred].path;
+            next.path.append(winner->us);
+            next.cost=metric;
+          }
+        }
+        // Ascending state order preserves both global tie rules.
+        TPM first=INT32_MAX, second=INT32_MAX;
+        int best=0;
+        for (int s=0; s<64; ++s) {
+          TPM metric=(*newstates)[s].cost;
+          if (metric<first) { second=first; first=metric; best=s; }
+          else if (metric<second) second=metric;
+        }
+        statebank *old=states; states=newstates; newstates=old;
+        for (int s=0; s<64; ++s) (*states)[s].cost-=first;
+        if (quality) *quality=second-first;
+        return (*states)[best].path.read();
+      }
+    };
+#endif
+
     // 3/4: 6 bits of state, 3 bits in, 4 bits out
     typedef bitpath<uint64_t,TUS,3,21> path_34;
     typedef trellis<TS,64, TUS,8, 16> trellis_34;
@@ -1288,7 +1353,14 @@ namespace leansdr {
       else if ( cr == FEC46 ) {
 	trellis_46 *trell = new trellis_46();
 	trell->init_convolutional(fec->polys);
-	for ( int s=0; s<nsyncs; ++s ) syncs[s].dec = new dvb_dec_46(trell);
+#ifdef LEANSDR_DVBS_SSE2
+        bool simd=__builtin_cpu_supports("sse2") && !getenv("LINRAD_DVBS_VITERBI_SCALAR");
+        fprintf(stderr,"DVB-S Viterbi 4/6: %s\n",simd ? "sse2" : "scalar");
+        if (simd)
+          for (int s=0; s<nsyncs; ++s) syncs[s].dec=new dvb_dec_46_sse2(trell);
+        else
+#endif
+          for (int s=0; s<nsyncs; ++s) syncs[s].dec=new dvb_dec_46(trell);
       }
       else if ( cr == FEC34 ) {
 	trellis_34 *trell = new trellis_34();

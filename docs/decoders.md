@@ -29,9 +29,16 @@ op basis van de ingestelde symbolrate, ook na het openen van een IQ-bestand:
 
 Beide gebruiken standaard één worker, RRC rejection 10 en 8 interpolatiestappen.
 Er is geen aparte startconfiguratie nodig: kies de juiste modulatie, FEC en
-symbolrate in **Mode**. DVB-S behoudt zijn bestaande `--fastlock --hq`-instelling.
+symbolrate in **Mode**.
 Dit is een keuze op basis van de uitgevoerde metingen, geen automatische
 meting van signaalsterkte of een optimalisatie voor ieder mogelijk kanaal.
+
+Voor DVB-S kiest **Mode → DVB-S acquisition** tussen normaal zoeken en continu
+zoeken met Viterbi. *Use configured decoder arguments* volgt de opties in de
+INI. Bij QPSK 2/3 gebruikt de ingebouwde Viterbi op x86 automatisch de
+SSE2-kern voor het interne 4/6-trellis. De opstartregel
+`DVB-S Viterbi 4/6: sse2` bevestigt de keuze. Start voor een vergelijking
+met `LINRAD_DVBS_VITERBI_SCALAR=1` om de generieke kern te selecteren.
 
 In **Mode** staan de volgende DVB-S2-instellingen:
 

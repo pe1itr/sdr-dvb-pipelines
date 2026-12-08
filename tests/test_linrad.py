@@ -294,6 +294,25 @@ class PipelineTests(unittest.TestCase):
         self.assertIn('0x4000', decoder)
         self.assertEqual(decoder[decoder.index('--ldpc-batch')+1], '32')
 
+    def test_dvbs_acquisition_overrides_legacy_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, path = self.config(tmp)
+            cfg["leandvb"]["dvbs_args"] = "--hq --fastlock --sampler linear --viterbi"
+            for mode in (None, "normal", "fast", "configured"):
+                with self.subTest(mode=mode):
+                    if mode is None:
+                        cfg.remove_option("leandvb", "dvbs_acquisition")
+                    else:
+                        cfg["leandvb"]["dvbs_acquisition"] = mode
+                    self.write_config(cfg, path)
+                    decoder = self.preview("DVB-S", 125000, "2/3", config=path)[1]
+                    legacy = mode in (None, "configured")
+                    self.assertEqual("--hq" in decoder, legacy)
+                    self.assertEqual("--fastlock" in decoder, mode != "normal")
+                    self.assertEqual(decoder.count("--viterbi"), 1)
+                    samplers = [decoder[i+1] for i, arg in enumerate(decoder) if arg == "--sampler"]
+                    self.assertEqual(samplers, ["linear"] if legacy else ["rrc", "linear"])
+
     def test_s2_automatic_defaults_and_manual_overrides(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg, path = self.config(tmp)
