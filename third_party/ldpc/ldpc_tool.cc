@@ -62,9 +62,14 @@ void usage(const char *name, FILE *f, int c, const char *info=NULL) {
         "                     Without --framed, raw input is processed in batches of 32\n"
         "  --version          Show build revision and selected SIMD width\n"
         "  -h, --help         Show this help\n"
+#ifdef LDPC_NATIVE_BUILD
+        "The CPU instruction set was selected when building this native helper.\n"
+#else
         "AVX2 is selected automatically when supported and the companion binary is present.\n"
         "The AVX2 build uses 16 SIMD lanes for batches of 1..16, without extra batching.\n"
-        "Set LINRAD_LDPC_PORTABLE=1 to force the portable build when invoking ldpc_tool.\n");
+        "Set LINRAD_LDPC_PORTABLE=1 to force the portable build when invoking ldpc_tool.\n"
+#endif
+    );
 	if ( info ) fprintf(f, "** Error while processing '%s'\n", info);
 	exit(c);
 }
@@ -109,7 +114,7 @@ static bool read_full(void *buffer, size_t bytes, bool eof_ok) {
 
 int main(int argc, char **argv)
 {
-	#if defined(__x86_64__) && !defined(__AVX2__)
+	#if defined(__x86_64__) && !defined(__AVX2__) && !defined(LDPC_NATIVE_BUILD)
     if (__builtin_cpu_supports("avx2") && !getenv("LINRAD_LDPC_PORTABLE")) {
         char path[PATH_MAX]; ssize_t n=readlink("/proc/self/exe",path,sizeof(path)-1);
         if (n>0) { path[n]=0; std::string fast=std::string(path)+"_avx2";
@@ -125,7 +130,7 @@ int main(int argc, char **argv)
 		else if ( ! strcmp(argv[i],"--modcod") && i+1<argc )   modcod = atoi(argv[++i]);
 		else if ( ! strcmp(argv[i],"--framed") ) framed = true;
         else if ( ! strcmp(argv[i],"--version") ) {
-#ifdef __AVX2__
+#if defined(__AVX2__) || defined(__SSE4_1__)
             const int small_width = 16;
 #else
             const int small_width = 1;
@@ -183,7 +188,7 @@ int main(int argc, char **argv)
     DecoderRunner<simd_type> wide;
 #ifdef __AVX2__
     DecoderRunner<SIMD<int8_t,16>> small;
-#else
+#elif !defined(__SSE4_1__)
     DecoderRunner<SIMD<int8_t,1>> narrow;
 #endif
     std::vector<int8_t> code(32*CODE_LEN);
@@ -199,10 +204,12 @@ int main(int argc, char **argv)
         // Keep the supplied batch intact: the convergence check covers every
         // active frame. Splitting larger batches would change stopping points.
         if (blocks<=16) small.run(code.data(),blocks,ldpc);
-#else
+        else
+#elif !defined(__SSE4_1__)
         if (blocks==1) narrow.run(code.data(),blocks,ldpc);
+        else
 #endif
-        else wide.run(code.data(),blocks,ldpc);
+            wide.run(code.data(),blocks,ldpc);
         size_t pos=0;
         while (pos<bytes) {
             ssize_t n=write(1,code.data()+pos,bytes-pos);

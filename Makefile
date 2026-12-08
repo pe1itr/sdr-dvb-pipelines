@@ -60,12 +60,33 @@ $(BUILD_DIR)/leansdr/ldpc_pool.o: src/ldpc_pool.cc src/ldpc_pool.h
 	mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -pthread -c $< -o $@
 LDPC_DIR := third_party/ldpc
+# Restrict host detection to instruction sets used by the DVB-S2 helper.
+LDPC_NATIVE ?= 1
+LDPC_ARCH := $(firstword $(subst -, ,$(shell $(CXX) -dumpmachine)))
+LDPC_HOST_FLAGS :=
+ifeq ($(LDPC_NATIVE),1)
+ifeq ($(LDPC_ARCH),x86_64)
+LDPC_HOST_ISA := $(shell $(CXX) -march=native -dM -E -x c++ /dev/null | awk '$$2 == "__AVX2__" {avx=1} $$2 == "__SSE4_1__" {sse=1} $$2 == "__x86_64__" {x86=1} END {if (x86) print avx ? "avx2" : sse ? "sse4.1" : "generic"}')
+ifeq ($(LDPC_HOST_ISA),)
+$(error Could not detect the native x86 CPU with $(CXX))
+endif
+LDPC_HOST_FLAGS := $(if $(filter-out generic,$(LDPC_HOST_ISA)),-m$(LDPC_HOST_ISA)) -DLDPC_NATIVE_BUILD
+endif
+endif
+
+.PHONY: FORCE_LDPC_CONFIG
+$(BUILD_DIR)/ldpc-config: FORCE_LDPC_CONFIG | $(BUILD_DIR)
+	@printf '%s\n' '$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDPC_HOST_FLAGS)' > $@.tmp
+	@cmp -s $@.tmp $@ || cp $@.tmp $@
+
 $(BUILD_DIR)/ldpc_tables.o: $(LDPC_DIR)/tables_handler.cc $(wildcard $(LDPC_DIR)/*.hh) | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wno-unused-parameter -c $< -o $@
-$(BUILD_DIR)/ldpc_tool: $(LDPC_DIR)/ldpc_tool.cc $(wildcard $(LDPC_DIR)/*.hh) $(BUILD_DIR)/ldpc_tables.o
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wno-unused-variable -Wno-unused-parameter $< $(BUILD_DIR)/ldpc_tables.o -o $@ $(LDFLAGS)
-ifeq ($(shell $(CXX) -dumpmachine | cut -d- -f1),x86_64)
+$(BUILD_DIR)/ldpc_tool: $(LDPC_DIR)/ldpc_tool.cc $(wildcard $(LDPC_DIR)/*.hh) $(BUILD_DIR)/ldpc_tables.o $(BUILD_DIR)/ldpc-config
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDPC_HOST_FLAGS) -Wno-unused-variable -Wno-unused-parameter $< $(BUILD_DIR)/ldpc_tables.o -o $@ $(LDFLAGS)
+ifeq ($(LDPC_ARCH),x86_64)
+ifneq ($(LDPC_NATIVE),1)
 LDPC_FAST := $(BUILD_DIR)/ldpc_tool_avx2
+endif
 $(BUILD_DIR)/ldpc_tool_avx2: $(LDPC_DIR)/ldpc_tool.cc $(wildcard $(LDPC_DIR)/*.hh) $(BUILD_DIR)/ldpc_tables.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -mavx2 -Wno-unused-variable -Wno-unused-parameter $< $(BUILD_DIR)/ldpc_tables.o -o $@ $(LDFLAGS)
 endif

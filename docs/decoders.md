@@ -87,13 +87,18 @@ eveneens van kracht; laat die weg uit `dvbs2_args` voor automatische acquisitie.
 De worker beheert begrensde wachtrijen, bewaart framevolgorde en werkt resterende
 frames bij bestandseinde af. De helper gebruikt een privéprotocol met expliciete
 batchlengtes; grote kernel-pipebuffers of wijzigingen aan `/proc/sys` zijn niet
-nodig. Stop beëindigt de volledige procesgroep. Op x86_64 bouwt `make` ook
-`ldpc_tool_avx2`; `ldpc_tool` controleert de CPU en kiest die variant automatisch.
-`LINRAD_LDPC_PORTABLE=1` forceert de draagbare variant voor vergelijking.
-De AVX2-helper gebruikt voor 1–16 beschikbare frames de bestaande SSE4.1-kern
-met 16 SIMD-lanes. Ook één frame wordt daarmee sneller verwerkt, zonder extra
-batchvorming. Batches van 17–32 blijven ongesplitst in de AVX2-kern. Andere
-builds behouden hun bestaande decoderkeuze; de limiet blijft 25 iteraties.
+nodig. Stop beëindigt de volledige procesgroep. Op Linux x86-64 kiezen `bash tools/build.sh` en `make` bij het bouwen van de
+DVB-S2-helper automatisch de instructies voor de lokale processor. De helper
+gebruikt AVX2 indien beschikbaar, anders SSE4.1 of de generieke kern. De
+AVX2-helper gebruikt voor 1–16 frames de SSE4.1-kern en voor 17–32 frames
+de AVX2-kern. Op een i5-3427U gebruikt de helper SSE4.1, ook voor één frame.
+Met `build/ldpc_tool --version` zie je daar
+`SIMD=16 low-latency=1 small-batch-simd=16`.
+
+Voor een draagbaar x86-64-pakket blijft `make LDPC_NATIVE=0` beschikbaar.
+Daarbij bouwt make ook `ldpc_tool_avx2` en kiest de helper bij het starten
+of hij die kan gebruiken. In zo'n pakket forceert `LINRAD_LDPC_PORTABLE=1`
+de draagbare variant.
 
 Voor **5 MSym/s, 8PSK 3/4** kiest Automatic dus **Throughput**, met standaard **1 worker**.
 Meer workers zijn niet automatisch sneller: zij kunnen de beschikbare frames
