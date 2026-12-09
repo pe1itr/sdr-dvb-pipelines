@@ -1439,6 +1439,7 @@ static void scatter_refresh(App *a) {
         gtk_frame_set_label(GTK_FRAME(a->video_frame), a->standard==STANDARD_AMATV ? (amatv_secam(a) ? "AM-ATV · SECAM D/K" : "AM-ATV · PAL") : fmatv ? "FM-ATV · PAL" :
             a->video_view.muted ? "Received video · Muted (M)" : "Received video");
         gtk_widget_set_visible(a->video_view.output_button,!fmatv);
+        gtk_widget_set_visible(a->video_view.reset_button,!fmatv);
         gtk_widget_set_visible(a->video_view.notice,!fmatv);
         gtk_widget_set_visible(a->analog_service.caption,fmatv);
     }

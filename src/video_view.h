@@ -6,7 +6,7 @@
 
 typedef struct VideoExternalChild VideoExternalChild;
 typedef struct {
-    GtkWidget *area, *container, *output_button, *notice;
+    GtkWidget *area, *container, *output_button, *reset_button, *notice;
     GtkWidget *hdmi_window, *hdmi_area, *hdmi_overlay;
     int hdmi_monitor; /* One-based display number, zero when disabled. */
     enum { HDMI_NO_SIGNAL, HDMI_INIT, HDMI_LOCKED, HDMI_VIDEO } hdmi_state;

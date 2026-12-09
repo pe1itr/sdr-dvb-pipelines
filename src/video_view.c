@@ -24,8 +24,10 @@ static void output_controls(VideoView *v) {
     const char *label = v->external ? "Terug in venster" : "Extern op GPU";
     if (g_strcmp0(gtk_button_get_label(GTK_BUTTON(v->output_button)), label))
         gtk_button_set_label(GTK_BUTTON(v->output_button), label);
-    gtk_widget_set_sensitive(v->output_button, !v->analog && !v->hdmi_window && v->active && v->local_display &&
-        !g_atomic_int_get(&v->stopping) && !g_atomic_int_get(&v->input_ended));
+    gboolean available = !v->analog && v->active && v->local_display &&
+        !g_atomic_int_get(&v->stopping) && !g_atomic_int_get(&v->input_ended);
+    gtk_widget_set_sensitive(v->output_button, available && !v->hdmi_window);
+    gtk_widget_set_sensitive(v->reset_button, available);
 }
 
 static void replace_output(VideoView *v, int fd, gboolean external) {
@@ -39,10 +41,10 @@ static void replace_output(VideoView *v, int fd, gboolean external) {
 }
 
 static void output_clicked(GtkButton *button, gpointer data) {
-    (void)button;
     VideoView *v = data;
     GError *error = NULL;
-    if (!video_view_set_external(v, !v->external, &error)) {
+    gboolean reset = GTK_WIDGET(button) == v->reset_button;
+    if (!video_view_set_external(v, reset ? v->external : !v->external, &error)) {
         gtk_label_set_text(GTK_LABEL(v->notice), error->message);
         g_clear_error(&error);
     }
@@ -377,7 +379,13 @@ GtkWidget *video_view_create(VideoView *v) {
     v->output_button = gtk_button_new_with_label("Extern op GPU");
     gtk_widget_set_tooltip_text(v->output_button,
         "Wissel tussen dit venster en FFplay op de NVIDIA-GPU. De ontvangst blijft lopen.");
-    gtk_box_pack_start(GTK_BOX(box), v->output_button, FALSE, FALSE, 0);
+    GtkWidget *controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_box_pack_start(GTK_BOX(box), controls, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(controls), v->output_button, TRUE, TRUE, 0);
+    v->reset_button = gtk_button_new_with_label("Reset player");
+    gtk_widget_set_tooltip_text(v->reset_button, "Restart the current player while reception continues.");
+    gtk_box_pack_start(GTK_BOX(controls), v->reset_button, TRUE, TRUE, 0);
+    g_signal_connect(v->reset_button, "clicked", G_CALLBACK(output_clicked), v);
     v->notice = gtk_label_new("");
     gtk_label_set_line_wrap(GTK_LABEL(v->notice), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(v->notice), 35);

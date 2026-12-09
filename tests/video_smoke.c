@@ -184,6 +184,11 @@ static void check_external(const char *path, const char *directory) {
     GThread *feeder = g_thread_new("switch-test-ts", feed_live, &stream);
     wait_embedded(&v);
     GThread *relay = v.relay; int source = v.source_fd;
+    guint generation = v.output_generation;
+    gtk_button_clicked(GTK_BUTTON(v.reset_button));
+    wait_embedded(&v);
+    g_assert_cmpuint(v.output_generation, >, generation);
+    g_assert_cmpuint(v.program, ==, 101);
     libvlc_media_player_t *player = v.player;
     video_view_set_gpu_player(&v, "/no/such/ffplay", "NVIDIA");
     g_assert_false(video_view_set_external(&v, TRUE, &error)); g_clear_error(&error);
@@ -200,6 +205,11 @@ static void check_external(const char *path, const char *directory) {
     g_atomic_int_set(&stream.pace_us, 10000);
     g_assert_null(v.player); g_assert_true(v.external); g_assert_false(v.ready);
     g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(v.output_button)), ==, "Terug in venster");
+    fake_mode(directory, "reset");
+    gtk_button_clicked(GTK_BUTTON(v.reset_button));
+    fake_pid(directory, "reset");
+    g_assert_true(v.external);
+    g_assert_cmpuint(v.program, ==, 101);
     fake_mode(directory, "service");
     g_assert_true(video_view_select_program(&v, 202, &error)); g_assert_no_error(error);
     fake_pid(directory, "service");
