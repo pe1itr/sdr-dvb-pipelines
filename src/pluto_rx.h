@@ -5,6 +5,7 @@ typedef struct { float i, q; } PlutoIQ;
 typedef struct {
     const char *pluto_uri, *ref;
     unsigned channel;
+    size_t iio_buffer_samples;
     double rate, bandwidth, frequency, gain;
 } PlutoConfig;
 typedef struct PlutoSource PlutoSource;

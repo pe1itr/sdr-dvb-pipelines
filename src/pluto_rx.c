@@ -41,7 +41,9 @@ struct PlutoSource {
     struct iio_device *rx;
     struct iio_channel *phy, *lo, *i, *q;
     struct iio_buffer *buffer;
-    size_t capacity;
+    size_t capacity, remaining;
+    const char *next_i, *next_q;
+    ptrdiff_t step;
     float scale_i, scale_q;
     int native_format;
     SampleFormat format_i, format_q;
@@ -78,7 +80,7 @@ static struct iio_context *open_context(const char *uri)
 }
 void pluto_source_stop(PlutoSource *s)
 {
-    if(s && s->buffer) { iio_buffer_destroy(s->buffer); s->buffer=NULL; }
+    if(s && s->buffer) { iio_buffer_destroy(s->buffer); s->buffer=NULL; s->remaining=0; }
 }
 int pluto_source_tune(PlutoSource *s, double *hz, double *gain)
 {
@@ -105,6 +107,7 @@ PlutoSource *pluto_source_open(PlutoConfig *c)
     }
     PlutoSource *s=calloc(1,sizeof(*s));
     if(!s) return NULL;
+    s->capacity=c->iio_buffer_samples;
     s->ctx=open_context(c->pluto_uri);
     if(!s->ctx) { fprintf(stderr,"Pluto: cannot open AD9361; check USB or --pluto-uri\n"); goto fail; }
     /* Sample-rate changes can take longer than a streaming refill. */
@@ -157,12 +160,10 @@ PlutoSource *pluto_source_open(PlutoConfig *c)
     return s;
 fail: pluto_source_close(s); return NULL;
 }
-int pluto_source_read(PlutoSource *s, PlutoIQ *iq, size_t n)
+static int refill(PlutoSource *s, size_t n)
 {
-    if(!n) return 0;
-    if(s->buffer && s->capacity!=n) pluto_source_stop(s);
     if(!s->buffer) {
-        s->buffer=iio_device_create_buffer(s->rx,n,false); s->capacity=n;
+        s->buffer=iio_device_create_buffer(s->rx,n,false);
         if(!s->buffer) { perror("Pluto RX buffer"); return -1; }
     }
     double before=monotonic_seconds();
@@ -171,6 +172,7 @@ int pluto_source_read(PlutoSource *s, PlutoIQ *iq, size_t n)
     s->refill_seconds+=received-before;
     if(bytes==-ETIMEDOUT || bytes==-EAGAIN) return 0;
     if(bytes==-EOVERFLOW) return -2;
+    if(!bytes) return 0;
     if(bytes<0) { fprintf(stderr,"Pluto RX: %s\n",strerror((int)-bytes)); return -1; }
     ptrdiff_t step=iio_buffer_step(s->buffer);
     char *pi=iio_buffer_first(s->buffer,s->i), *pq=iio_buffer_first(s->buffer,s->q);
@@ -180,15 +182,35 @@ int pluto_source_read(PlutoSource *s, PlutoIQ *iq, size_t n)
         (bytes/step-1)>(end-2-pi)/step || (bytes/step-1)>(end-2-pq)/step))) {
         fprintf(stderr,"Pluto: invalid RX buffer layout\n"); return -1;
     }
-    size_t count=(size_t)(bytes/step);
+    s->next_i=pi; s->next_q=pq; s->step=step;
+    s->remaining=(size_t)(bytes/step);
+    ++s->read_blocks;
+    return 1;
+}
+int pluto_source_read(PlutoSource *s, PlutoIQ *iq, size_t n)
+{
+    if(!n) return 0;
+    if(!s->remaining) {
+        int rc=refill(s,s->capacity ? s->capacity : n);
+        if(rc<=0) return rc;
+    }
+    double before=monotonic_seconds();
+    size_t count=n<s->remaining ? n : s->remaining;
+    const char *pi=s->next_i, *pq=s->next_q;
+    ptrdiff_t step=s->step;
     for(size_t k=0;k<count;++k) {
         int16_t vi,vq;
         if(s->native_format) { memcpy(&vi,pi+k*step,2); memcpy(&vq,pq+k*step,2); }
         else { vi=(int16_t)unpack_sample(pi+k*step,&s->format_i); vq=(int16_t)unpack_sample(pq+k*step,&s->format_q); }
         iq[k]=(PlutoIQ){vi*s->scale_i,vq*s->scale_q};
     }
-    ++s->read_blocks; s->read_samples+=count;
-    s->conversion_seconds+=monotonic_seconds()-received;
+    s->remaining-=count;
+    if(s->remaining) {
+        s->next_i+=count*step;
+        s->next_q+=count*step;
+    }
+    s->read_samples+=count;
+    s->conversion_seconds+=monotonic_seconds()-before;
     return (int)count;
 }
 void pluto_source_close(PlutoSource *s)

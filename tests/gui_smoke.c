@@ -3383,6 +3383,23 @@ static gboolean exercise_splatter_button(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+static gboolean exercise_pluto_buffer(gpointer data) {
+    App *a=data;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),SOURCE_PLUTO);
+    GtkWidget *grid=gtk_stack_get_child_by_name(GTK_STACK(a->hardware_stack),"pluto");
+    GtkComboBox *box=GTK_COMBO_BOX(gtk_grid_get_child_at(GTK_GRID(grid),1,1));
+    int configured=g_key_file_get_integer(a->config,"pluto","iio_buffer_samples",NULL);
+    g_assert_cmpint(atoi(gtk_combo_box_get_active_id(box)),==,configured ? configured : 65536);
+    g_assert_true(gtk_combo_box_set_active_id(box,"262144"));
+    g_assert_cmpint(g_key_file_get_integer(a->config,"pluto","iio_buffer_samples",NULL),==,262144);
+    char *pipeline=describe(a);
+    g_assert_nonnull(strstr(pipeline,"'--pluto-buffer-samples' '262144'"));
+    g_free(pipeline);
+    save_settings(a);
+    gtk_main_quit();
+    return G_SOURCE_REMOVE;
+}
+
 int main(int argc, char **argv) {
     if (argc>1 && !strcmp(argv[1],"--test-bonding")) {gtk_init(&argc,&argv);exercise_bonding();return 0;}
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=bonding")) return dvbt_bonding_main(argc-1,argv+1);
@@ -3407,7 +3424,8 @@ int main(int argc, char **argv) {
     gboolean preset_test=argc==3 && !strcmp(argv[1],"--test-presets");
     gboolean moon_test=argc==3 && !strcmp(argv[1],"--test-moon");
     gboolean network_test=argc==3 && !strcmp(argv[1],"--test-network-info");
-    if (amatv_test || detector_test || splatter_test || meter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
+    gboolean pluto_test=argc==3 && !strcmp(argv[1],"--test-pluto-buffer");
+    if (pluto_test || amatv_test || detector_test || splatter_test || meter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
     g_assert_cmpint(argc, ==, 2);
     App a = {.sr = 125000, .tune_fd = -1};
     a.config = g_key_file_new();
@@ -3415,7 +3433,7 @@ int main(int argc, char **argv) {
     a.directory = g_path_get_dirname(a.config_path);
     g_assert_true(g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL));
     signal(SIGPIPE, SIG_IGN);
-    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : meter_test ? exercise_wbfm_meter_height : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
+    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, pluto_test ? exercise_pluto_buffer : amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : meter_test ? exercise_wbfm_meter_height : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
     gui(&a,FALSE);
     g_assert_false(a.running);
     g_assert_cmpint(a.exit_code, ==, 0);

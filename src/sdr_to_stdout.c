@@ -132,6 +132,7 @@ int main(int argc, char **argv) {
     const char *ip = "192.168.0.118", *bind_ip = "0.0.0.0";
     double port = 50005;
     int control_stdin = 0, dab_lo=0, hackrf_amp=-1;
+    unsigned pluto_buffer_samples=65536;
     double dab_if=0;
     const char *b210_port="", *lo_port="TRX1", *dab_state_dir="";
     const char *clock_source = NULL;
@@ -143,7 +144,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--dab-lo-output")) {dab_lo=1;continue;}
         if (!strcmp(argv[i], "--control-stdin")) { control_stdin = 1; continue; }
         if (!strcmp(argv[i], "--help")) {
-            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|rsp2|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--hackrf-amp auto|off|on] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--clock-source internal|external] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
+            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|rsp2|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--hackrf-amp auto|off|on] [--pluto-buffer-samples N] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--clock-source internal|external] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
         }
         if (i + 1 == argc) { fprintf(stderr, "Missing option value\n"); return 2; }
         const char *key = argv[i++], *v = argv[i];
@@ -153,6 +154,13 @@ int main(int argc, char **argv) {
             else if (!strcmp(v,"off")) hackrf_amp=0;
             else if (!strcmp(v,"on")) hackrf_amp=1;
             else { fprintf(stderr,"Invalid HackRF amplifier mode: use auto, off or on\n"); return 2; }
+        }
+        else if (!strcmp(key,"--pluto-buffer-samples")) {
+            guint64 count;
+            if (!g_ascii_string_to_unsigned(v,10,1,1048576,&count,NULL)) {
+                fprintf(stderr,"Invalid Pluto IIO buffer size (1..1048576 samples)\n"); return 2;
+            }
+            pluto_buffer_samples=(unsigned)count;
         }
         else if (!strcmp(key,"--dab-state-dir")) dab_state_dir=v;
         else if (!strcmp(key,"--dab-if")) dab_if=number(v);
@@ -270,9 +278,10 @@ int main(int argc, char **argv) {
     if (pluto) {
         const char *uri = !strncmp(args,"uri=",4) ? args+4 : args;
         PlutoConfig config = {.pluto_uri=uri, .ref="internal", .rate=rate,
-            .bandwidth=fmin(rate,56000000), .frequency=freq, .gain=gain};
+            .iio_buffer_samples=pluto_buffer_samples, .bandwidth=fmin(rate,56000000), .frequency=freq, .gain=gain};
         pluto_rx = pluto_source_open(&config);
         if (!pluto_rx) goto done;
+        fprintf(stderr,"[SDR] Pluto IIO buffer: %u complex samples\n",pluto_buffer_samples);
         actual = config.rate; gain = config.gain;
         if (fabs(config.frequency-freq)>2) { fprintf(stderr,"Pluto RX frequency coerced\n"); goto done; }
     } else if (lime) {

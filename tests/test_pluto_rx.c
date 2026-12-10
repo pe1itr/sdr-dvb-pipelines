@@ -177,6 +177,21 @@ int main(void) {
     assert(pluto_source_read(s,iq,4)==1 && iq[0].i==-1 && iq[0].q==.5f);
     pluto_source_close(s); clean();
     c.channel=1; assert(!pluto_source_open(&c)); c.channel=0; c.ref="external"; assert(!pluto_source_open(&c)); clean();
+    c=config(); c.iio_buffer_samples=16;
+    s=pluto_source_open(&c); assert(s);
+    for(int k=0;k<16;++k) buffer.data[2*k]=(int16_t)(k+1);
+    refill_result=13*4;
+    for(int start=0;start<13;start+=4) {
+        int count=pluto_source_read(s,iq,4);
+        assert(capacity==16 && count==(start==12 ? 1 : 4));
+        for(int k=0;k<count;++k) assert(iq[k].i==(start+k+1)/32768.0f);
+        refill_result=-ETIMEDOUT;
+    }
+    assert(pluto_source_read(s,iq,4)==0);
+    refill_result=16*4; assert(pluto_source_read(s,iq,4)==4);
+    assert(!pluto_source_tune(s,&hz,&g));
+    refill_result=-ETIMEDOUT; assert(pluto_source_read(s,iq,4)==0);
+    pluto_source_close(s); clean();
     test_sample_formats();
     puts("Pluto RX tests passed");
 }

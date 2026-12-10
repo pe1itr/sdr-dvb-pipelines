@@ -792,6 +792,8 @@ static void build_iq_stages(App *a) {
             char *mode=setting(a,"hackrf","rf_amp");
             add(s,"--hackrf-amp"); add(s,mode); g_free(mode);
         }
+        if (a->source==SOURCE_PLUTO && g_key_file_has_key(a->config,section,"iio_buffer_samples",NULL))
+            add_number(s,"--pluto-buffer-samples",integer_setting(a,section,"iio_buffer_samples",1,1048576));
         if (a->standard==4 || wbfm_live_tuning(a)) {add(s,"--dab-state-dir");add(s,a->dab.directory);}
         if (a->window) add(s, "--control-stdin");
         add(s, "--format"); add(s, format);
@@ -4458,6 +4460,31 @@ static gboolean config_close(GtkWidget *widget, GdkEvent *event, gpointer data) 
     config_response(GTK_DIALOG(widget), GTK_RESPONSE_CLOSE, data); return TRUE;
 }
 
+static void pluto_buffer_changed(GtkComboBox *box, gpointer data) {
+    App *a=data;
+    const char *samples=gtk_combo_box_get_active_id(box);
+    if (a->running || !samples) return;
+    g_key_file_set_integer(a->config,"pluto","iio_buffer_samples",atoi(samples));
+    refresh_preview(a);
+}
+
+static void add_pluto_buffer_combo(GtkWidget *grid, App *a) {
+    GtkWidget *box=combo(grid,"IIO buffer (complex samples)",1,NULL,0,-1);
+    const char *sizes[]={"16384","32768","65536","131072","262144","524288","1048576"};
+    for (unsigned i=0;i<G_N_ELEMENTS(sizes);++i)
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(box),sizes[i],sizes[i]);
+
+    int samples=g_key_file_get_integer(a->config,"pluto","iio_buffer_samples",NULL);
+    char id[16];
+    g_snprintf(id,sizeof(id),"%d",samples>0 && samples<=1048576 ? samples : 65536);
+    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(box),id)) {
+        /* Preserve valid INI sizes outside the preset list. */
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(box),id,id);
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(box),id);
+    }
+    g_signal_connect(box,"changed",G_CALLBACK(pluto_buffer_changed),a);
+}
+
 static void b210_clock_changed(GtkComboBox *box, gpointer data) {
     App *a=data;
     const char *clock=gtk_combo_box_get_active_id(box);
@@ -5013,6 +5040,7 @@ static void create_config(App *a) {
                 a->hardware_entries[source][field] = entry;
                 g_signal_connect(entry, "changed", G_CALLBACK(hardware_entry_changed), a);
             }
+            if (source == SOURCE_PLUTO) add_pluto_buffer_combo(grid,a);
             if (source == 2) {
                 GtkWidget *label=gtk_label_new("Clock reference");
                 gtk_widget_set_halign(label,GTK_ALIGN_START);
