@@ -35,6 +35,7 @@ struct linrad_monitor : runnable {
     pipereader<int> lock, frame;
     pipereader<cf32> points;
     pipereader<tspacket> packets;
+    DecoderConstellation pending_points{};
     float rate;
     int fd=-1;
     double sent=0, measured=0, mer_measured=0, received=0;
@@ -106,16 +107,23 @@ struct linrad_monitor : runnable {
         }
         n=points.readable();
         bool publish=fd>=0 && now-sent>=.05;
+        // A DVB-S2 frame delivers its points in one burst, often between
+        // status ticks. Keep the latest burst until the display can take it.
+        if (fd>=0 && n && (satellite_status.satellite==2 || publish)) {
+            pending_points.magic=DECODER_MONITOR_MAGIC;
+            pending_points.type=DECODER_CONSTELLATION;
+            pending_points.count=std::min(n,size_t(DECODER_POINTS));
+            for (unsigned i=0;i<pending_points.count;++i) {
+                const auto &p=points.rd()[i*n/pending_points.count];
+                pending_points.iq[2*i]=p.re/cstln_amp;
+                pending_points.iq[2*i+1]=p.im/cstln_amp;
+            }
+        }
         if (publish) {
             send(fd,&satellite_status,sizeof(satellite_status),MSG_DONTWAIT|MSG_NOSIGNAL);
-            if (n) {
-                DecoderConstellation out={}; out.magic=DECODER_MONITOR_MAGIC;
-                out.type=DECODER_CONSTELLATION; out.count=std::min(n,size_t(DECODER_POINTS));
-                for (unsigned i=0;i<out.count;++i) {
-                    const auto &p=points.rd()[i*n/out.count];
-                    out.iq[2*i]=p.re/cstln_amp; out.iq[2*i+1]=p.im/cstln_amp;
-                }
-                send(fd,&out,sizeof(out),MSG_DONTWAIT|MSG_NOSIGNAL);
+            if (pending_points.count) {
+                send(fd,&pending_points,sizeof(pending_points),MSG_DONTWAIT|MSG_NOSIGNAL);
+                pending_points.count=0;
             }
             sent=now;
         }
