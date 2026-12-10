@@ -189,6 +189,8 @@ Bouwen op Linux
 
 Opties
   --install-deps     Installeer de vereiste pakketten met APT, controleer en bouw.
+  --profile PROFIEL  default, portable of native (optimaliseer op de doelmachine).
+  --lto              Activeer link-time-optimalisatie voor C/C++.
   --check            Controleer de bouwomgeving. Toont hulp bij ontbrekende pakketten.
   -j, --jobs N       Aantal gelijktijdige bouwtaken (standaard 1).
   --build-dir MAP    Bouwmap vanaf de projectmap (standaard build).
@@ -203,25 +205,29 @@ HELP
 }
 
 build_main() (
-    local check=0 install_deps=0 jobs=1 build_dir=build option errors=0 warnings=0 temp
+    local check=0 install_deps=0 jobs=1 build_dir= profile=${PROFILE:-default} lto=${LTO:-0} option errors=0 warnings=0 temp
     if (($# == 0)); then echo 'Hulp en voorbeelden: bash tools/build.sh --help'; fi
     while (($#)); do
         option=$1
         case $option in
+            --profile) (($# >= 2)) || return 2; profile=$2; shift 2 ;;
+            --lto) lto=1; shift ;;
             --check) check=1; shift ;;
             --install-deps) install_deps=1; shift ;;
             -j|--jobs|--build-dir)
                 (($#>=2)) || { echo "Missing value for $option" >&2; return 2; }
-                if [[ $option == --build-dir ]]; then build_dir=$2; else jobs=$2; fi
+                if [[ $option == --build-dir ]]; then [[ -n $2 ]] || return 2; build_dir=$2; else jobs=$2; fi
                 shift 2 ;;
             -j[0-9]*) jobs=${option#-j}; shift ;;
             --jobs=*) jobs=${option#*=}; shift ;;
-            --build-dir=*) build_dir=${option#*=}; shift ;;
+            --build-dir=*) build_dir=${option#*=}; [[ -n $build_dir ]] || return 2; shift ;;
             -h|--help) build_usage; return 0 ;;
             *) echo "Unknown option: $option" >&2; build_usage >&2; return 2 ;;
         esac
     done
-    [[ $jobs =~ ^[1-9][0-9]*$ && -n $build_dir ]] || {
+    case $profile in default|portable|native) ;; *) echo "Invalid build profile: $profile" >&2; return 2 ;; esac
+    [[ $lto == 0 || $lto == 1 ]] || { echo "LTO must be 0 or 1" >&2; return 2; }
+    [[ $jobs =~ ^[1-9][0-9]*$ ]] || {
         echo 'Jobs must be a positive integer; build directory must not be empty.' >&2; return 2;
     }
     [[ $(uname -s) == Linux ]] || { echo 'ERROR: this build requires Linux (ALSA and hidraw).' >&2; return 1; }
@@ -401,8 +407,16 @@ LIBRARIES
         echo 'After fixing the errors, rerun your build command.'
         return 1
     fi
-    ((check==0)) || return 0
-    make -C "$PROJECT_ROOT" "-j$jobs" all "BUILD_DIR=$build_dir" \
+    local -a config_args=("PROFILE=$profile" "LTO=$lto")
+    if [[ -n $build_dir ]]; then config_args+=("BUILD_DIR=$build_dir"); fi
+    if ((check)); then
+        if [[ $profile != default || $lto != 0 ]]; then
+            make -C "$PROJECT_ROOT" build-config "${config_args[@]}" "CC=$cc_text" "CXX=$cxx_text" \
+                "CPPFLAGS=$cpp_text" "CFLAGS=$c_text" "CXXFLAGS=$cxxflags_text" "LDFLAGS=$ld_text" || return
+        fi
+        return 0
+    fi
+    make -C "$PROJECT_ROOT" "-j$jobs" all "${config_args[@]}" \
         "CC=$cc_text" "CXX=$cxx_text" "CPPFLAGS=$cpp_text" "CFLAGS=$c_text" \
         "CXXFLAGS=$cxxflags_text" "LDFLAGS=$ld_text" "LDLIBS=$libs_text"
 )

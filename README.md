@@ -916,6 +916,8 @@ All decoder sources and Rust dependencies are included. No neighbouring
 repositories or separately installed LeanDVB executable are needed for the
 built-in decoders.
 
+Linux supports portable and host-tuned builds. Run `bash tools/build.sh --profile native -j 4` on the target machine or use `--profile portable` for distribution within the same architecture. Add `--lto` to test C/C++ link-time optimization. Build directories, receiver configuration, measured timings and Intel video tests are described in [Linux build profiles](docs/linux-build-profiles.md).
+
 From the repository root, run `bash tools/build.sh --help` for options and
 first-install examples. To check, build and start the application:
 

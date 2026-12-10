@@ -1,12 +1,7 @@
-CC ?= cc
-CXXFLAGS ?= -O3 -Wall -Wextra -std=gnu++17
-CFLAGS ?= -O2 -Wall -Wextra -std=c11
-CPPFLAGS ?=
-LDFLAGS ?=
-LDLIBS ?=
 .DEFAULT_GOAL := all
+include tools/build-profile.mk
+all: build-config
 
-BUILD_DIR := build
 GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0)
 GTK_LIBS := $(shell pkg-config --libs gtk+-3.0) -lutil
 GTK_CFLAGS += $(shell pkg-config --cflags libvlc)
@@ -16,8 +11,6 @@ USB_LIBS := $(shell pkg-config --libs alsa samplerate)
 GTK_CFLAGS += $(USB_CFLAGS)
 GTK_LIBS += $(USB_LIBS)
 GLIB_CFLAGS := $(shell pkg-config --cflags glib-2.0)
-FILTER_CFLAGS := $(shell pkg-config --cflags fftw3f)
-FILTER_LIBS := $(shell pkg-config --libs fftw3f)
 
 # Native Pluto RX uses the libiio 0.x API, matching the ATV receiver.
 HAVE_LIBIIO := $(shell pkg-config --atleast-version=0.23 --max-version=0.99 libiio && echo 1)
@@ -61,8 +54,8 @@ $(BUILD_DIR)/leansdr/ldpc_pool.o: src/ldpc_pool.cc src/ldpc_pool.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -pthread -c $< -o $@
 LDPC_DIR := third_party/ldpc
 # Restrict host detection to instruction sets used by the DVB-S2 helper.
-LDPC_NATIVE ?= 1
-LDPC_ARCH := $(firstword $(subst -, ,$(shell $(CXX) -dumpmachine)))
+LDPC_NATIVE ?= $(if $(filter portable,$(PROFILE)),0,1)
+LDPC_ARCH := $(TARGET_ARCH)
 LDPC_HOST_FLAGS :=
 ifeq ($(LDPC_NATIVE),1)
 ifeq ($(LDPC_ARCH),x86_64)
@@ -191,8 +184,6 @@ dist:
 
 all: $(BUILD_DIR)/linrad_dvb $(BUILD_DIR)/linrad_udp_to_stdout $(BUILD_DIR)/sdr_to_stdout $(BUILD_DIR)/iq_file_to_stdout
 
-$(BUILD_DIR):
-	mkdir -p $@
 
 $(BUILD_DIR)/linrad_dvb: src/linrad_dvb.c $(BUILD_DIR)/dab_worker $(GUI_SOURCES) $(GUI_HEADERS) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) src/iq_file.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/gui_theme.h src/iq_view.h src/iq_monitor.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DVBT_CFLAGS) $(SCATTER_CFLAGS) $(GTK_CFLAGS) $(JSON_CFLAGS) $< $(GUI_SOURCES) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) $(SCATTER_LIBS) -o $@ $(LDFLAGS) $(GTK_LIBS) $(JSON_LIBS) $(FILTER_LIBS) -pthread -lm -ldl -lstdc++ $(LDLIBS)
@@ -215,7 +206,7 @@ package: all
 	cp $(DVBT2_DIR)/LICENSE $(BUILD_DIR)/dvbt2-LICENSE.txt
 	cp $(SCATTER_DIR)/LICENSE $(BUILD_DIR)/tsscatterfix-LICENSE.txt
 	cp components/bonding/LICENSE $(BUILD_DIR)/bonding-LICENSE.txt
-	@echo "Start: ./build/linrad_dvb (config: linrad-dvb.ini)"
+	@echo "Start: $(BUILD_DIR)/linrad_dvb (config: linrad-dvb.ini)"
 
 $(BUILD_DIR)/gui_smoke: tests/gui_smoke.c tests/sdr_status_endpoint_test.h src/linrad_dvb.c $(GUI_SOURCES) $(GUI_HEADERS) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) src/iq_file.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/gui_theme.h src/iq_view.h src/iq_monitor.h src/tune_control.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DVBT_CFLAGS) $(SCATTER_CFLAGS) $(GTK_CFLAGS) $(JSON_CFLAGS) $< $(GUI_SOURCES) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) $(SCATTER_LIBS) -o $@ $(LDFLAGS) $(GTK_LIBS) $(JSON_LIBS) $(FILTER_LIBS) -pthread -lm -ldl -lstdc++ $(LDLIBS)

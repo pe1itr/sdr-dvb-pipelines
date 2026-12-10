@@ -42,7 +42,7 @@ test-dvbt2: $(BUILD_DIR)/linrad_dvb $(BUILD_DIR)/dvbt2_fixture $(BUILD_DIR)/test
 	./$(BUILD_DIR)/test_dvbt2_ldpc
 	./$(BUILD_DIR)/test_dvbt2_gpu_fallback
 	./$(BUILD_DIR)/test_dvbt2_ldpc_generic
-	python3 tests/test_dvbt2_clock_correct.py
+	python3 tests/test_dvbt2_clock_correct.py "$(BUILD_DIR)"
 	./$(BUILD_DIR)/test_dvbt2_stage_prof
 	./$(BUILD_DIR)/test_dvbt2_pipeline
 	./$(BUILD_DIR)/test_dvbt2_gap_clock

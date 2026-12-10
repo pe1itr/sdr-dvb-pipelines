@@ -104,7 +104,11 @@ inline void setThreadPriority(ThreadPriority p) {
     // big.LITTLE: the sample path and the decoders on the big cores (the shared pool has one worker per big core then, threadpool.cpp);
     // background work stays free to use any core (the DVB-T2 LDPC runs there and needs every core it can get)
     const CoreSets& cs = coreSets();
-    if (cs.hetero && p != ThreadPriority::Background && CPU_COUNT(&cs.big) > 0) (void)sched_setaffinity(0, sizeof cs.big, &cs.big);
+    cpu_set_t allowed;
+    if (cs.hetero && p != ThreadPriority::Background && sched_getaffinity(0, sizeof allowed, &allowed) == 0) {
+        CPU_AND(&allowed, &allowed, &cs.big);
+        if (CPU_COUNT(&allowed)) (void)sched_setaffinity(0, sizeof allowed, &allowed);
+    }
 #else
     (void)p;
 #endif

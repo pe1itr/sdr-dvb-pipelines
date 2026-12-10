@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <exception>
+#if defined(__linux__)
+#include <fstream>
+#include <set>
+#endif
 #ifndef _WIN32
 #include <pthread.h>
 #endif
@@ -59,14 +63,38 @@ void ThreadPool::enqueue(std::function<void()> job) {
 }
 
 namespace {
+#if defined(__linux__)
+int availableCores(bool decode) {
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof allowed, &allowed) != 0)
+        return std::max(1u, std::thread::hardware_concurrency());
+    if (decode && coreSets().hetero) {
+        cpu_set_t big;
+        CPU_AND(&big, &allowed, &coreSets().big);
+        if (CPU_COUNT(&big)) allowed = big;
+    }
+    // A sibling list identifies one physical core across packages and dies.
+    std::set<std::string> cores;
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, &allowed)) continue;
+        std::ifstream topology("/sys/devices/system/cpu/cpu" + std::to_string(cpu)
+                               + "/topology/thread_siblings_list");
+        std::string siblings;
+        if (!(topology >> siblings)) return CPU_COUNT(&allowed);
+        cores.insert(siblings);
+    }
+    return static_cast<int>(cores.size());
+}
+#endif
+
 int autoWorkers(bool decode) {
     const int c = configuredThreads();
     if (c >= 0) return c;
-    int hw = (int)std::thread::hardware_concurrency();
 #if defined(__linux__)
-    if (decode && coreSets().hetero) hw = CPU_COUNT(&coreSets().big);   // the decode workers are held to the big cores (platform.h): no more of them than those
+    return std::clamp(availableCores(decode) - 1, 0, 8);
+#else
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 1, 1, 8);
 #endif
-    return std::max(1, std::min(8, hw - 1));
 }
 } // namespace
 

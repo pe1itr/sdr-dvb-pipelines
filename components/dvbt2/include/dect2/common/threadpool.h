@@ -1,6 +1,6 @@
 // The shared worker pool and the thread helpers of the receivers (see docs/threading.md).
 //
-//   ThreadPool::shared()   one pool for the whole process, created on first use, N = hardware_concurrency - 1 (1..8) workers, named "onair-wN"
+//   ThreadPool::shared()   one pool for the whole process, created on first use, on Linux up to eight helpers on available physical cores, reserving one for the caller, named "onair-wN"
 //   parallelFor(n, fn)     runs fn(0..n-1) on the pool; the calling thread helps and returns when all n are done (safe from inside a pool task)
 //   submit(fn) -> future   runs fn on a worker
 //

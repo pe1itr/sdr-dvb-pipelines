@@ -211,6 +211,15 @@ class BuildHelperTests(unittest.TestCase):
         self.assertIn('-DNAME=two words', self.fixture.commands('ccache')[0]['args'])
         self.assertIn('-Iinclude with spaces', self.fixture.commands('ccache')[1]['args'])
 
+    def test_native_lto_check_probes_the_selected_make_profile(self):
+        result = self.fixture.run('--check', '--profile', 'native', '--lto')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.fixture.commands('make')[0]['args']
+        for expected in ('build-config', 'PROFILE=native', 'LTO=1'):
+            self.assertIn(expected, args)
+        self.assertNotIn('all', args)
+        self.assertFalse(any(arg.startswith('BUILD_DIR=') for arg in args))
+
     def test_flag_parser_never_evaluates_substitutions(self):
         marker = Path(self.temp.name) / 'should-not-exist'
         self.fixture.env['CFLAGS'] = "-DVALUE='$(touch " + str(marker) + ")'"
@@ -219,7 +228,7 @@ class BuildHelperTests(unittest.TestCase):
         self.assertFalse(marker.exists())
 
     def test_invalid_options_and_unterminated_quotes_do_not_build(self):
-        for args in (('-j', '0'), ('-j', '-1'), ('-j', 'abc'), ('--build-dir', ''), ('--unknown',), ('-j',), ('--check', '--install-deps')):
+        for args in (('-j', '0'), ('-j', '-1'), ('-j', 'abc'), ('--build-dir', ''), ('--unknown',), ('--profile', 'invalid'), ('-j',), ('--check', '--install-deps')):
             result = self.fixture.run(*args)
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.fixture.env['CC'] = "'unterminated"
