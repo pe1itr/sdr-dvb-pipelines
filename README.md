@@ -779,6 +779,7 @@ Send an HTTP `PUT` with an empty body to one of these paths.
 | `/control/network-info/on`, `/control/network-info/off` | Show or hide the endpoint addresses on the desktop and active HDMI output. Read `network_info_visible` in `/status`. |
 | `/control/osd/left`, `/control/osd/right`, `/control/osd/off` | Show or hide the HDMI information panel. Read `hdmi_osd` in `/status`. |
 | `/control/start`, `/control/stop` | Start or stop reception using the current settings. |
+| `/control/record/start`, `/control/record/stop` | Start or finish a full-band IQ recording during live reception. Poll `/status` for `iq_recording` and `iq_record_pending`. |
 | `/control/frequency/144600000` | Tune the requested RF frequency in whole Hz. In DAB mode you can also use a Band III channel, e.g. `/control/frequency/5A`. Supports live tuning on inputs that support it in the GUI. |
 | `/control/program/101` | During DVB reception with the embedded player, watch a program using its service ID. Read `programs` (ID, name and provider) and `selected_program` from `/status`. |
 | `/control/fmatv/framestack/on`, `/control/fmatv/framestack/off` | Toggle six-field stacking above 10 MS/s. Read `fmatv_framestack_enabled` in `/status`. |

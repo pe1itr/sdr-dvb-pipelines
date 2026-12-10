@@ -1181,6 +1181,12 @@ static void log_text(App *a, const char *text) {
 static void record_toggled(GtkToggleButton *button, gpointer data);
 static void power_refresh(App *a);
 
+static gboolean record_available(const App *a) {
+    return a->running && !a->stopping && a->tune_fd >= 0 &&
+        a->source != SOURCE_FILE && !hardware_ts_source(a) &&
+        (a->source != SOURCE_AFEDRI || a->afedri_receiving);
+}
+
 static void record_refresh(App *a) {
     if (!a->record_button) return;
     g_signal_handlers_block_by_func(a->record_button, record_toggled, a);
@@ -1189,19 +1195,15 @@ static void record_refresh(App *a) {
     gtk_button_set_label(GTK_BUTTON(a->record_button), a->record_pending ? "IQ · waiting…" :
         a->recording ? "● Stop IQ" : "● Record IQ");
     gtk_widget_set_sensitive(a->record_button,
-        a->source != SOURCE_FILE && (a->source != SOURCE_AFEDRI || a->afedri_receiving) && a->running && !a->stopping && !a->record_pending && a->tune_fd >= 0);
+        record_available(a) && !a->record_pending);
     gtk_widget_set_tooltip_text(a->record_button, a->source == SOURCE_FILE ?
         "IQ recording is unavailable during file playback." : !a->running ?
         "Start SDR to record full-band s16 IQ." : "Toggle full-band s16 IQ recording in the configuration directory.");
 }
 
-static void record_toggled(GtkToggleButton *button, gpointer data) {
-    App *a = data;
-    if (a->source == SOURCE_FILE || !a->running || a->stopping || a->record_pending || a->tune_fd < 0) {
-        record_refresh(a); return;
-    }
+static gboolean request_recording(App *a, gboolean start) {
     char *command;
-    if (gtk_toggle_button_get_active(button)) {
+    if (start) {
         const char *section = sources[a->source];
         double frequency = g_key_file_get_double(a->config, section, "frequency", NULL);
         if (hardware_source(a)) frequency += g_key_file_get_double(a->config, section, "lo_offset", NULL);
@@ -1216,6 +1218,15 @@ static void record_toggled(GtkToggleButton *button, gpointer data) {
     if (sent == (ssize_t)strlen(command)) a->record_pending = TRUE;
     else status(a, "Cannot send IQ recording command; try again.");
     g_free(command); record_refresh(a);
+    return a->record_pending;
+}
+
+static void record_toggled(GtkToggleButton *button, gpointer data) {
+    App *a = data;
+    if (record_available(a) && !a->record_pending)
+        request_recording(a, gtk_toggle_button_get_active(button));
+    else
+        record_refresh(a);
 }
 
 static void filter_apply(App *a, int width, gboolean enabled);
@@ -6909,6 +6920,22 @@ static const char *network_control(gpointer data,const char *command,const char 
     if (!a->presets || !g_key_file_get_boolean(a->config,"status","control",NULL))
         return control_failure(error,"403 Forbidden","Enable remote control in Output > Status endpoint");
     if (a->closing) return control_failure(error,conflict,"Receiver is closing");
+    if (g_str_has_prefix(command,"record/")) {
+        const char *action=command+strlen("record/");
+        gboolean start=!strcmp(action,"start");
+        if (!start && strcmp(action,"stop"))
+            return control_failure(error,bad,"Expected start or stop");
+        if (a->record_pending) {
+            if (start != a->recording) return "202 Accepted";
+            return control_failure(error,conflict,"Wait for the pending IQ recording command");
+        }
+        if (start == a->recording) return "200 OK";
+        if (!record_available(a))
+            return control_failure(error,conflict,"IQ recording requires an active live IQ source");
+        if (!request_recording(a,start))
+            return control_failure(error,"500 Internal Server Error","Cannot send IQ recording command");
+        return "202 Accepted";
+    }
     if (g_str_has_prefix(command,"monitor/squelch/")) {
         const char *action=command+strlen("monitor/squelch/");
         if (strcmp(action,"on") && strcmp(action,"off"))
@@ -7278,6 +7305,8 @@ static char *network_status(gpointer data) {
         }
     } else STR(root,"configured_fec",a->standard>=3 || hardware_ts_source(a) ? "auto" : fecs[a->fec]);
     if (a->standard==2 && !hardware_ts_source(a)) STR(root,"configured_gi",guards[a->gi]);
+    BOOL(root,"iq_recording",a->recording);
+    BOOL(root,"iq_record_pending",a->record_pending);
     BOOL(root,"control_enabled",a->presets && g_key_file_get_boolean(a->config,"status","control",NULL));
     NUM(root,"hdmi_monitor",a->video_view.hdmi_monitor);
     STR(root,"hdmi_state",video_view_hdmi_state(&a->video_view));

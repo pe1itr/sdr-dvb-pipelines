@@ -213,14 +213,14 @@ class ReceiverControlTests(unittest.TestCase):
                 self.process = subprocess.Popen([ROOT / 'build/linrad_dvb', '-c', config],
                                                 env=env, stdout=log, stderr=log)
                 try:
-                    self.exercise_controls(log)
+                    self.exercise_controls(log, config.parent, int(cfg["linrad"]["port"]))
                 finally:
                     self.stop()
             finally:
                 daemon.terminate()
                 daemon.wait(timeout=5)
 
-    def exercise_controls(self, log):
+    def exercise_controls(self, log, directory, iq_port):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
@@ -337,8 +337,30 @@ class ReceiverControlTests(unittest.TestCase):
         put('preset/10', 404)
         put('preset/11', 400)
         put('preset/1', 404)
+        put('record/start', 409)
+        put('record/stop')
+        put('record/toggle', 400)
         put('start')
         self.assertTrue(self.get()[1]['running'])
+        payload = bytes(range(128))
+        for action in ('start', 'stop'):
+            put('record/' + action, 202)
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                state = self.get()[1]
+                if not state['iq_record_pending']:
+                    break
+                time.sleep(.025)
+            self.assertFalse(state['iq_record_pending'])
+            self.assertEqual(state['iq_recording'], action == 'start')
+            self.assertTrue(state['running'])
+            put('record/' + action)
+            if action == 'start':
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                    sender.sendto(bytes(24) + payload, ('127.0.0.1', iq_port))
+        iq, = directory.glob('linrad-dvb-*.iq')
+        self.assertEqual(iq.read_bytes(), payload)
+        self.assertEqual(json.loads(Path(str(iq) + '.json').read_text())['sample_rate_hz'], 12000000)
         for action in ('on', 'on', 'off', 'off'):
             put('tsscatterfix/' + action)
             self.assertEqual(self.get()[1]['tsscatterfix_enabled'], action == 'on')

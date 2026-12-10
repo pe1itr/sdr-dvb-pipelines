@@ -224,6 +224,24 @@
         }
       }
     },
+    "/control/record/{action}": {
+      "put": {
+        "tags": ["Receiver control"],
+        "summary": "Start or stop full-band IQ recording",
+        "description": "Use start during live IQ reception to save the samples and .iq.json metadata in the receiver configuration directory. Use stop to finish the recording while reception continues. Poll GET /status for iq_recording and iq_record_pending.",
+        "parameters": [
+          {"name": "action", "in": "path", "required": true, "example": "start", "description": "Recording action.", "schema": {"type": "string", "enum": ["start", "stop"]}}
+        ],
+        "responses": {
+          "200": {"description": "Recording is already in the requested state."},
+          "202": {"description": "The requested recording transition is pending."},
+          "400": {"$ref": "#/components/responses/400"},
+          "403": {"$ref": "#/components/responses/403"},
+          "409": {"description": "The source cannot record or the opposite command is pending."},
+          "500": {"description": "Could not send the recording command to the worker."}
+        }
+      }
+    },
     "/control/frequency/{value}": {
       "put": {
         "tags": [
@@ -769,6 +787,8 @@
           "message": {
             "type": "string"
           },
+          "iq_recording": {"type": "boolean", "description": "The worker has confirmed an active IQ recording."},
+          "iq_record_pending": {"type": "boolean", "description": "A recording command awaits worker confirmation."},
           "control_enabled": {
             "type": "boolean"
           },
