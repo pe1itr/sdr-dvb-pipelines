@@ -1259,6 +1259,11 @@ namespace leansdr {
     typedef viterbi_dec<TS,64, TUS,128, TCS,256, TBM, TPM, path_78> dvb_dec_78;
 
 #ifdef LEANSDR_DVBS_SSE2
+    typedef int32_t i32x4 __attribute__((vector_size(16)));
+    typedef int32_t i32x8 __attribute__((vector_size(32)));
+    typedef uint8_t u8x16 __attribute__((vector_size(16)));
+    typedef uint8_t u8x32 __attribute__((vector_size(32)));
+
     struct half_rate_simd : dvb_dec_12 {
       int32_t label[2][64];
       explicit half_rate_simd(trellis_12 *t) : dvb_dec_12(t) {
@@ -1269,9 +1274,9 @@ namespace leansdr {
           }
       }
 
-      template<int Width>
+      template<class lanes>
       __attribute__((always_inline)) inline TUS update_simd(TCS symbol, TBM cost, TPM *quality) {
-        typedef int32_t lanes __attribute__((vector_size(Width)));
+        constexpr int Width=sizeof(lanes);
         constexpr int count=Width/sizeof(int32_t);
         auto &in=*states;
         auto &out=*newstates;
@@ -1318,7 +1323,7 @@ namespace leansdr {
       using half_rate_simd::half_rate_simd;
       __attribute__((target("sse2")))
       TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
-        return update_simd<16>(symbol,cost,quality);
+        return update_simd<i32x4>(symbol,cost,quality);
       }
     };
 
@@ -1326,7 +1331,7 @@ namespace leansdr {
       using half_rate_simd::half_rate_simd;
       __attribute__((target("avx2")))
       TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
-        return update_simd<32>(symbol,cost,quality);
+        return update_simd<i32x8>(symbol,cost,quality);
       }
     };
 
@@ -1349,10 +1354,10 @@ namespace leansdr {
           }
       }
 
-      template<int Width>
+      template<class bytes>
       __attribute__((always_inline)) inline
       TUS update_simd(TCS symbol, TBM cost, TPM *quality) {
-        typedef uint8_t bytes __attribute__((vector_size(Width)));
+        constexpr int Width=sizeof(bytes);
         constexpr int vectors = (Predecessors + Width - 1) / Width;
         auto &inputs=*this->states;
         auto &outputs=*this->newstates;
@@ -1410,7 +1415,7 @@ namespace leansdr {
       using Base::Base;
       __attribute__((target("sse2")))
       TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
-        return this->template update_simd<16>(symbol,cost,quality);
+        return this->template update_simd<u8x16>(symbol,cost,quality);
       }
     };
 
@@ -1420,7 +1425,7 @@ namespace leansdr {
       using Base::Base;
       __attribute__((target("avx2")))
       TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
-        return this->template update_simd<32>(symbol,cost,quality);
+        return this->template update_simd<u8x32>(symbol,cost,quality);
       }
     };
 #endif
