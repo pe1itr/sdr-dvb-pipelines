@@ -53,13 +53,33 @@ static void check(rbdvbt_fec_t fec, int errors) {
             size_t count=split ? 1512*(1+chunk%3) : n/2;
             if (count>n/2-position) count=n/2-position;
             uint8_t *decoded=NULL; size_t decoded_size=0;
-            assert(!live_viterbi_stream_decode_bytes(fec,dibits+position,count,position!=0,
+            assert(!live_viterbi_stream_decode_bytes(fec,dibits+position,count,position/1512,position!=0,
                 &decoded,&decoded_size,NULL,NULL,NULL));
             assert(total+decoded_size<=sizeof(output));
             memcpy(output+total,decoded,decoded_size); total+=decoded_size; position+=count;
         }
         assert(total==BYTES-viterbi_traceback_bytes(fec));
         assert(!memcmp(output,input,total));
+    }
+    /* Join an independently encoded stream at each OFDM symbol phase.
+     * Starting a new trellis in the middle leaves its initial state unknown. */
+    for (unsigned phase=1;phase<4;++phase) {
+        size_t start=(size_t)phase*1512, total=0;
+        size_t start_bit=(uint64_t)start*2*(BYTES*8u)/n;
+        size_t first_byte=(start_bit+7)/8;
+        live_viterbi_stream_reset();
+        for (size_t pos=start;pos<n/2;) {
+            size_t count=n/2-pos;
+            if (count>1512) count=1512;
+            uint8_t *decoded=NULL; size_t decoded_size=0;
+            assert(!live_viterbi_stream_decode_bytes(fec,dibits+pos,count,pos/1512,pos!=start,
+                &decoded,&decoded_size,NULL,NULL,NULL));
+            assert(total+decoded_size<=sizeof(output));
+            memcpy(output+total,decoded,decoded_size);
+            total+=decoded_size; pos+=count;
+        }
+        assert(total==BYTES-first_byte-viterbi_traceback_bytes(fec));
+        assert(!memcmp(output+16,input+first_byte+16,total-16));
     }
     free(dibits);
 }
@@ -129,7 +149,7 @@ static void check_soft_stream(rbdvbt_fec_t fec) {
             viterbi_use_simd=simd;live_viterbi_stream_reset();size_t total=0;
             for (unsigned offset=0;offset<N;offset+=1512) {
                 uint8_t *bytes;size_t count;
-                assert(!live_viterbi_stream_decode_bytes(fec,input+offset,1512,offset!=0,
+                assert(!live_viterbi_stream_decode_bytes(fec,input+offset,1512,offset/1512,offset!=0,
                     &bytes,&count,NULL,NULL,NULL));
                 assert(total+count<=sizeof(expected));
                 if (!simd) memcpy(expected+total,bytes,count);

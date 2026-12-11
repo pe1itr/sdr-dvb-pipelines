@@ -4926,6 +4926,7 @@ typedef struct {
     uint64_t steps;
     uint8_t out_byte;
     uint32_t out_bits;
+    size_t first_byte_step;
 } live_viterbi_stream_state_t;
 
 static live_viterbi_stream_state_t live_viterbi_stream;
@@ -5919,7 +5920,7 @@ static int live_viterbi_stream_reserve_output(size_t byte_count)
     return 0;
 }
 
-static int live_viterbi_stream_prepare(rbdvbt_fec_t fec)
+static int live_viterbi_stream_prepare(rbdvbt_fec_t fec, uint32_t model_symbol)
 {
     size_t traceback_bits = (size_t)viterbi_traceback_bytes(fec) * 8u;
     size_t history_len = traceback_bits + 8u;
@@ -5943,6 +5944,12 @@ static int live_viterbi_stream_prepare(rbdvbt_fec_t fec)
     }
     live_viterbi_stream.old_metrics = live_viterbi_stream.metrics_a;
     live_viterbi_stream.new_metrics = live_viterbi_stream.metrics_b;
+    /* QPSK 2K carries 2268 decoded bits per symbol at 3/4 and 2646 at
+     * 7/8. The scattered-pilot phase gives the symbol index modulo four,
+     * enough to locate the first complete outer-code byte after a restart. */
+    size_t symbol_bits = dvbt_depuncture_pair_count(fec, RBDVBT_DVBT_2K_DATA_CELLS);
+    size_t partial_bits = ((model_symbol & 3u) * symbol_bits) % 8u;
+    live_viterbi_stream.first_byte_step = traceback_bits + 8u + (8u - partial_bits) % 8u;
     live_viterbi_stream.fec = fec;
     live_viterbi_stream.steps = 0u;
     live_viterbi_stream.out_byte = 0u;
@@ -5978,6 +5985,7 @@ static int live_viterbi_stream_emit_bit(uint8_t bit,
 static int live_viterbi_stream_decode_bytes(rbdvbt_fec_t fec,
                                             const qpsk_dibit_t *dibits,
                                             size_t dibit_count,
+                                            uint32_t model_symbol,
                                             int continuous,
                                             uint8_t **out_bytes,
                                             size_t *out_byte_count,
@@ -6007,7 +6015,7 @@ static int live_viterbi_stream_decode_bytes(rbdvbt_fec_t fec,
     }
 
     if (!continuous || !live_viterbi_stream.valid || live_viterbi_stream.fec != fec) {
-        if (live_viterbi_stream_prepare(fec) != 0) {
+        if (live_viterbi_stream_prepare(fec, model_symbol) != 0) {
             fprintf(stderr, "failed to initialize live Viterbi stream\n");
             goto done;
         }
@@ -6050,7 +6058,6 @@ static int live_viterbi_stream_decode_bytes(rbdvbt_fec_t fec,
         int best_state = 0;
         uint8_t *history_row = &live_viterbi_stream.history[(live_viterbi_stream.steps % live_viterbi_stream.history_len) * 8u];
         int sample_acs_timing = detail != NULL && ((t & 4095u) == 0u);
-        int sample_trace_timing = detail != NULL && ((t & 4095u) == 7u);
         double acs_t0 = sample_acs_timing ? monotonic_seconds() : 0.0;
 
 #ifdef RBDVBT_HAVE_VITERBI_AVX2
@@ -6107,11 +6114,13 @@ static int live_viterbi_stream_decode_bytes(rbdvbt_fec_t fec,
         best_metric += step_best;
         live_viterbi_stream.steps++;
 
-        if (live_viterbi_stream.steps >= traceback_bits + 8u &&
-            (((live_viterbi_stream.steps - traceback_bits) & 7u) == 0u)) {
+        if (live_viterbi_stream.steps >= live_viterbi_stream.first_byte_step &&
+            ((live_viterbi_stream.steps - live_viterbi_stream.first_byte_step) & 7u) == 0u) {
             uint8_t state = (uint8_t)best_state;
             uint8_t emit_bits[8];
             uint32_t emit_count = 0;
+            int sample_trace_timing = detail != NULL &&
+                ((live_viterbi_stream.steps - live_viterbi_stream.first_byte_step) & 4095u) == 0u;
             double tb_t0 = sample_trace_timing ? monotonic_seconds() : 0.0;
 
             for (size_t k = 0; k < traceback_bits + 7u; ++k) {
@@ -6645,6 +6654,7 @@ done:
 }
 
 static int write_viterbi_output(rbdvbt_fec_t fec,
+                                uint32_t model_symbol,
                                 const qpsk_dibit_t *dibits,
                                 size_t dibit_count,
                                 uint64_t seq_start,
@@ -6685,6 +6695,7 @@ static int write_viterbi_output(rbdvbt_fec_t fec,
 		            if (live_viterbi_stream_decode_bytes(fec,
 	                                                 dibits,
 	                                                 dibit_count,
+                                                     model_symbol,
 	                                                 continuous,
 	                                                 &bytes,
 	                                                 &byte_count,
@@ -6956,6 +6967,7 @@ int rbdvbt_run_viterbi_benchmark(uint32_t target_pairs)
     if (live_viterbi_stream_decode_bytes(RBDVBT_FEC_2_3,
                                          dibits,
                                          dibit_count,
+                                         0u,
                                          0,
                                          &bytes,
                                          &byte_count,
@@ -6978,6 +6990,7 @@ int rbdvbt_run_viterbi_benchmark(uint32_t target_pairs)
     if (live_viterbi_stream_decode_bytes(RBDVBT_FEC_2_3,
                                          dibits,
                                          dibit_count,
+                                         0u,
                                          0,
                                          &bytes,
                                          &byte_count,
@@ -7197,6 +7210,7 @@ static void *live_decode_worker_main(void *arg)
 
                 live_decode_status_snapshot(&job->status);
 	                if (write_viterbi_output(job->fec,
+                                         chunk_model_symbol,
                                          viterbi_dibits,
                                          viterbi_dibit_count,
                                          job->seq_start + symbol_offset,
@@ -7594,6 +7608,7 @@ static int live_soft_dibit_fifo_process(rbdvbt_fec_t fec,
                 window_rc = -1;
             } else {
                 window_rc = write_viterbi_output(fec,
+                                                 live_soft_dibit_fifo.model_symbol_start,
                                                  viterbi_dibits,
                                                  viterbi_dibit_count,
                                                  window_seq,
@@ -8941,6 +8956,7 @@ static int write_dvbt2k_qpsk_constellation(const rbdvbt_config_t *cfg,
                                                      &viterbi_dibits,
                                                      &viterbi_dibit_count) != 0 ||
                 write_viterbi_output(cfg->fec,
+                                     skip_symbols + (uint32_t)best_symbol_phase,
                                      viterbi_dibits,
                                      viterbi_dibit_count,
                                      frame_symbol_seq_start,
