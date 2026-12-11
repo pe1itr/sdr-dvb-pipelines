@@ -2013,6 +2013,7 @@ typedef struct {
 } live_frontend_cursor_t;
 
 static live_frontend_cursor_t live_frontend_cursor;
+static unsigned live_weak_timing_skips_left;
 static uint64_t live_soft_next_symbol_seq;
 static const char *live_frontend_sync_mode = "init";
 
@@ -2533,6 +2534,39 @@ static double cp_score_at(const complexf_t *samples,
     }
 
     return sqrt((double)c_abs2(corr)) / sqrt(p0 * p1);
+}
+
+static int live_timing_screen_enabled(const rbdvbt_config_t *cfg)
+{
+    return cfg->live_mode && cfg->symbol_rate >= RBDVBT_SR_1000K && cfg->ts_out &&
+           !(cfg->cp_timing_out || cfg->cp_timing_svg ||
+             cfg->fine_timing_out || cfg->fine_timing_svg ||
+             cfg->window_sweep_out || cfg->window_sweep_svg ||
+             cfg->logical_constellation_out || cfg->logical_constellation_svg ||
+             cfg->constellation_out || cfg->constellation_svg ||
+             cfg->carrier_metrics_out || cfg->equalized_out || cfg->equalized_svg ||
+             cfg->mapping_scan_out || cfg->mapping_scan_svg ||
+             cfg->spectrum_out || cfg->spectrum_svg || cfg->demap_out || cfg->viterbi_out);
+}
+
+#define LIVE_CP_SCREEN_MIN 0.07
+
+/* Screen acquisition blocks only after a full pilot search has failed.
+ * A grid step of GI/4 leaves at least 7/8 of an ideal CP at the nearest
+ * grid point. A plausible peak gets the usual full-resolution search. */
+static int live_has_timing_peak(const complexf_t *samples, size_t count,
+                                uint32_t fft_size, uint32_t gi_len,
+                                uint32_t symbol_len, uint32_t sync_symbols)
+{
+    uint32_t step = gi_len >= 4u ? gi_len / 4u : 1u;
+    for (uint32_t offset = 0; offset < symbol_len; offset += step) {
+        complexf_t corr;
+        if (cp_score_at(samples, count, fft_size, gi_len, symbol_len,
+                        offset, sync_symbols, &corr) >= LIVE_CP_SCREEN_MIN) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static double grdvbt_ml_metric_at(const complexf_t *samples,
@@ -8912,6 +8946,8 @@ static int write_dvbt2k_qpsk_constellation(const rbdvbt_config_t *cfg,
                 live_symbol_continuity_ok = 0;
                 if (avg_pilot_lock < LIVE_METADATA_PILOT_LOCK_MIN) {
                     live_frontend_cursor.valid = 0;
+                    /* Retry full acquisition at least once every eight blocks. */
+                    live_weak_timing_skips_left = 7u;
                 }
                 live_soft_dibit_fifo.count = 0u;
                 live_soft_dibit_fifo.symbol_count = 0u;
@@ -9666,6 +9702,19 @@ int rbdvbt_run_constellation_probe(const rbdvbt_config_t *cfg)
         }
     }
 
+    if (live_weak_timing_skips_left && !live_frontend_cursor.valid &&
+        live_timing_screen_enabled(&effective_cfg) &&
+        !live_has_timing_peak(samples, count, fft_size, gi_len, symbol_len, sync_symbols)) {
+        --live_weak_timing_skips_left;
+        live_sync_hint.valid = 0;
+        rbdvbt_status_publish_idle(&status, "timing-search", (uint64_t)stats.samples);
+        rbdvbt_log_printf(RBDVBT_LOG_INFO,
+                          "[sync] weak CP (<%.2f), skipping full acquisition; remaining=%u\n",
+                          LIVE_CP_SCREEN_MIN, live_weak_timing_skips_left);
+        rc = 0;
+        goto done;
+    }
+    live_weak_timing_skips_left = 0u;
     if (!used_live_sync_hint) {
         start = find_symbol_start_grdvbt_ml(samples,
                                             count,
