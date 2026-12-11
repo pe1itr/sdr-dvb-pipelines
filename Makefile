@@ -78,8 +78,10 @@ $(BUILD_DIR)/ldpc_tool: $(LDPC_DIR)/ldpc_tool.cc $(wildcard $(LDPC_DIR)/*.hh) $(
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDPC_HOST_FLAGS) -Wno-unused-variable -Wno-unused-parameter $< $(BUILD_DIR)/ldpc_tables.o -o $@ $(LDFLAGS)
 ifeq ($(LDPC_ARCH),x86_64)
 ifneq ($(LDPC_NATIVE),1)
-LDPC_FAST := $(BUILD_DIR)/ldpc_tool_avx2
+LDPC_FAST := $(BUILD_DIR)/ldpc_tool_avx2 $(BUILD_DIR)/ldpc_tool_sse41
 endif
+$(BUILD_DIR)/ldpc_tool_sse41: $(LDPC_DIR)/ldpc_tool.cc $(wildcard $(LDPC_DIR)/*.hh) $(BUILD_DIR)/ldpc_tables.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -msse4.1 -Wno-unused-variable -Wno-unused-parameter $< $(BUILD_DIR)/ldpc_tables.o -o $@ $(LDFLAGS)
 $(BUILD_DIR)/ldpc_tool_avx2: $(LDPC_DIR)/ldpc_tool.cc $(wildcard $(LDPC_DIR)/*.hh) $(BUILD_DIR)/ldpc_tables.o
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -mavx2 -Wno-unused-variable -Wno-unused-parameter $< $(BUILD_DIR)/ldpc_tables.o -o $@ $(LDFLAGS)
 endif

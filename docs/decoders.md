@@ -103,8 +103,9 @@ Met `build/ldpc_tool --version` zie je daar
 `SIMD=16 low-latency=1 small-batch-simd=16`.
 
 Voor een draagbaar x86-64-pakket blijft `make LDPC_NATIVE=0` beschikbaar.
-Daarbij bouwt make ook `ldpc_tool_avx2` en kiest de helper bij het starten
-of hij die kan gebruiken. In zo'n pakket forceert `LINRAD_LDPC_PORTABLE=1`
+Daarbij bouwt make ook `ldpc_tool_avx2` en `ldpc_tool_sse41`. Bij het starten
+kiest de helper eerst AVX2, daarna SSE4.1 en anders de generieke kern,
+afhankelijk van de CPU en de aanwezige uitvoerbare bestanden. In zo'n pakket forceert `LINRAD_LDPC_PORTABLE=1`
 de draagbare variant.
 
 Voor **5 MSym/s, 8PSK 3/4** kiest Automatic dus **Throughput**, met standaard **1 worker**.

@@ -65,7 +65,7 @@ void usage(const char *name, FILE *f, int c, const char *info=NULL) {
 #ifdef LDPC_NATIVE_BUILD
         "The CPU instruction set was selected when building this native helper.\n"
 #else
-        "AVX2 is selected automatically when supported and the companion binary is present.\n"
+        "Portable Linux x86-64 selects the available companion for AVX2, then SSE4.1.\n"
         "The AVX2 build uses 16 SIMD lanes for batches of 1..16, without extra batching.\n"
         "Set LINRAD_LDPC_PORTABLE=1 to force the portable build when invoking ldpc_tool.\n"
 #endif
@@ -114,11 +114,17 @@ static bool read_full(void *buffer, size_t bytes, bool eof_ok) {
 
 int main(int argc, char **argv)
 {
-	#if defined(__x86_64__) && !defined(__AVX2__) && !defined(LDPC_NATIVE_BUILD)
-    if (__builtin_cpu_supports("avx2") && !getenv("LINRAD_LDPC_PORTABLE")) {
-        char path[PATH_MAX]; ssize_t n=readlink("/proc/self/exe",path,sizeof(path)-1);
-        if (n>0) { path[n]=0; std::string fast=std::string(path)+"_avx2";
-            execv(fast.c_str(),argv); } // Portable fallback if companion absent.
+#if defined(__linux__) && defined(__x86_64__) && !defined(__SSE4_1__) && !defined(LDPC_NATIVE_BUILD)
+    if (!getenv("LINRAD_LDPC_PORTABLE")) {
+        char path[PATH_MAX];
+        ssize_t n=readlink("/proc/self/exe",path,sizeof(path));
+        if (n>0 && size_t(n)<sizeof(path)) {
+            std::string base(path,n);
+            if (__builtin_cpu_supports("avx2"))
+                execv((base+"_avx2").c_str(),argv);
+            if (__builtin_cpu_supports("sse4.1"))
+                execv((base+"_sse41").c_str(),argv);
+        }
     }
 #endif
     const char *standard = "DVB-S2";
