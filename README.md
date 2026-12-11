@@ -197,6 +197,19 @@ derived from constellation error and the Gaussian-channel reference for the sele
 0–2 dB and green is at least 2 dB. It is an aid to tuning, not a calibrated
 guarantee of picture or audio; unsupported or unavailable values show `—`.
 
+The built-in DVB-S QPSK Viterbi decoder selects a kernel at startup. For FEC
+1/2, 3/4, 5/6 and 7/8 it prefers AVX2, then SSE2, with a generic fallback.
+FEC 2/3 uses SSE2 when available and appears as `4/6` in the startup log.
+
+DVB-S2 soft-decision decoding uses a separate LDPC helper. Portable Linux
+x86-64 builds select the available AVX2 or SSE4.1 helper at startup, with a
+generic fallback. An SSE4.1 CPU can therefore use SIMD even for one frame per
+batch. Run `build/ldpc_tool --version` to check the selected SIMD widths.
+See [DVB decoder settings](docs/decoders.md).
+
+Service info retains CFO and IQ levels across brief telemetry gaps. The DVB-S2
+constellation display retains points between monitor updates.
+
 ### Moon tracking for EME reception
 
 Open **Log → Astronomical data**. Set your receiving locator under **Log → My Station**,
@@ -254,6 +267,10 @@ for microseconds. For a cropped or split file, advance its timestamp to the
 first sample retained in that file.
 
 ### DVB-T local pilot correction
+
+The built-in DVB-T receiver also supports 1 MHz and 2 MHz channel bandwidths.
+During acquisition it aligns Viterbi output to the OFDM symbol phase and
+reduces wideband search work when timing correlation is weak.
 
 For the built-in DVB-T 2K QPSK receiver, **Mode → Local pilot correction**
 estimates the channel between nearby continual and scattered pilots in each
@@ -323,6 +340,15 @@ audio monitor while the digital receiver continues. **Record IQ** preserves a
 reception for later replay; **P** captures the screen and **Log** records the
 identified station. Compare fresh error-counter increments, not just lifetime
 totals or the size of a constellation.
+
+For DVB-S, DVB-S2 and DVB-T, the frequency display and arrow keys tune the IQ
+center. Set **Mode → Tune shift (kHz)** while stopped to place the demodulator
+elsewhere in that spectrum. For example, an IQ center of 1285.000 MHz and a
+shift of +500 kHz put the demodulator at 1285.500 MHz. The vertical marker in
+the spectrum and waterfall shows the shift, and both BW filter edges follow it.
+The GUI rejects a shift that would put the channel or enabled BW filter outside
+the usable IQ band. Press **W** to save `tune_shift_hz` in the active mode's
+`[dvbs]`, `[dvbs2]` or `[dvbt]` INI section. DVB-T2 tunes at the IQ center.
 
 ## Buttons and everyday controls
 
@@ -410,6 +436,12 @@ RTL-SDR, FUNcube Pro+, LimeSDR Mini v1.2, SDRplay RSP1A/RSP1B/RSP2, Airspy R2 an
 Airspy HF+ Dual Port (VHF), and Pluto / PlutoSky RX1 via native libiio. Available receive modes depend on the device's
 frequency range and sample rate; some integrations still need live hardware
 validation. See [receiver setup and test status](docs/receivers.md).
+
+Pluto and SDRplay now feed signed 16-bit IQ into the input pipeline directly.
+Pluto converts its native samples to s16, and SDRplay requests CS16 from
+SoapySDR. This avoids a float round trip on the full input stream.
+For Pluto, set **IIO buffer (complex samples)** in the input settings or
+`iio_buffer_samples` under `[pluto]` in the INI (default 65536).
 
 On Linux with libusb-1.0, select **Input → MT Express (Serit FTS-4334)** to
 tune the receiver directly. Set the frequency in kHz (144000–2450000),
@@ -783,6 +815,7 @@ Send an HTTP `PUT` with an empty body to one of these paths.
 | `/control/start`, `/control/stop` | Start or stop reception using the current settings. |
 | `/control/record/start`, `/control/record/stop` | Start or finish a full-band IQ recording during live reception. Poll `/status` for `iq_recording` and `iq_record_pending`. |
 | `/control/frequency/144600000` | Tune the requested RF frequency in whole Hz. In DAB mode you can also use a Band III channel, e.g. `/control/frequency/5A`. Supports live tuning on inputs that support it in the GUI. |
+| `/control/write` | Save the current settings to the active INI, equivalent to pressing **W**. |
 | `/control/program/101` | During DVB reception with the embedded player, watch a program using its service ID. Read `programs` (ID, name and provider) and `selected_program` from `/status`. |
 | `/control/fmatv/framestack/on`, `/control/fmatv/framestack/off` | Toggle six-field stacking above 10 MS/s. Read `fmatv_framestack_enabled` in `/status`. |
 | `/control/wbfm/fmdetector/{mode}` | Select `fm0` (phase difference, default) or `fm1` (eight-point FFT) in WBFM-CCIR or WBFM-OIRT, including during reception. Both modes share the **FM detector** setting in **Mode**. Read `wbfm_fmdetector` in `/status`. |
@@ -798,6 +831,10 @@ Send an HTTP `PUT` with an empty body to one of these paths.
 | `/control/gpu-ldpc/on`, `/control/gpu-ldpc/off` | Set the GPU LDPC preference for the current DVB-S2 or DVB-T2 mode while stopped. It applies at the next start. DVB-S2 GPU requires the Linux embedded soft-decision decoder. Read the preference from `configured_gpu_ldpc` in `/status`. |
 | `/control/constellation/8psk` | Select QPSK or 8PSK in DVB-S2 while stopped. Names are case-insensitive. Read `configured_constellation` and `configured_fec` from `/status` after switching. |
 | `/control/fec/1/2` | Select a FEC offered by the current mode and constellation while stopped. |
+
+For DVB-S, DVB-S2 and DVB-T, `GET /status` reports `iq_center_hz`,
+`tune_shift_hz` and `demod_frequency_hz`. The demodulator frequency is the
+IQ center plus the signed shift. Set the shift in the Mode menu while stopped.
 
 For example, `curl -X PUT http://RECEIVER-IP:8877/control/start` starts the
 receiver. Commands return JSON. HTTP 200 acknowledges the command. For a 202
@@ -919,7 +956,7 @@ All decoder sources and Rust dependencies are included. No neighbouring
 repositories or separately installed LeanDVB executable are needed for the
 built-in decoders.
 
-Linux supports portable and host-tuned builds. Run `bash tools/build.sh --profile native -j 4` on the target machine or use `--profile portable` for distribution within the same architecture. Add `--lto` to test C/C++ link-time optimization. Build directories, receiver configuration, measured timings and Intel video tests are described in [Linux build profiles](docs/linux-build-profiles.md).
+On Linux, DVB-T2 uses the physical core count when sizing its default worker pool. Linux supports portable and host-tuned builds. Run `bash tools/build.sh --profile native -j 4` on the target machine or use `--profile portable` for distribution within the same architecture. Add `--lto` to test C/C++ link-time optimization. Build directories, receiver configuration, measured timings and Intel video tests are described in [Linux build profiles](docs/linux-build-profiles.md).
 
 From the repository root, run `bash tools/build.sh --help` for options and
 first-install examples. To check, build and start the application:
