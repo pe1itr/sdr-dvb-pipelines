@@ -36,7 +36,14 @@ int main() {
     using V = leansdr::viterbi_sync;
     if (__builtin_cpu_supports("sse2"))
         compare<V::trellis_46,V::dvb_dec_46,V::dvb_dec_46_sse2,64>(leansdr::polys_fec46);
+    if (__builtin_cpu_supports("sse2")) {
+        compare<V::trellis_12,V::dvb_dec_12,V::half_rate_sse2,4>(leansdr::polys_fec12);
+        compare<V::trellis_34,V::dvb_dec_34,V::high_rate_sse2<V::dvb_dec_34,8,16>,16>(leansdr::polys_fec34);
+        compare<V::trellis_56,V::dvb_dec_56,V::high_rate_sse2<V::dvb_dec_56,32,64>,64>(leansdr::polys_fec56);
+        compare<V::trellis_78,V::dvb_dec_78,V::high_rate_sse2<V::dvb_dec_78,64,256>,256>(leansdr::polys_fec78);
+    }
     if (__builtin_cpu_supports("avx2")) {
+        compare<V::trellis_12,V::dvb_dec_12,V::half_rate_avx2,4>(leansdr::polys_fec12);
         compare<V::trellis_34,V::dvb_dec_34,V::high_rate_avx2<V::dvb_dec_34,8,16>,16>(leansdr::polys_fec34);
         compare<V::trellis_56,V::dvb_dec_56,V::high_rate_avx2<V::dvb_dec_56,32,64>,64>(leansdr::polys_fec56);
         compare<V::trellis_78,V::dvb_dec_78,V::high_rate_avx2<V::dvb_dec_78,64,256>,256>(leansdr::polys_fec78);

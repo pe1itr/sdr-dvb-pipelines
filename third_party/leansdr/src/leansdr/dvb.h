@@ -1259,14 +1259,85 @@ namespace leansdr {
     typedef viterbi_dec<TS,64, TUS,128, TCS,256, TBM, TPM, path_78> dvb_dec_78;
 
 #ifdef LEANSDR_DVBS_SSE2
+    struct half_rate_simd : dvb_dec_12 {
+      int32_t label[2][64];
+      explicit half_rate_simd(trellis_12 *t) : dvb_dec_12(t) {
+        for (int s=0; s<64; ++s)
+          for (int cs=0; cs<4; ++cs) {
+            int pred=t->states[s].branches[cs].pred;
+            if (pred!=t->NOSTATE) label[pred&1][s]=cs;
+          }
+      }
+
+      template<int Width>
+      __attribute__((always_inline)) inline TUS update_simd(TCS symbol, TBM cost, TPM *quality) {
+        typedef int32_t lanes __attribute__((vector_size(Width)));
+        constexpr int count=Width/sizeof(int32_t);
+        auto &in=*states;
+        auto &out=*newstates;
+        for (int s=0; s<64; s+=count) {
+          lanes even, odd, even_label, odd_label;
+          __builtin_memcpy(&even_label,&label[0][s],Width);
+          __builtin_memcpy(&odd_label,&label[1][s],Width);
+          for (int i=0; i<count; ++i) {
+            int pred=((s+i)*2)%64;
+            even[i]=in[pred].cost;
+            odd[i]=in[pred+1].cost;
+          }
+          // The scalar scan visits the discounted branch first, then all
+          // neutral branches in increasing label order, replacing on ties.
+          lanes even_discount=(even_label==symbol) & cost;
+          lanes odd_discount=(odd_label==symbol) & cost;
+          lanes a=even+even_discount, b=odd+odd_discount;
+          lanes neutral_odd=(odd>even) ? 0 : ((odd<even) | (odd_label>even_label));
+          lanes use_odd=(b<a) | ((a==b) & neutral_odd);
+          lanes metrics=use_odd ? b : a;
+          for (int i=0; i<count; ++i) {
+            int pred=((s+i)*2)%64;
+            auto &dst=out[s+i];
+            dst.cost=metrics[i];
+            dst.path=in[pred+(use_odd[i]&1)].path;
+            dst.path.append((s+i)/32);
+          }
+        }
+        TPM first=INT32_MAX, second=INT32_MAX;
+        int best=0;
+        for (int s=0; s<64; ++s) {
+          TPM metric=out[s].cost;
+          if (metric<first) { second=first; first=metric; best=s; }
+          else if (metric<second) second=metric;
+        }
+        for (auto &st : out) st.cost-=first;
+        newstates=states;
+        states=&out;
+        if (quality) *quality=second-first;
+        return out[best].path.read();
+      }
+    };
+    struct half_rate_sse2 : half_rate_simd {
+      using half_rate_simd::half_rate_simd;
+      __attribute__((target("sse2")))
+      TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
+        return update_simd<16>(symbol,cost,quality);
+      }
+    };
+
+    struct half_rate_avx2 : half_rate_simd {
+      using half_rate_simd::half_rate_simd;
+      __attribute__((target("avx2")))
+      TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
+        return update_simd<32>(symbol,cost,quality);
+      }
+    };
+
     template<class Decoder, int Predecessors, int Labels>
-    struct high_rate_avx2 : Decoder {
+    struct high_rate_simd : Decoder {
       static constexpr int groups = 64 / Predecessors;
       static constexpr int stride = Predecessors < 32 ? 32 : Predecessors;
       uint8_t labels[groups][Predecessors][stride]{};
 
       template<class Trellis>
-      explicit high_rate_avx2(Trellis *t) : Decoder(t) {
+      explicit high_rate_simd(Trellis *t) : Decoder(t) {
         // Destinations with the same low bits share all predecessors.
         // For 7/8 a predecessor can reach one destination via two labels.
         // Ascending insertion retains the last label, as in the scalar scan.
@@ -1278,26 +1349,30 @@ namespace leansdr {
           }
       }
 
-      __attribute__((target("avx2")))
-      TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
+      template<int Width>
+      __attribute__((always_inline)) inline
+      TUS update_simd(TCS symbol, TBM cost, TPM *quality) {
+        typedef uint8_t bytes __attribute__((vector_size(Width)));
+        constexpr int vectors = (Predecessors + Width - 1) / Width;
         auto &inputs=*this->states;
         auto &outputs=*this->newstates;
         for (int g=0; g<groups; ++g) {
           TPM minimum=inputs[g*Predecessors].cost;
-          __m256i winners[stride/32]{};
+          bytes winners[vectors]{};
           for (int p=0; p<Predecessors; ++p) {
             TPM metric=inputs[g*Predecessors+p].cost;
             if (metric>minimum) continue;
-            for (int i=0; i<stride/32; ++i) {
-              auto row=_mm256_loadu_si256((const __m256i *)&labels[g][p][32*i]);
-              if (p && metric==minimum) row=_mm256_max_epu8(winners[i],row);
+            for (int i=0; i<vectors; ++i) {
+              bytes row;
+              __builtin_memcpy(&row,&labels[g][p][Width*i],Width);
+              if (p && metric==minimum) row=(winners[i]>row) ? winners[i] : row;
               winners[i]=row;
             }
             minimum=metric;
           }
           uint8_t neutral[stride];
-          for (int i=0; i<stride/32; ++i)
-            _mm256_storeu_si256((__m256i *)&neutral[32*i],winners[i]);
+          for (int i=0; i<vectors; ++i)
+            __builtin_memcpy(&neutral[Width*i],&winners[i],Width);
           for (int lane=0; lane<Predecessors; ++lane) {
             int s=lane*groups+g;
             auto branches=this->trell->states[s].branches;
@@ -1328,15 +1403,39 @@ namespace leansdr {
         return outputs[best].path.read();
       }
     };
+
+    template<class Decoder, int Predecessors, int Labels>
+    struct high_rate_sse2 : high_rate_simd<Decoder,Predecessors,Labels> {
+      using Base = high_rate_simd<Decoder,Predecessors,Labels>;
+      using Base::Base;
+      __attribute__((target("sse2")))
+      TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
+        return this->template update_simd<16>(symbol,cost,quality);
+      }
+    };
+
+    template<class Decoder, int Predecessors, int Labels>
+    struct high_rate_avx2 : high_rate_simd<Decoder,Predecessors,Labels> {
+      using Base = high_rate_simd<Decoder,Predecessors,Labels>;
+      using Base::Base;
+      __attribute__((target("avx2")))
+      TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
+        return this->template update_simd<32>(symbol,cost,quality);
+      }
+    };
 #endif
 
     template<class Decoder, int Predecessors, int Labels, class Trellis>
     void init_high_rate(Trellis *t) {
 #ifdef LEANSDR_DVBS_SSE2
-      if (__builtin_cpu_supports("avx2") && !getenv("LINRAD_DVBS_VITERBI_SCALAR")) {
-        fprintf(stderr,"DVB-S Viterbi %d/%d: avx2\n",fec->bits_in,fec->bits_out);
-        for (int s=0; s<nsyncs; ++s)
-          syncs[s].dec=new high_rate_avx2<Decoder,Predecessors,Labels>(t);
+      if (__builtin_cpu_supports("sse2") && !getenv("LINRAD_DVBS_VITERBI_SCALAR")) {
+        bool avx2=__builtin_cpu_supports("avx2");
+        fprintf(stderr,"DVB-S Viterbi %d/%d: %s\n",fec->bits_in,fec->bits_out,
+                avx2 ? "avx2" : "sse2");
+        for (int s=0; s<nsyncs; ++s) {
+          if (avx2) syncs[s].dec=new high_rate_avx2<Decoder,Predecessors,Labels>(t);
+          else syncs[s].dec=new high_rate_sse2<Decoder,Predecessors,Labels>(t);
+        }
         return;
       }
 #endif
@@ -1428,7 +1527,18 @@ namespace leansdr {
       if ( cr == FEC12 ) {
 	trellis_12 *trell = new trellis_12();
 	trell->init_convolutional(fec->polys);
-	for ( int s=0; s<nsyncs; ++s ) syncs[s].dec = new dvb_dec_12(trell);
+#ifdef LEANSDR_DVBS_SSE2
+        bool simd=__builtin_cpu_supports("sse2") && !getenv("LINRAD_DVBS_VITERBI_SCALAR");
+        bool avx2=simd && __builtin_cpu_supports("avx2");
+        fprintf(stderr,"DVB-S Viterbi 1/2: %s\n",avx2 ? "avx2" : simd ? "sse2" : "scalar");
+        for (int s=0; s<nsyncs; ++s) {
+          if (avx2) syncs[s].dec=new half_rate_avx2(trell);
+          else if (simd) syncs[s].dec=new half_rate_sse2(trell);
+          else syncs[s].dec=new dvb_dec_12(trell);
+        }
+#else
+        for (int s=0; s<nsyncs; ++s) syncs[s].dec=new dvb_dec_12(trell);
+#endif
       }
       else if ( cr == FEC23 ) {
 	trellis_23 *trell = new trellis_23();
