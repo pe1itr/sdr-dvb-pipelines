@@ -155,6 +155,11 @@ static void exercise_margin_reference(void) {
     g_assert_cmpfloat_with_epsilon(decoder_margin_reference(&s),8.476,0.001);
     strcpy(s.fec,"auto"); g_assert_true(isnan(decoder_margin_db(&s)));
     s.satellite=0; g_assert_true(isnan(decoder_margin_db(&s)));
+    strcpy(s.modulation,"DVB-T 2K QPSK"); s.snr_db=10.4f;
+    g_assert_true(isnan(decoder_margin_db(&s))); /* unknown FEC */
+    strcpy(s.fec,"7/8"); g_assert_cmpfloat_with_epsilon(decoder_margin_db(&s),2.5,1e-5);
+    s.snr_db=6; g_assert_cmpfloat_with_epsilon(decoder_margin_db(&s),-1.9,1e-5);
+    s.locks=0; g_assert_true(isnan(decoder_margin_db(&s)));
 }
 
 static void exercise_live_gain_locale(App *a) {
@@ -702,7 +707,7 @@ static void exercise_decoder_view(App *a) {
     struct sockaddr_in dest={.sin_family=AF_INET,.sin_port=htons(v->port),
         .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
     DecoderStatus status={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_STATUS,
-        .locks=15,.snr_db=24,.pilot_lock=.97,.cfo_hz=12,.rms_dbfs=-20,.peak_dbfs=-8,
+        .locks=15,.lock_valid=DECODER_OFDM,.snr_db=24,.pilot_lock=.97,.cfo_hz=12,.rms_dbfs=-20,.peak_dbfs=-8,
         .packets=100,.written_packets=98,.rs_ok=100,.service="Test <service>",
         .provider="PE1ITR",.modulation="DVB-T 2K QPSK",.fec="3/4",.guard="1/32"};
     DecoderBuffer queue={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_BUFFER,.queued=256,.capacity=1024};
@@ -714,7 +719,7 @@ static void exercise_decoder_view(App *a) {
     g_assert_cmpint(sendto(sender,&queue,sizeof(queue),0,(struct sockaddr *)&dest,sizeof(dest)),==,sizeof(queue));
     g_assert_cmpint(sendto(sender,&points,sizeof(points),0,(struct sockaddr *)&dest,sizeof(dest)),==,sizeof(points));
     decoder_view_tick(v,TRUE,"DVB-T");
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->margin)),==,"—");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->margin)),==,"+17.7");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->service)),==,"Test <service>");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->provider)),==,"PE1ITR");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->video_codec)),==,"H.264/AVC");

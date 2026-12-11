@@ -355,8 +355,10 @@ Rood betekent minder dan 0 dB reserve, oranje 0 tot 2 dB en groen vanaf 2 dB
 (op de getoonde, afgeronde waarde). De tooltip toont de gebruikte drempel.
 Zonder actuele MER, bekende sync/PL-lock of ondersteunde parameters staat er `—`;
 FEC/TS-lock is niet vereist, zodat ook negatieve reserve zichtbaar kan blijven.
-Bij DVB-T staat er voorlopig `—`, omdat hiervoor geen passende referentie is
-ingevoerd. De berekening draait alleen in de GUI en verandert de decoder niet.
+Bij de ingebouwde DVB-T 2K QPSK-decoder gebruiken we de SNR uit de
+constellatiefout en de C/N-referentie voor witte ruis bij de ingestelde FEC.
+Bij 7/8 geeft 10,4 dB zo een D margin van +2,5 dB. De referentie komt uit
+[ETSI EN 300 744 V1.6.2, tabel A.1](https://www.etsi.org/deliver/etsi_en/300700_300799/300744/01.06.02_60/en_300744v010602p.pdf#page=40).
 
 De DVB-S2-drempels komen uit
 [ETSI EN 302 307-1 V1.4.1, tabel 13](https://www.etsi.org/deliver/etsi_en/302300_302399/30230701/01.04.01_60/en_30230701v010401p.pdf).

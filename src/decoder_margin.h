@@ -16,6 +16,14 @@
  * Convert useful-bit Eb/N0 to Es/N0 with 10 log10(2 * FEC * 188/204).
  */
 static inline double decoder_margin_reference(const DecoderStatus *s) {
+    if (!s->satellite && !strcmp(s->modulation,"DVB-T 2K QPSK")) {
+        /* EN 300 744 V1.6.2, table A.1: non-hierarchical QPSK, Gaussian channel. */
+        static const struct { const char *fec; double cn; } rates[] = {
+            {"1/2",3.5}, {"2/3",5.3}, {"3/4",6.3}, {"5/6",7.3}, {"7/8",7.9}
+        };
+        for (unsigned i=0;i<sizeof(rates)/sizeof(rates[0]);++i)
+            if (!strcmp(s->fec,rates[i].fec)) return rates[i].cn;
+    }
     if (s->satellite == 2) {
         static const double esn0[] = {
             NAN, -2.35, -1.24, -.30, 1.00, 2.23, 3.10, 4.03, 4.68, 5.18, 6.20, 6.42,
@@ -46,7 +54,8 @@ static inline double decoder_margin_reference(const DecoderStatus *s) {
 static inline double decoder_margin_db(const DecoderStatus *s) {
     /* PL/sync lock suffices: requiring FEC/TS lock would hide negative margin.
      * The caller must additionally check telemetry freshness and selected mode. */
-    if (!(s->lock_valid & DECODER_OFDM) || !(s->locks & DECODER_OFDM) || !isfinite(s->mer_db)) return NAN;
-    return s->mer_db - decoder_margin_reference(s);
+    if (!(s->lock_valid & DECODER_OFDM) || !(s->locks & DECODER_OFDM)) return NAN;
+    double quality=s->satellite ? s->mer_db : s->snr_db;
+    return isfinite(quality) ? quality-decoder_margin_reference(s) : NAN;
 }
 #endif

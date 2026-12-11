@@ -293,7 +293,8 @@ static void measurement(GtkWidget *widget, const char *format, double value) {
 
 static void update_margin(DecoderView *v, gboolean fresh, const char *mode) {
     const DecoderStatus *s=&v->status;
-    gboolean matches=(s->satellite==1 && !strcmp(mode,"DVB-S")) ||
+    gboolean terrestrial=!strcmp(mode,"DVB-T") && !v->hardware_ts && !s->satellite;
+    gboolean matches=terrestrial || (s->satellite==1 && !strcmp(mode,"DVB-S")) ||
                      (s->satellite==2 && !strcmp(mode,"DVB-S2"));
     double margin=fresh && matches ? decoder_margin_db(s) : NAN;
     char text[768];
@@ -304,7 +305,13 @@ static void update_margin(DecoderView *v, gboolean fresh, const char *mode) {
         const char *color=shown<0 ? "#e05a55" : shown<2 ? "#e8b44c" : "#36d866";
         g_snprintf(text,sizeof(text),"<span foreground=\"%s\" weight=\"bold\">%+.1f</span>",color,shown);
         gtk_label_set_markup(GTK_LABEL(v->margin),text);
-        g_snprintf(text,sizeof(text),
+        if (terrestrial)
+            g_snprintf(text,sizeof(text),
+                "%.1f dB from QPSK constellation error minus %.1f dB reference for FEC %s.\n"
+                "Zero equals the Gaussian-channel reference in ETSI EN 300 744 V1.6.2, table A.1. "
+                "The decoding threshold of this receiver can differ.",
+                s->snr_db,decoder_margin_reference(s),s->fec);
+        else g_snprintf(text,sizeof(text),
             "Estimated MER reserve: %.1f dB MER minus %.2f dB reference.\n"
             "%s%s\nRed: below 0 dB; amber: 0 to 2 dB; green: at least 2 dB.\n"
             "A signal report estimate, not a calibrated decoding limit; fading and interference can still cause errors.",
@@ -315,7 +322,7 @@ static void update_margin(DecoderView *v, gboolean fresh, const char *mode) {
     } else {
         gtk_label_set_text(GTK_LABEL(v->margin),"—");
         g_snprintf(text,sizeof(text),!strcmp(mode,"DVB-T") ?
-            "D margin is available for DVB-S/S2; no DVB-T reference is used." :
+            "Requires current DVB-T 2K QPSK measurements, OFDM lock and a known FEC." :
             "Estimated MER reserve. Requires current MER, sync/PL lock and a supported modulation/FEC and frame size.");
     }
     gtk_widget_set_tooltip_text(v->margin,text);

@@ -191,8 +191,9 @@ under all conditions. Live reception and simultaneous video playback require
 separate validation. See the [measurements](benchmarks/dvbs2-gpu-2026-11-16.json)
 and [investigation](docs/dvbs2-gpu-pi6ehv-investigation-20261109.txt).
 
-**D margin**, in Service info for DVB-S/S2, estimates reception reserve from
-MER and a modulation/FEC reference threshold. Red is below 0 dB, orange is
+**D margin** in Service info shows reception reserve relative to a modulation/FEC
+reference. DVB-S/S2 uses MER. The DVB-T 2K QPSK software decoder uses SNR
+derived from constellation error and the Gaussian-channel reference for the selected FEC. Red is below 0 dB, orange is
 0–2 dB and green is at least 2 dB. It is an aid to tuning, not a calibrated
 guarantee of picture or audio; unsupported or unavailable values show `—`.
 

@@ -7455,7 +7455,10 @@ static char *network_status(gpointer data) {
             NUM(d,"locks",v->locks);NUM(d,"lock_valid",v->lock_valid);
             NUM(d,"snr_db",v->snr_db);NUM(d,"mer_db",a->standard==2 ? NAN : v->mer_db);NUM(d,"cfo_hz",v->cfo_hz);
             if (a->standard<2) NUM(d,"d_margin_db",a->running && !a->stopping && age<2000 && v->satellite==(unsigned)a->standard+1 ? decoder_margin_db(v) : NAN);
-            if (a->standard==2) NUM(d,"pilot_lock",v->pilot_lock);
+            if (a->standard==2) {
+                NUM(d,"pilot_lock",v->pilot_lock);
+                NUM(d,"d_margin_db",a->running && !a->stopping && age<2000 && !hardware_ts_source(a) && !v->satellite ? decoder_margin_db(v) : NAN);
+            }
             NUM(d,"rms_dbfs",v->rms_dbfs);NUM(d,"peak_dbfs",v->peak_dbfs);
             NUM(d,"packets",v->packets);NUM(d,"written_packets",v->written_packets);
             if (hardware_ts_source(a)) {
