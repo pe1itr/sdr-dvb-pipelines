@@ -1,5 +1,7 @@
 #include "worker.h"
+#include "../diginicam/pzn.h"
 #include "../../src/rtp_audio.h"
+#include "../../src/decoder_monitor.h"
 #include "../uecp/output.h"
 #include "../fmatv/analog/nicam_core/core.h"
 #define SDL_MAIN_HANDLED
@@ -117,9 +119,95 @@ static int play(void *opaque, const void *pcm, size_t bytes)
     return -1;
 }
 
+/* Indices 1..7 follow the library's pzn_modes descriptors. */
+const char *const pzn_labels[PZN_MODES]={"Auto","PzN 80 QPSK","PzN 80 DX","PzN 112 QPSK",
+    "PzN 112 DX","PzN 192 QPSK","PzN 192 DX","PzN 256 QPSK"};
+
+static GSocket *pzn_monitor_open(void)
+{
+    const char *text=g_getenv("LINRAD_DECODER_MONITOR_PORT");
+    guint64 port;
+    if (!text || !g_ascii_string_to_unsigned(text,10,1,65535,&port,NULL)) return NULL;
+    GInetAddress *ip=g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
+    GSocketAddress *dest=g_inet_socket_address_new(ip,port);
+    GSocket *socket=g_socket_new(G_SOCKET_FAMILY_IPV4,G_SOCKET_TYPE_DATAGRAM,G_SOCKET_PROTOCOL_UDP,NULL);
+    if (socket && !g_socket_connect(socket,dest,NULL,NULL)) g_clear_object(&socket);
+    if (socket) g_socket_set_blocking(socket,FALSE);
+    g_object_unref(dest);
+    g_object_unref(ip);
+    return socket;
+}
+
+static int play_pzn(Receiver *r,int mode,int rate)
+{
+    const PznMode *selected=mode ? &pzn_modes[mode-1] : NULL;
+    int period=rate/500, overlap=0;
+    int16_t *iq=g_new(int16_t,72*period*2);
+    int16_t pcm[72*64*2];
+    PznReceiver rx={0};
+    GSocket *monitor=pzn_monitor_open();
+    PznConstellation plot;
+    DecoderConstellation packet={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_CONSTELLATION};
+    G_STATIC_ASSERT(PZN_PLOT_POINTS<=DECODER_POINTS);
+    gint64 next_report=0;
+    int previous_sync=-1,previous_audio=-1;
+    unsigned good=0,bad=0;
+    char reported_id[9]="";
+    pzn_codec_init();
+    for (;;) {
+        int wanted=64*period*4;
+        int got=read_iq(r,iq+2*overlap*period,wanted);
+        int samples=overlap*period+got/4;
+        gboolean final=got<wanted;
+        if (samples<6*period || r->failed) break;
+        PznWindowInfo info;
+        int bytes=pzn_receive_s16_window(&rx,selected,iq,samples,rate,overlap,final,(uint8_t *)pcm,&info,monitor ? &plot : NULL);
+        if (bytes<0) {
+            fprintf(stderr,"digiNICAM: could not process IQ window\n");
+            r->failed=TRUE;
+            break;
+        }
+        if (monitor && (plot.count || packet.count)) {
+            packet.type=rx.lock && rx.lock->dx ? DECODER_DX_SOFT_BITS : DECODER_CONSTELLATION;
+            packet.count=plot.count;
+            memcpy(packet.iq,plot.iq,2*plot.count*sizeof(float));
+            g_socket_send(monitor,(const char *)&packet,sizeof(packet),NULL,NULL);
+        }
+        good+=info.good;
+        bad+=info.bad;
+        int sync=info.sync ? (int)(info.sync-pzn_modes)+1 : 0;
+        int audio=info.good ? sync : 0;
+        gint64 now=g_get_monotonic_time();
+        const char *id=rx.id_positions==255 && audio ? rx.station_id : "";
+        if (sync!=previous_sync || audio!=previous_audio || strcmp(id,reported_id) || now>=next_report || final) {
+            fprintf(stderr,"[diginicam] mode=%d sync=%d good=%u bad_crc=%u sequence=%u aux=%04X id=%s\n",
+                    audio,sync,good,bad,info.sequence,info.header_data,id);
+            g_strlcpy(reported_id,id,sizeof(reported_id));
+            fflush(stderr);
+            previous_sync=sync;
+            previous_audio=audio;
+            next_report=now+500000;
+        }
+        if (bytes && play(r,pcm,bytes)) break;
+        if (final) break;
+        overlap=8;
+        memmove(iq,iq+2*(samples-overlap*period),overlap*period*4);
+    }
+    g_clear_object(&monitor);
+    g_free(iq);
+    return r->failed;
+}
+
 int nicam_worker(int argc, char **argv)
 {
-    if (argc!=3) return 2;
+    gboolean digi=!strcmp(argv[0],"--decoder-worker=diginicam");
+    int mode=0;
+    if (argc!=(digi ? 4 : 3)) return 2;
+    if (digi) {
+        while (mode<PZN_MODES && strcmp(argv[3],pzn_labels[mode])) mode++;
+        if (mode==PZN_MODES) return 2;
+    }
+    const char *name=digi ? "digiNICAM" : "NICAM-728";
     char *end=NULL;
     long rate=strtol(argv[1],&end,10);
     if (*end || rate<NICAM_MIN_RATE || rate>NICAM_MAX_RATE ||
@@ -127,14 +215,17 @@ int nicam_worker(int argc, char **argv)
 #ifdef _WIN32
     _setmode(_fileno(stdin),_O_BINARY);
 #endif
-    Receiver r={.ratio=(double)CORE_RATE/rate,.u8=!strcmp(argv[2],"u8"),
+    /* Use the input clock directly when the PzN window has an integral
+     * number of samples per frame. Bound DSP cost at wide SDR rates. */
+    int core_rate=digi && rate%500==0 && rate<=2400000 ? rate : CORE_RATE;
+    Receiver r={.ratio=(double)core_rate/rate,.u8=!strcmp(argv[2],"u8"),
                 .mute_path=g_getenv("LINRAD_NICAM_MUTE")};
     SDL_SetMainReady();
     SDL_AudioSpec spec={.freq=32000,.format=AUDIO_S16SYS,.channels=2,.samples=512};
     if (SDL_InitSubSystem(SDL_INIT_AUDIO)==0)
         r.device=SDL_OpenAudioDevice(NULL,0,&spec,NULL,0);
     if (!r.device) {
-        fprintf(stderr,"NICAM-728 audio: %s\n",SDL_GetError());
+        fprintf(stderr,"%s audio: %s\n",name,SDL_GetError());
         SDL_Quit();
         return 1;
     }
@@ -145,16 +236,16 @@ int nicam_worker(int argc, char **argv)
         SDL_PauseAudioDevice(r.device,0);
         NicamCoreIO io={.read=read_iq,.pcm=play,.quality=quality,.opaque=&r};
         r.rtp=rtp_audio_open();
-        uecp_output_open(&r.uecp);
+        if (!digi) uecp_output_open(&r.uecp);
         if (r.uecp.socket) io.metadata=metadata;
-        result=nicam_core_run(&io);
+        result=digi ? play_pzn(&r,mode,core_rate) : nicam_core_run(&io);
         rtp_audio_close(r.rtp);
         g_clear_object(&r.uecp.socket);
         if (!result && !r.failed)
             while (SDL_GetQueuedAudioSize(r.device)) SDL_Delay(2);
         if (r.converter) src_delete(r.converter);
-    } else fprintf(stderr,"NICAM-728 resampler: %s\n",src_strerror(error));
-    fprintf(stderr,"NICAM-728: %u good frames, %u bad frames\n",r.good,r.bad);
+    } else fprintf(stderr,"%s resampler: %s\n",name,src_strerror(error));
+    if (!digi) fprintf(stderr,"NICAM-728: %u good frames, %u bad frames\n",r.good,r.bad);
     SDL_CloseAudioDevice(r.device);
     SDL_Quit();
     return result || r.failed;

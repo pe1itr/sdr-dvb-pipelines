@@ -9,6 +9,8 @@ Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital t
 
 Both modes accept live IQ or a recording and display 4:3 video internally and on HDMI. Above 10 MS/s, **Frame stacking** averages the last six fields for weak-signal viewing.
 
+**Audio Modes → digiNICAM** receives a PzN stereo link. Choose **Auto**, or select QPSK at 80, 112, 192 or 256 kbit/s per channel, or DX (4GFSK) at 80, 112 or 192. Tune an IQ input to the carrier. For a detected QPSK signal the constellation shows measured, carrier-corrected symbols before the symbol decision. For DX (4GFSK) the same plot shows trellis soft bits, MSB horizontally and LSB vertically. Positive values favor 1 and negative values favor 0. Service info shows the selected and detected submode, frame sync, audio CRC, the station ID once all eight character positions have been received, the frame counter and the two received header data bytes in hexadecimal. Playback uses the local audio device and supports the same mute and RTP/Opus output as NICAM-728. The native decoder uses 32 kHz stereo internally.
+
 **Audio → NICAM-728** receives a direct stereo audio link between transmitter and receiver. Tune to the frequency of the transmitted NICAM signal. If the receiver input carries a 6.552 MHz NICAM subcarrier from an already demodulated television signal, tune the audio receiver to **6.552 MHz**.
 
 Linrad DVB is developed by **Rob Hardenberg / PE1ITR**. His work includes
@@ -365,7 +367,7 @@ only where applicable; hover over a control for its tooltip.
 | **Output → Program Map Table (PMT)** | View the streams in each program. |
 | **Output → Status endpoint…** | Configure the HTTP status endpoint. |
 | **Output → Renderer** | Choose embedded or external video, a TS file, UDP or SRT output; configure the additional UDP copy. |
-| **Output → RTP en UECP** | Send WBFM, NICAM or DAB+ audio via RTP/Opus and WBFM or NICAM metadata via UECP. Each output has its own destination. |
+| **Output → RTP en UECP** | Send WBFM, NICAM, digiNICAM or DAB+ audio via RTP/Opus and WBFM or NICAM metadata via UECP. Each output has its own destination. |
 | **Presets** | Store and label up to ten receiver configurations. Recall them with the buttons below the constellation, arranged in five rows of two. |
 | **Start SDR / Stop SDR** | Start or stop reception. The label changes for Linrad input and IQ-file playback. |
 | **Record IQ** | Start/stop raw sample recording during live reception, with metadata for replay. This is different from saving decoded MPEG-TS through Renderer. |

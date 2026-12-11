@@ -8,7 +8,7 @@
  * Separate messages let status continue during constellation/acquisition gaps. */
 #define DECODER_MONITOR_MAGIC 0x4c444d31u
 #define DECODER_POINTS 768
-enum { DECODER_STATUS = 1, DECODER_CONSTELLATION = 2, DECODER_BUFFER = 3, DECODER_DVBT_HEALTH = 4, DECODER_WBFM = 5 };
+enum { DECODER_STATUS = 1, DECODER_CONSTELLATION = 2, DECODER_BUFFER = 3, DECODER_DVBT_HEALTH = 4, DECODER_WBFM = 5, DECODER_DX_SOFT_BITS = 6 };
 enum { DECODER_OFDM = 1, DECODER_FEC = 2, DECODER_TS = 4, DECODER_SERVICE = 8 };
 typedef struct {
     uint32_t magic, type;

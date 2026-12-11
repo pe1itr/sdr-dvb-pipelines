@@ -22,10 +22,11 @@ static gboolean draw_constellation(GtkWidget *widget, cairo_t *cr, gpointer data
     cairo_move_to(cr,left,top+size/2); cairo_line_to(cr,left+size,top+size/2);
     cairo_stroke(cr);
     /* Place ideal QPSK symbols (+/-1/sqrt(2)) at the quadrant centres. */
-    double scale=size/(4*.70710678);
+    gboolean dx=v->points.type==DECODER_DX_SOFT_BITS;
+    double scale=dx ? size/128.0 : size/(4*.70710678);
     cairo_set_source_rgb(cr,.65,.65,.65);
     unsigned order=v->active && v->status.constellation_order==8 ? 8 : 4;
-    for (unsigned i=0;i<order && v->status.constellation_order<=8;++i) {
+    for (unsigned i=0;!dx && i<order && v->status.constellation_order<=8;++i) {
         double angle=2*G_PI*i/order+(order==4 ? G_PI/4 : 0);
         double x=floor(left+size/2+cos(angle)*scale)+.5;
         double y=floor(top+size/2-sin(angle)*scale)+.5;
@@ -59,8 +60,12 @@ static gboolean draw_constellation(GtkWidget *widget, cairo_t *cr, gpointer data
     cairo_restore(cr);
     plot_font(cr,"sans",CAIRO_FONT_SLANT_NORMAL,CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_source_rgb(cr,.8,.8,.8); cairo_set_font_size(cr,12);
-    cairo_move_to(cr,left+6,top+16); cairo_show_text(cr,fresh ? "Q" : "No current constellation");
-    cairo_move_to(cr,left+size-14,top+size/2-6); cairo_show_text(cr,"I");
+    cairo_move_to(cr,left+6,top+16); cairo_show_text(cr,fresh ? (dx ? "LSB" : "Q") : "No current constellation");
+    cairo_move_to(cr,left+size-(dx ? 32 : 14),top+size/2-6); cairo_show_text(cr,dx ? "MSB" : "I");
+    if (dx) {
+        cairo_move_to(cr,left+6,top+size-6);
+        cairo_show_text(cr,"Zachte bits uit de trellis (4GFSK)");
+    }
     return FALSE;
 }
 
@@ -251,8 +256,17 @@ static void receive_frames(DecoderView *v) {
                     v->last_rf[i].time=v->status_time;
                 }
             }
-        } else if (frame.points.type==DECODER_CONSTELLATION && n==sizeof(DecoderConstellation) && frame.points.count<=DECODER_POINTS) {
+        } else if ((frame.points.type==DECODER_CONSTELLATION || frame.points.type==DECODER_DX_SOFT_BITS) && n==sizeof(DecoderConstellation) && frame.points.count<=DECODER_POINTS) {
             if (v->hardware_ts && v->mt_expected_khz && !v->mt_valid) continue;
+            if (v->points.type!=frame.points.type)
+                memset(v->history_time,0,sizeof(v->history_time));
+            if (!frame.points.count) {
+                v->points.type=frame.points.type;
+                v->points.count=0;
+                v->points_time=0;
+                memset(v->history_time,0,sizeof(v->history_time));
+                continue;
+            }
             v->points=frame.points; v->points_time=g_get_monotonic_time();
             v->points_received_us=g_get_real_time();
             v->history[v->history_next]=frame.points;
@@ -362,6 +376,10 @@ static void update_rds(DecoderView *v,gboolean active) {
 void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     v->active=active;
     receive_frames(v);
+    if (!strcmp(mode,"digiNICAM")) {
+        if (v->area) gtk_widget_queue_draw(v->area);
+        return;
+    }
     if (g_str_has_prefix(mode,"WBFM")) {
         gboolean stereo=active && v->wbfm_stereo_time &&
             g_get_monotonic_time()-v->wbfm_stereo_time<G_USEC_PER_SEC;

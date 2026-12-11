@@ -57,7 +57,10 @@ Upstream: https://github.com/cosinekitty/astronomy/tree/v2.1.19/source/c
 License: docs/licenses/Astronomy-Engine-MIT.txt (MIT).
 
 The FM-ATV NICAM core comes from pe1itr/nicam, revision 25f06a1,
-under Apache-2.0. Upstream notice follows.
+under Apache-2.0. The native PzN receiver in components/diginicam adapts
+the C library from src/diginicam in the same project, revision ec0ae1d.
+Its Apache-2.0 license is in components/fmatv/analog/nicam_core/LICENSE.
+Upstream notice follows.
 
 NICAM Direct QPSK Experiments
 Copyright 2026 Rob Hardenberg

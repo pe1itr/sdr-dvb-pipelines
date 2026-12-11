@@ -3398,6 +3398,42 @@ static gboolean exercise_amatv(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean exercise_diginicam(gpointer data) {
+    App *a=data;
+    select_standard(a->standard_box,STANDARD_DIGINICAM);
+    show_mode(NULL,a);
+    GtkWidget *submode=gtk_grid_get_child_at(GTK_GRID(a->pzn_controls),1,0);
+    g_assert_true(gtk_widget_get_mapped(submode));
+    g_assert_false(gtk_widget_get_visible(a->video_frame));
+    g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"diginicam");
+    GtkComboBox *box=GTK_COMBO_BOX(submode);
+    g_assert_cmpint(gtk_tree_model_iter_n_children(gtk_combo_box_get_model(box),NULL),==,PZN_MODES);
+    for (int i=0;i<PZN_MODES;i++) {
+        gtk_combo_box_set_active(box,i);
+        g_assert_cmpint(a->stage_count,==,2);
+        char *command=describe(a);
+        g_assert_nonnull(strstr(command,"--decoder-worker=diginicam"));
+        g_assert_nonnull(strstr(command,pzn_labels[i]));
+        g_free(command);
+    }
+    gtk_combo_box_set_active(box,0);
+    a->running=TRUE;
+    const char report[]="[diginicam] mode=4 sync=4 good=96 bad_crc=2 sequence=7 aux=41D2 id=AB<&123 \n";
+    record_log(a,report,sizeof(report)-1);
+    decoder_tick(a);
+    g_assert_cmpint(gtk_widget_get_valign(a->pzn_service),==,GTK_ALIGN_START);
+    g_assert_true(gtk_grid_get_child_at(GTK_GRID(a->pzn_service),0,0)==a->pzn_lamps[0]);
+    const char *values[]={"Auto","PzN 112 DX","AB<&123","7","0x41D2","96","2"};
+    for (unsigned i=0;i<G_N_ELEMENTS(values);i++)
+        g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[i])),==,values[i]);
+    a->pzn_time-=3*G_USEC_PER_SEC;
+    decoder_tick(a);
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[2])),==,"—");
+    a->running=FALSE;
+    gtk_main_quit();
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean exercise_wbfm_meter_height(gpointer data) {
     App *a=data;
     static int phase, initial_mode, compact_height;
@@ -3495,13 +3531,14 @@ int main(int argc, char **argv) {
     gboolean amatv_test=argc==3 && !strcmp(argv[1],"--test-amatv");
     gboolean detector_test=argc==3 && !strcmp(argv[1],"--test-fmatv-detector");
     gboolean splatter_test=argc==3 && !strcmp(argv[1],"--test-splatter");
+    gboolean pzn_test=argc==3 && !strcmp(argv[1],"--test-diginicam");
     gboolean meter_test=argc==3 && !strcmp(argv[1],"--test-wbfm-meter");
     gboolean fmatv_test=argc==3 && !strcmp(argv[1],"--test-fmatv");
     gboolean preset_test=argc==3 && !strcmp(argv[1],"--test-presets");
     gboolean moon_test=argc==3 && !strcmp(argv[1],"--test-moon");
     gboolean network_test=argc==3 && !strcmp(argv[1],"--test-network-info");
     gboolean pluto_test=argc==3 && !strcmp(argv[1],"--test-pluto-buffer");
-    if (pluto_test || amatv_test || detector_test || splatter_test || meter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
+    if (pzn_test || pluto_test || amatv_test || detector_test || splatter_test || meter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
     g_assert_cmpint(argc, ==, 2);
     App a = {.sr = 125000, .tune_fd = -1};
     a.config = g_key_file_new();
@@ -3509,7 +3546,7 @@ int main(int argc, char **argv) {
     a.directory = g_path_get_dirname(a.config_path);
     g_assert_true(g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL));
     signal(SIGPIPE, SIG_IGN);
-    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, pluto_test ? exercise_pluto_buffer : amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : meter_test ? exercise_wbfm_meter_height : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
+    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, pzn_test ? exercise_diginicam : pluto_test ? exercise_pluto_buffer : amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : meter_test ? exercise_wbfm_meter_height : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
     gui(&a,FALSE);
     g_assert_false(a.running);
     g_assert_cmpint(a.exit_code, ==, 0);
