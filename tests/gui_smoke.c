@@ -327,14 +327,14 @@ static void exercise_model_limits(App *a) {
     /* Check the actual popup renderer, not just the validation function. */
     GtkTreeModel *model=gtk_combo_box_get_model(GTK_COMBO_BOX(a->sr_box));
     GtkTreeIter iter;
-    g_assert_true(gtk_tree_model_iter_nth_child(model,&iter,NULL,4)); /* 333000 */
+    g_assert_true(gtk_tree_model_iter_nth_child(model,&iter,NULL,7)); /* 333000 */
     GtkCellRenderer *cell=gtk_cell_renderer_text_new();
     g_object_ref_sink(cell);
     rate_cell_data(GTK_CELL_LAYOUT(a->sr_box),cell,model,&iter,a);
     gboolean sensitive=TRUE;
     g_object_get(cell,"sensitive",&sensitive,NULL);
     g_assert_false(sensitive);
-    g_assert_true(gtk_tree_model_iter_nth_child(model,&iter,NULL,2)); /* 125000 */
+    g_assert_true(gtk_tree_model_iter_nth_child(model,&iter,NULL,5)); /* 125000 */
     rate_cell_data(GTK_CELL_LAYOUT(a->sr_box),cell,model,&iter,a);
     g_object_get(cell,"sensitive",&sensitive,NULL);
     g_assert_true(sensitive); g_object_unref(cell);
@@ -1926,7 +1926,7 @@ static void exercise_s2_automatic(App *a) {
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->s2_gpu_box),FALSE);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->ldpc_workers_box),1);
 #endif
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),2); // 125k
+    gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),5); // 125k
     char *command=describe(a);
     g_assert_nonnull(strstr(command,"'--fastlock'"));
     g_assert_nonnull(strstr(command,"'--ldpc-batch' '1'")); g_free(command);
@@ -1942,7 +1942,7 @@ static void exercise_s2_automatic(App *a) {
     g_assert_nonnull(strstr(command,"'--ldpc-batch' '1'")); g_free(command);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->ldpc_latency_box),0);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->s2_acquisition_box),0);
-    gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),2);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),5);
     command=describe(a);
     g_assert_nonnull(strstr(command,"'--fastlock'"));
     g_assert_nonnull(strstr(command,"'--ldpc-batch' '1'")); g_free(command);
@@ -2546,6 +2546,13 @@ static gboolean exercise(gpointer data) {
         g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->fec_box), "11"));
         pipeline=describe(a);
         g_assert_nonnull(strstr(pipeline,"'--fec' '7/8'")); g_free(pipeline);
+        select_standard(a->standard_box, 0);
+        g_assert_cmpint(a->fec, ==, 11); /* DVB-S can retain 7/8. */
+        pipeline=describe(a);
+        g_assert_nonnull(strstr(pipeline,"'--cr' '7/8'")); g_free(pipeline);
+        g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->fec_box), "8"));
+        pipeline=describe(a);
+        g_assert_nonnull(strstr(pipeline,"'--cr' '5/6'")); g_free(pipeline);
         select_standard(a->standard_box, 1);
         g_assert_false(gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->fec_box), "11"));
         select_standard(a->standard_box, 2);

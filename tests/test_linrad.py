@@ -256,7 +256,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_all_parameter_combinations(self):
         for standard in ("DVB-S", "DVB-S2", "DVB-T"):
-            rates = (35000, 40000, 150000, 250000, 333000, 500000) if standard == "DVB-T" else (35000, 66000, 125000, 250000, 333000)
+            rates = (35000, 40000, 150000, 250000, 333000, 500000) if standard == "DVB-T" else (25000, 30000, 33000, 35000, 66000, 125000, 250000, 333000)
             guards = ("1/32", "1/16", "1/8", "auto") if standard == "DVB-T" else ("1/32",)
             code_rates = ("1/2", "2/3", "3/4", "5/6", "7/8") if standard == "DVB-T" else ("1/2", "2/3")
             for sr, fec, gi, scatter in itertools.product(rates, code_rates, guards, (False, True)):
@@ -743,6 +743,21 @@ class PipelineTests(unittest.TestCase):
     def write_config(self, cfg, path):
         with path.open("w") as f:
             cfg.write(f)
+
+    def test_b210_narrowband_sample_rate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, path = self.config(tmp)
+            for rate in ("250000", "500000", "1000000"):
+                with self.subTest(rate=rate):
+                    cfg["b210"]["sample_rate"] = rate
+                    self.write_config(cfg, path)
+                    preview = subprocess.check_output(
+                        [UI, "--config", path, "--source", "b210", "--standard", "DVB-S",
+                         "--sr", "125000", "--fec", "2/3", "--print-pipeline"], text=True)
+                    source, decoder, *_ = [shlex.split(line) for line in preview.splitlines()
+                                           if line.startswith("'")]
+                    self.assertEqual(source[source.index("--sample-rate") + 1], rate)
+                    self.assertEqual(decoder[decoder.index("-f") + 1], rate)
 
     def test_config_quoting_and_format(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -197,7 +197,7 @@ class LeanDvbTests(unittest.TestCase):
         self.assertEqual(single, bitflip)
 
     def test_dvbs(self):
-        for fec in ('1/2', '2/3'):
+        for fec in ('1/2', '2/3', '3/4', '5/6', '7/8'):
             with self.subTest(fec=fec), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                 sock.bind(('127.0.0.1', 0))
                 sock.settimeout(1)

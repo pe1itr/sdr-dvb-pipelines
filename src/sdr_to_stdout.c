@@ -220,7 +220,7 @@ int main(int argc, char **argv) {
                     freq > RTLSDR_MAX_FREQUENCY || gain < 0 || gain > RTLSDR_MAX_GAIN) : afedri ? (rate < 48000 || rate > 2400000 || rate != floor(rate) ||
                    freq < 0 || freq > 35000000 || !afedri_gain_valid(gain) ||
                    port < 1 || port > 65535 || port != floor(port)) : sdriq ? (!sdriq_rate_valid(rate) || freq < 500 || freq > 30000000 || !sdriq_gain_valid(gain)) :
-         (rate < 2000000 || rate > (hackrf ? 20000000 : 61440000) ||
+         (rate < (hackrf ? 2000000 : 1) || rate > (hackrf ? 20000000 : 61440000) ||
           freq < (hackrf ? 1000000 : 70000000) || freq > 6000000000.0 || gain < (hackrf ? HACKRF_VGA_BASE : 0) || gain > (hackrf ? HACKRF_GAIN_MAX : 76)))) {
         fprintf(stderr, "Invalid source, format, rate, frequency or gain\n");
         if (airspyr2) fprintf(stderr,"Airspy R2: frequency 24000000..1700000000 Hz; rate 2500000 or 10000000; gain setting 0..45 in whole steps\n");
@@ -273,6 +273,9 @@ int main(int argc, char **argv) {
     /* About 5 ms of Afedri IQ per DSP/audio block, at most one FIR block.
      * A 16k FFT for each 256-sample datagram otherwise costs ~20x as much. */
     size_t block_samples = lime ? (size_t)fmax(256, fmin(65536, ceil(rate/100/256)*256)) : fcdpp ? 2048 : afedri ? (size_t)fmax(256, fmin(8192, ceil(rate/200/256)*256)) : (float_stream || rsp) ? 2048 : rtlsdr ? 8192 : 65536;
+    /* At narrow B210 rates keep each read below the 100 ms receive timeout. */
+    if (!strcmp(source, "b210"))
+        block_samples = (size_t)fmin(block_samples, fmax(1, ceil(rate / 30)));
     float *shifted=(receiver_offset != 0 || moon.tx) ? malloc(block_samples*2*sizeof(float)) : NULL;
     if ((receiver_offset != 0 || moon.tx) && !shifted) { fprintf(stderr,"Cannot allocate DVB offset buffer\n"); goto done; }
     if (pluto) {
@@ -479,7 +482,7 @@ int main(int argc, char **argv) {
             double until=monotonic_seconds()+.25;
             while (monotonic_seconds()<until && !stopped) {
                 size_t got=0;void *buffers[]={iq};
-                U(uhd_rx_streamer_recv(rx,buffers,65536,&md,.1,false,&got));
+                U(uhd_rx_streamer_recv(rx,buffers,block_samples,&md,.1,false,&got));
                 if (atomic_load(&mixer.failed)) goto done;
             }
         }
@@ -623,7 +626,7 @@ int main(int argc, char **argv) {
             got = (size_t)n;
         } else {
             sdr_rx_begin(&rx_timing,monotonic_seconds());
-            U(uhd_rx_streamer_recv(rx, buffers, 65536, &md, .1, false, &got));
+            U(uhd_rx_streamer_recv(rx, buffers, block_samples, &md, .1, false, &got));
             double recv_end = monotonic_seconds();
             uhd_rx_metadata_error_code_t code; U(uhd_rx_metadata_error_code(md, &code));
             sdr_rx_end(&rx_timing,recv_end,got,code==UHD_RX_METADATA_ERROR_CODE_OVERFLOW,

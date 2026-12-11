@@ -253,8 +253,8 @@ static gboolean valid_fec(App *a, int fec) {
     if (fec < 0 || fec >= (int)G_N_ELEMENTS(fecs)) return FALSE;
     if (a->standard >= 3 || hardware_ts_source(a)) return fec == 0; /* automatic L1 signalling */
     if (a->standard == 1) return modcods[a->constellation][fec] != 0;
-    if (a->standard == 2) return fec < 3 || !strcmp(fecs[fec], "5/6") || !strcmp(fecs[fec], "7/8");
-    return fec < 3;
+    /* DVB-S QPSK and DVB-T use the same five convolutional code rates. */
+    return fec < 3 || !strcmp(fecs[fec], "5/6") || !strcmp(fecs[fec], "7/8");
 }
 static const char *guards[] = {"1/32", "1/16", "1/8", "auto"};
 static const char *sources[] = {"linrad", "hackrf", "b210", "sdriq", "afedri", "rtlsdr", "fcdpp", "lime", "rsp1a", "rsp1b", "rsp2", "airspyhf", "airspyr2", "pluto", "file"
@@ -292,7 +292,7 @@ static gboolean udp_output(App *a) {
 static const char *ffplay_args = "-hide_banner -loglevel warning -autoexit -f mpegts";
 static gboolean use_scatter(App *a) { return a->standard < 4 && a->scatter; }
 static const int airspyr2_rates[] = {2500000, 10000000};
-static const int sat_rates[] = {35000, 66000, 125000, 250000, 333000, 500000, 1000000, 1500000, 2000000, 4000000, 5000000};
+static const int sat_rates[] = {25000, 30000, 33000, 35000, 66000, 125000, 250000, 333000, 500000, 1000000, 1500000, 2000000, 4000000, 5000000};
 static const int dab_rates[] = {1536000};
 static const char *dab_profiles[] = {"normal", "weak", "aircraft"};
 static int dab_channel(App *a) {
@@ -782,7 +782,7 @@ static void build_iq_stages(App *a) {
     if (a->window) add(s, "--control-stdin");
     } else {
         const char *section = sources[a->source];
-        sample_rate = integer_setting(a, section, "sample_rate", a->source == SOURCE_PLUTO ? 2083334 : a->source == SOURCE_AIRSPYR2 ? 2500000 : a->source == SOURCE_AIRSPYHF ? 1000 : rx_rsp(sources[a->source]) ? 62500 : a->source == SOURCE_LIME ? LIME_RX_MIN_RATE : a->source == SOURCE_FCDPP ? FUNCUBE_RATE : a->source == SOURCE_RTLSDR ? 225001 : a->source == SOURCE_AFEDRI ? 48000 : a->source == 3 ? 8138 : 2000000,
+        sample_rate = integer_setting(a, section, "sample_rate", a->source == SOURCE_PLUTO ? 2083334 : a->source == SOURCE_AIRSPYR2 ? 2500000 : a->source == SOURCE_AIRSPYHF ? 1000 : rx_rsp(sources[a->source]) ? 62500 : a->source == SOURCE_LIME ? LIME_RX_MIN_RATE : a->source == SOURCE_FCDPP ? FUNCUBE_RATE : a->source == SOURCE_RTLSDR ? 225001 : a->source == SOURCE_AFEDRI ? 48000 : a->source == 3 ? 8138 : a->source == 1 ? 2000000 : 1,
                                       a->source == SOURCE_PLUTO ? 61440000 : a->source == SOURCE_AIRSPYR2 ? 10000000 : a->source == SOURCE_AIRSPYHF ? 768000 : rx_rsp(sources[a->source]) ? 10000000 : a->source == SOURCE_LIME ? LIME_RX_MAX_RATE : a->source == SOURCE_FCDPP ? FUNCUBE_RATE : a->source == SOURCE_RTLSDR ? 3200000 : a->source == SOURCE_AFEDRI ? 2400000 : a->source == 3 ? 196078 : a->source == 1 ? 20000000 : 61440000);
         if (a->source == SOURCE_RTLSDR && !rtlsdr_rate_valid(sample_rate)) fatal("Invalid RTL-SDR sample rate: %d", sample_rate);
         if (a->source == 3 && !sdriq_rate_valid(sample_rate)) fatal("Invalid SDR-IQ sample rate: %d", sample_rate);
@@ -3327,7 +3327,7 @@ static void source_changed(GtkWidget *widget, gpointer data) {
         gtk_spin_button_set_range(GTK_SPIN_BUTTON(a->frequency_box),
             ranges ? 0 : rx_frequency_min(section)/1000.0, ranges ? 1e9 : rx_frequency_max(section)/1000.0);
         gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->frequency_box), 3);
-        gtk_spin_button_set_range(GTK_SPIN_BUTTON(a->rate_box), a->source == SOURCE_PLUTO ? 2083334 : a->source == SOURCE_AIRSPYR2 ? 2500000 : a->source == SOURCE_AIRSPYHF ? 1000 : rx_rsp(sources[a->source]) ? 62500 : a->source == SOURCE_LIME ? LIME_RX_MIN_RATE : a->source == SOURCE_FCDPP ? FUNCUBE_RATE : a->source == SOURCE_RTLSDR ? 225001 : a->source == SOURCE_AFEDRI ? 48000 : a->source == 3 ? 8138 : hardware_source(a) ? 2000000 : 1,
+        gtk_spin_button_set_range(GTK_SPIN_BUTTON(a->rate_box), a->source == SOURCE_PLUTO ? 2083334 : a->source == SOURCE_AIRSPYR2 ? 2500000 : a->source == SOURCE_AIRSPYHF ? 1000 : rx_rsp(sources[a->source]) ? 62500 : a->source == SOURCE_LIME ? LIME_RX_MIN_RATE : a->source == SOURCE_FCDPP ? FUNCUBE_RATE : a->source == SOURCE_RTLSDR ? 225001 : a->source == SOURCE_AFEDRI ? 48000 : a->source == 3 ? 8138 : a->source == 1 ? 2000000 : 1,
                                   a->source == SOURCE_PLUTO ? 61440000 : a->source == SOURCE_AIRSPYR2 ? 10000000 : a->source == SOURCE_AIRSPYHF ? 768000 : rx_rsp(sources[a->source]) ? 10000000 : a->source == SOURCE_LIME ? LIME_RX_MAX_RATE : a->source == SOURCE_FCDPP ? FUNCUBE_RATE : a->source == SOURCE_RTLSDR ? 3200000 : a->source == SOURCE_AFEDRI ? 2400000 : a->source == 3 ? 196078 : a->source == 1 ? 20000000 : a->source == 2 ? 61440000 : 100000000);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->rate_box),
             integer_setting(a, section, "sample_rate", 1, 100000000));
@@ -3475,7 +3475,9 @@ static void populate_rates(App *a) {
     int count = a->standard >= 3 ? 1 : a->standard == 2 ? (int)G_N_ELEMENTS(terrestrial_rates) : (int)G_N_ELEMENTS(sat_rates), active = -1;
     g_signal_handlers_block_by_func(a->sr_box, selection_changed, a);
     gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(a->sr_box));
+    int default_index = 0;
     for (int i = 0; i < count; ++i) {
+        if (a->standard < 2 && rates[i] == 125000) default_index = i;
         char *label = g_strdup_printf("%d", rates[i]);
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(a->sr_box), label); g_free(label);
         if (rates[i] == a->sr) active = i;
@@ -3485,7 +3487,7 @@ static void populate_rates(App *a) {
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(a->sr_box),label); g_free(label);
         active=count;
     }
-    if (active < 0) active = a->standard >= 2 ? 0 : 2;
+    if (active < 0) active = default_index;
     if (active<count) a->sr = rates[active];
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box), active);
     if (a->standard >= 3) { a->gi=3; gtk_combo_box_set_active(GTK_COMBO_BOX(a->gi_box),3); }
@@ -7661,7 +7663,7 @@ int main(int argc, char **argv) {
           , "SOURCE"},
         {"config", 'c', 0, G_OPTION_ARG_FILENAME, &config, "Custom configuration file", "FILE"},
         {"standard", 0, 0, G_OPTION_ARG_STRING, &standard, "DVB-S, DVB-S2, DVB-T, DVB-T2, AM-ATV, FM-ATV, DAB, WBFM-CCIR, WBFM-OIRT or NICAM-728", "MODE"},
-        {"sr", 0, 0, G_OPTION_ARG_INT, &sr, "Symbol rate (35000, 66000, 125000, 250000, 333000, 500000, 1000000, 1500000, 2000000, 4000000, 5000000; DVB-T BW: 35000, 40000, 150000, 250000, 333000, 500000, 1000000, 2000000; DVB-T2 BW: 8000000)", "RATE"},
+        {"sr", 0, 0, G_OPTION_ARG_INT, &sr, "Symbol rate (25000, 30000, 33000, 35000, 66000, 125000, 250000, 333000, 500000, 1000000, 1500000, 2000000, 4000000, 5000000; DVB-T BW: 35000, 40000, 150000, 250000, 333000, 500000, 1000000, 2000000; DVB-T2 BW: 8000000)", "RATE"},
         {"plp", 0, 0, G_OPTION_ARG_INT, &plp, "DVB-T2 PLP ID (-1 = automatic, 0..255 = explicit)", "ID"},
         {"fec", 0, 0, G_OPTION_ARG_STRING, &fec, "FEC supported by the standard/constellation (e.g. 3/4)", "FEC"},
         {"gi", 0, 0, G_OPTION_ARG_STRING, &gi, "DVB-T: 1/32, 1/16, 1/8 or auto", "GI"},
