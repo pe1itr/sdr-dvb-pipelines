@@ -176,6 +176,7 @@ GtkWidget *decoder_view_create(DecoderView *v) {
 void decoder_view_stop(DecoderView *v) {
     if (v->fd>=0 && v->port) close(v->fd);
     v->fd=-1; v->port=0; v->active=FALSE;
+    memset(v->last_rf,0,sizeof(v->last_rf));
     memset(v->dvbt_lamp_last_seen,0,sizeof(v->dvbt_lamp_last_seen));
     v->selected_service_id=0;
     v->service_valid=FALSE; v->selected_service[0]=v->selected_provider[0]=0;
@@ -243,6 +244,13 @@ static void receive_frames(DecoderView *v) {
             v->status.fec[sizeof(v->status.fec)-1]=0;
             v->status.guard[sizeof(v->status.guard)-1]=0;
             v->status_time=g_get_monotonic_time();
+            if (!v->hardware_ts) {
+                const float rf[]={v->status.cfo_hz,v->status.rms_dbfs,v->status.peak_dbfs};
+                for (unsigned i=0;i<G_N_ELEMENTS(rf);++i) if (isfinite(rf[i])) {
+                    v->last_rf[i].value=rf[i];
+                    v->last_rf[i].time=v->status_time;
+                }
+            }
         } else if (frame.points.type==DECODER_CONSTELLATION && n==sizeof(DecoderConstellation) && frame.points.count<=DECODER_POINTS) {
             if (v->hardware_ts && v->mt_expected_khz && !v->mt_valid) continue;
             v->points=frame.points; v->points_time=g_get_monotonic_time();
@@ -279,7 +287,8 @@ static void measurement(GtkWidget *widget, const char *format, double value) {
     char text[32];
     if (isfinite(value)) g_snprintf(text,32,format,value);
     else g_strlcpy(text,"—",32);
-    set_value(widget,text);
+    if (strcmp(gtk_label_get_text(GTK_LABEL(widget)),text))
+        set_value(widget,text);
 }
 
 static void update_margin(DecoderView *v, gboolean fresh, const char *mode) {
@@ -450,8 +459,15 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
         measurement(v->snr,"%.1f",satellite ? s->mer_db : s->snr_db);
         if (satellite) set_value(v->pilot,s2 && s->modcod>0 ? (s->pilots ? "on" : "off") : "");
         else measurement(v->pilot,"%.0f",100*s->pilot_lock);
-        measurement(v->cfo,"%+.1f",s->cfo_hz);
-        measurement(v->rms,"%.1f",s->rms_dbfs); measurement(v->peak,"%.1f",s->peak_dbfs);
+        GtkWidget *rf_fields[]={v->cfo,v->rms,v->peak};
+        float rf[]={s->cfo_hz,s->rms_dbfs,s->peak_dbfs};
+        for (unsigned i=0;i<G_N_ELEMENTS(rf);++i) {
+            /* Intermediate decoder reports can omit individual measurements. */
+            if (!isfinite(rf[i]) && !v->hardware_ts && !dab && v->last_rf[i].time &&
+                now-v->last_rf[i].time<2*G_USEC_PER_SEC)
+                rf[i]=v->last_rf[i].value;
+            measurement(rf_fields[i],i==0 ? "%+.1f" : "%.1f",rf[i]);
+        }
         set_value(v->service,s->service); set_value(v->provider,s->provider);
         if (s->buffer_valid && isfinite(s->buffer_percent))
             g_snprintf(text,sizeof(text),"%.0f",CLAMP(s->buffer_percent,0,100));

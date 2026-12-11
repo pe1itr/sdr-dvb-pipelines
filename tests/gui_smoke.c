@@ -760,7 +760,17 @@ static void exercise_decoder_view(App *a) {
     v->service_valid=FALSE;
     decoder_view_tick(v,TRUE,"DVB-T");
     g_assert_cmpstr(v->status.service,==,"");
-    status.rms_dbfs=NAN;
+    /* A complete report and a partial one may arrive in the same GUI tick. */
+    status.cfo_hz=0; status.rms_dbfs=-26.5f; status.peak_dbfs=-12.0f;
+    sendto(sender,&status,sizeof(status),0,(struct sockaddr *)&dest,sizeof(dest));
+    status.cfo_hz=status.rms_dbfs=status.peak_dbfs=NAN;
+    sendto(sender,&status,sizeof(status),0,(struct sockaddr *)&dest,sizeof(dest));
+    decoder_view_tick(v,TRUE,"DVB-T");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->cfo)),==,"+0.0");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rms)),==,"-26.5");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->peak)),==,"-12.0");
+    g_assert_true(isnan(v->status.rms_dbfs));
+    v->last_rf[1].time-=3*G_USEC_PER_SEC;
     sendto(sender,&status,sizeof(status),0,(struct sockaddr *)&dest,sizeof(dest));
     decoder_view_tick(v,TRUE,"DVB-T");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->rms)),==,"—");

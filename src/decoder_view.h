@@ -29,6 +29,10 @@ typedef struct {
     gboolean service_valid;
     guint16 selected_service_id;
     gint64 dvbt_lamp_last_seen[4];
+    struct {
+        gint64 time;
+        float value;
+    } last_rf[3]; /* CFO, RMS, peak in decoder status frames */
     DecoderConstellation points;
     DecoderConstellation history[DECODER_HISTORY_FRAMES];
     gint64 history_time[DECODER_HISTORY_FRAMES];
