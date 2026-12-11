@@ -4,11 +4,12 @@
 #include <stdint.h>
 #define IQ_FILTER_TAPS 8193
 #define IQ_FILTER_DELAY 4096
-/* Symmetric real FIR on complex IQ: fixed delay, no resampling or IQ rotation.
+/* Fixed-delay FIR on complex IQ. The optional signed center translates the passband.
  * bandwidth is total -6 dB width in Hz; zero is bit-exact bypass. */
 typedef struct IQBandFilter IQBandFilter;
 int iq_bandfilter_valid(double rate, double bandwidth);
 IQBandFilter *iq_bandfilter_create(double rate, double bandwidth);
+IQBandFilter *iq_bandfilter_create_at(double rate,double bandwidth,double center);
 void iq_bandfilter_capture(IQBandFilter *filter,const char *source,double offset);
 int iq_bandfilter_set(IQBandFilter *filter, double bandwidth);
 void iq_bandfilter_process(IQBandFilter *filter, uint8_t *iq, size_t samples, int u8);

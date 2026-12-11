@@ -13,7 +13,7 @@
 #define BLOCK (NFFT-HISTORY)
 #define PI 3.14159265358979323846
 struct IQBandFilter {
-    double rate, bandwidth;
+    double rate, bandwidth, center;
     const char *splatter_control;
     WbfmSplatter *splatter;
     int next_control;
@@ -34,7 +34,7 @@ void iq_bandfilter_destroy(IQBandFilter *f) {
     fftwf_free(f->time); fftwf_free(f->freq); fftwf_free(f->response); fftwf_free(f->history); free(f);
 }
 int iq_bandfilter_set(IQBandFilter *f, double bandwidth) {
-    if (!iq_bandfilter_valid(f->rate, bandwidth)) return -1;
+    if (!iq_bandfilter_valid(f->rate, bandwidth) || fabs(f->center)+bandwidth/2 > f->rate/2) return -1;
     if (bandwidth == f->bandwidth) return 0;
     if (bandwidth > 0) {
         memset(f->time, 0, NFFT*sizeof(*f->time));
@@ -49,6 +49,15 @@ int iq_bandfilter_set(IQBandFilter *f, double bandwidth) {
             sum += h*(i == IQ_FILTER_DELAY ? 1 : 2);
         }
         for (size_t i = 0; i < IQ_FILTER_TAPS; ++i) f->time[i][0] /= (float)sum;
+        if (f->center) {
+            double step=2*PI*f->center/f->rate;
+            for (int i=0;i<IQ_FILTER_TAPS;++i) {
+                double phase=(i-IQ_FILTER_DELAY)*step;
+                float tap=f->time[i][0];
+                f->time[i][0]=tap*cos(phase);
+                f->time[i][1]=tap*sin(phase);
+            }
+        }
         fftwf_execute(f->forward);
         memcpy(f->response, f->freq, NFFT*sizeof(*f->freq));
     }
@@ -57,10 +66,13 @@ int iq_bandfilter_set(IQBandFilter *f, double bandwidth) {
     return 0;
 }
 IQBandFilter *iq_bandfilter_create(double rate, double bandwidth) {
-    if (!iq_bandfilter_valid(rate, bandwidth)) return NULL;
+    return iq_bandfilter_create_at(rate,bandwidth,0);
+}
+IQBandFilter *iq_bandfilter_create_at(double rate,double bandwidth,double center) {
+    if (!iq_bandfilter_valid(rate, bandwidth) || !isfinite(center) || fabs(center)+bandwidth/2>rate/2) return NULL;
     IQBandFilter *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
-    f->rate = rate;
+    f->rate = rate; f->center=center;
     if (rate>=400000) f->splatter_control=getenv("LINRAD_WBFM_SPLATTER");
     if (f->splatter_control) {
         iq_bandfilter_capture(f,"file",0);

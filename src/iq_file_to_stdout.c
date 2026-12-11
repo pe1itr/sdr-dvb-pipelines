@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
     char *path=NULL, *format=NULL;
     gint64 start_at=0;
     int header=0; Replay r={0};
-    double offset=0;
+    double offset=0, filter_center=0;
     char *moon_spec=NULL; MoonTracker moon={0};
     GOptionEntry entries[]={
         {"in",0,0,G_OPTION_ARG_FILENAME,&path,"IQ file","FILE"},
@@ -89,6 +89,7 @@ int main(int argc, char **argv) {
         {"header-bytes",0,0,G_OPTION_ARG_INT,&header,"Bytes to skip at the start","N"},
         {"moon-track",0,0,G_OPTION_ARG_STRING,&moon_spec,"EME RX grid,DX grid,TX Hz,IQ center Hz,width Hz","SPEC"},
         {"receiver-offset",0,0,G_OPTION_ARG_DOUBLE,&offset,"Channel offset from recording center","HZ"},
+        {"filter-center",0,0,G_OPTION_ARG_DOUBLE,&filter_center,"IQ filter center offset","HZ"},
         {"filter-bandwidth",0,0,G_OPTION_ARG_DOUBLE,&r.bandwidth,"Total IQ bandwidth; 0=bypass","HZ"},
         {"control-stdin",0,0,G_OPTION_ARG_NONE,&r.control,"Live bandwidth commands on stdin",NULL}, {NULL}
     };
@@ -130,7 +131,7 @@ int main(int argc, char **argv) {
         flags=fcntl(STDIN_FILENO,F_GETFL);
         if (flags<0 || fcntl(STDIN_FILENO,F_SETFL,flags|O_NONBLOCK)<0) { perror("stdin"); fclose(file); return 1; }
     }
-    r.filter=iq_bandfilter_create(r.rate,r.bandwidth);
+    r.filter=iq_bandfilter_create_at(r.rate,r.bandwidth,filter_center);
     if (!r.filter) { fprintf(stderr,"[iq-file] Cannot create IQ filter\n"); fclose(file); return 1; }
     gboolean u8=!strcmp(format,"u8"), cf32=!strcmp(format,"cf32");
     size_t stride=u8 ? 2 : cf32 ? 8 : 4, chunk=CLAMP(r.rate/100,1,8192);

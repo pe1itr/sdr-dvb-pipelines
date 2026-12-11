@@ -91,9 +91,11 @@ class LeanDvbTests(unittest.TestCase):
         return self.cache[key]
 
     def receive(self, iq, standard='DVB-S2', modcod=5, short=False, fec='1/2',
-                soft=True, workers=1, batch=1, rate=125000, env=None):
+                soft=True, workers=1, batch=1, rate=125000, env=None, shift=0):
         args = [RX, '--decoder-worker=leansdr', '--standard', standard, '--s16',
                 '-f', str(4*rate), '--sr', str(rate), '--sampler', 'rrc', '--rrc-rej', '30']
+        if shift:
+            args += ['--derotate', str(shift)]
         if standard == 'DVB-S2':
             args += ['--modcods', str(1 << modcod), '--framesizes', '2' if short else '1']
             args += (['--ldpc-helper', 'builtin', '--nhelpers', str(workers), '--ldpc-batch', str(batch)]
@@ -119,6 +121,16 @@ class LeanDvbTests(unittest.TestCase):
             indices.append(index)
         self.assertEqual(indices, list(range(indices[0], indices[-1]+1)))
         return p.stdout
+
+    def test_signed_mode_shift(self):
+        import numpy as np
+        for standard,shift in (('DVB-S',125000),('DVB-S2',-125000)):
+            iq = np.frombuffer(self.iq(standard=standard),'<i2').reshape(-1,2)
+            signal = iq[:,0].astype(float) + 1j*iq[:,1]
+            phase = np.array([1,1j,-1,-1j]) if shift>0 else np.array([1,-1j,-1,1j])
+            signal *= phase[np.arange(len(signal))%4]
+            shifted = np.column_stack((signal.real,signal.imag)).clip(-32768,32767).astype('<i2')
+            self.receive(shifted.tobytes(),standard=standard,shift=shift)
 
     def test_acquisition_issue_41_normal_frames(self):
         # Reported failures: QPSK 3/5 and 5/6 normal frames.

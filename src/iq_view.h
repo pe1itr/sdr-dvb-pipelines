@@ -116,6 +116,7 @@ static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
         /* Right-align the bandwidth just inside the right filter boundary;
          * recompute its position on every draw so it follows the moving line. */
         g_snprintf(text,sizeof(text),"BW %.0f Hz%s",v->bandwidth,v->enabled ? "" : " (off)");
+        if (shift) g_snprintf(text,sizeof(text),"Shift %+.3f kHz · BW %.0f Hz%s",shift/1000,v->bandwidth,v->enabled ? "" : " (off)");
         cairo_text_extents_t ext; cairo_text_extents(cr,text,&ext);
         double tx=CLAMP(center+half-6-ext.width-ext.x_bearing,left,right-ext.width), ty=top+18;
         cairo_set_source_rgba(cr,0,0,0,.85);

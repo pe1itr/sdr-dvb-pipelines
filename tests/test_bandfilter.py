@@ -23,6 +23,13 @@ class BandfilterTests(unittest.TestCase):
         expected = 12000*np.exp(2j*np.pi*frequency*(n-4096)/rate)
         return actual[10000:], expected[10000:]
 
+    def test_signed_filter_center(self):
+        for center in (-32000,32000):
+            for delta,gain in ((0,1),(-8000,1),(8000,1),(-10000,.5),(10000,.5),
+                               (-12000,0),(12000,0),(-center,0)):
+                actual, expected = self.tone(center+delta,20000,change=(center,))
+                self.assertAlmostEqual(abs(np.mean(actual/expected)),gain,delta=.001)
+
     def test_bypass_bit_exact_both_formats(self):
         raw = np.random.default_rng(12).integers(0, 256, 100004, dtype=np.uint8).tobytes()
         for u8 in (False, True):

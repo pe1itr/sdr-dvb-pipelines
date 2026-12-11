@@ -2,10 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 int main(int argc, char **argv) {
-    if (argc != 5 && argc != 7) return 2;
+    if (argc < 5 || argc > 7) return 2;
     int u8 = atoi(argv[3]); size_t block = strtoul(argv[4], NULL, 10), bytes = u8 ? 2 : 4;
     if (!block || block > 65536) return 2;
-    IQBandFilter *filter = iq_bandfilter_create(atof(argv[1]), atof(argv[2]));
+    IQBandFilter *filter = iq_bandfilter_create_at(atof(argv[1]), atof(argv[2]), argc==6 ? atof(argv[5]) : 0);
     if (!filter) return 2;
     unsigned char *data = malloc(block*bytes);
     if (!data) return 1;

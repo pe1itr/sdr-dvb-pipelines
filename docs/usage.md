@@ -176,6 +176,7 @@ deze instellingen automatisch. Een nieuwe opname overschrijft geen bestaande
 bestanden. Bij een schrijffout of een volle opnamebuffer stopt de opname met een
 melding; de ontvangst blijft doorlopen.
 
+- **Mode → Tune shift (kHz)** selecteert bij DVB-S, DVB-S2 en DVB-T de demodulatorfrequentie ten opzichte van het IQ-midden. Elke mode onthoudt zijn eigen shift. De streep in spectrum en waterval en het BW-filter volgen die instelling. Het frequentiedisplay en de pijltjes stemmen het IQ-midden af.
 - **Input**: input, samplerate, IQ-formaat, LO-offset, afstemstap,
   device-argumenten, antenne en UHD-images;
   bij Linrad het UDP-adres, de poort, de headerlengte en de frequentie voor de schaal.

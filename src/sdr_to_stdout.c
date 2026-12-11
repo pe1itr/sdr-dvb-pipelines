@@ -128,7 +128,7 @@ int main(int argc, char **argv) {
 #endif
     const char *source = "", *args = "", *images = "", *antenna = "", *format = "s16";
     double rate = 10000000, freq = 437000000, gain = 30, actual = 0;
-    double bandwidth = 0, receiver_offset = 0, channel_bandwidth = 0;
+    double bandwidth = 0, receiver_offset = 0, filter_center = 0, channel_bandwidth = 0;
     const char *ip = "192.168.0.118", *bind_ip = "0.0.0.0";
     double port = 50005;
     int control_stdin = 0, dab_lo=0, hackrf_amp=-1;
@@ -183,6 +183,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(key, "--format")) format = v;
         else if (!strcmp(key, "--receiver-offset")) receiver_offset = number(v);
         else if (!strcmp(key, "--channel-bandwidth")) channel_bandwidth = number(v);
+        else if (!strcmp(key, "--filter-center")) filter_center = number(v);
         else if (!strcmp(key, "--filter-bandwidth")) bandwidth = number(v);
         else if (!strcmp(key, "--sample-rate")) rate = number(v);
         else if (!strcmp(key, "--frequency")) freq = number(v);
@@ -260,7 +261,7 @@ int main(int argc, char **argv) {
     SoapySDRDevice *dev = NULL; SoapySDRStream *stream = NULL;
     int result = 1, started = 0;
     IQOutput *output = NULL;
-    IQBandFilter *filter = iq_bandfilter_create(rate, bandwidth);
+    IQBandFilter *filter = iq_bandfilter_create_at(rate,bandwidth,filter_center);
     if (!filter) { fprintf(stderr, "Cannot create IQ bandfilter\n"); return 1; }
     unsigned long overflows = 0;
     SdrRxTiming rx_timing = {0};
@@ -539,7 +540,7 @@ int main(int argc, char **argv) {
             if (*dab_state_dir && control.tune_generation) {
                 dab_generation=control.tune_generation;
                 dab_settle=(size_t)(rate*.05); /* discard tuner/driver settling IQ, keep streaming */
-                iq_bandfilter_destroy(filter);filter=iq_bandfilter_create(rate,bandwidth);
+                iq_bandfilter_destroy(filter);filter=iq_bandfilter_create_at(rate,bandwidth,filter_center);
                 if (!filter) goto done;
             }
             fprintf(stderr, "[SDR] Tuned to %.0f Hz; decoder may need to reacquire\n", freq);

@@ -115,7 +115,7 @@ typedef struct {
     char *config_path, *directory;
     int standard, sr, fec, gi, exit_code, source, constellation;
     GtkWidget *source_box, *rate_box, *sdriq_rate_box, *frequency_box, *format_box;
-    GtkWidget *converter_ranges_button, *frequency_button, *frequency_display, *frequency_calculation, *gain_display, *offset_box, *receiver_offset_box, *step_box;
+    GtkWidget *converter_ranges_button, *frequency_button, *frequency_display, *frequency_calculation, *gain_display, *offset_box, *shift_row, *receiver_offset_box, *step_box;
     GtkWidget *filter_box;
     GtkWidget *config_dialog, *hardware, *hardware_stack, *renderer_panel, *renderer_box;
     GtkWidget *b210_input_box;
@@ -371,10 +371,15 @@ static void select_rtlsdr_serial(App *a, const char *serial) {
 
 /* Converter LO changes RF labels; receiver offset selects a channel inside
  * the raw SDR band. Keep these independent, including raw recording metadata. */
+static const char *shift_section(App *a) {
+    static const char *sections[]={"dvbs","dvbs2","dvbt"};
+    return (unsigned)a->standard<G_N_ELEMENTS(sections) && !hardware_ts_source(a) ? sections[a->standard] : NULL;
+}
 static double receiver_offset(App *a) {
-    if (!a->source || (a->source==SOURCE_FILE && a->standard==4) || !g_key_file_has_key(a->config,sources[a->source],"receiver_offset",NULL)) return 0;
+    const char *section=shift_section(a);
+    if (!section || !g_key_file_has_key(a->config,section,"tune_shift_hz",NULL)) return 0;
     GError *error=NULL;
-    double offset=g_key_file_get_double(a->config,sources[a->source],"receiver_offset",&error);
+    double offset=g_key_file_get_double(a->config,section,"tune_shift_hz",&error);
     if (error) { g_error_free(error); return NAN; }
     return offset;
 }
@@ -404,7 +409,7 @@ static void store_converter_tuning(App *a,double rf) {
     const char *source=sources[a->source];
     double lo=converter_lo(a,rf);
     g_key_file_set_double(a->config,source,"lo_offset",lo);
-    g_key_file_set_double(a->config,source,"frequency",rf-lo-receiver_offset(a));
+    g_key_file_set_double(a->config,source,"frequency",rf-lo);
 }
 
 static void store_dab_tuning(App *a) {
@@ -588,7 +593,7 @@ static const char *receiver_offset_problem(App *a) {
         if (g_key_file_get_boolean(a->config,sources[a->source],"filter_enabled",NULL) &&
             g_key_file_get_double(a->config,sources[a->source],"filter_bandwidth",NULL)<1536000)
             return "DAB: disable the narrow IQ filter or select at least 1.536 MHz.";
-        if (receiver_offset(a)!=0) return "DAB: set receiver offset to zero; select the channel or free frequency in Mode.";
+
         if (a->source==2 && g_key_file_get_boolean(a->config,"dab","mixer_enabled",NULL)) {
             double intermediate=g_key_file_get_double(a->config,"dab","if_hz",NULL);
             if (!isfinite(intermediate) || intermediate<46000000 || intermediate>126428000 || rf-intermediate-2500000<46000000)
@@ -612,7 +617,7 @@ static const char *receiver_offset_problem(App *a) {
         if (g_key_file_get_boolean(a->config,section,"filter_enabled",NULL) && filter < 8000000)
             return "DVB-T2: disable the narrow IQ filter or select at least 8 MHz.";
     }
-    if (!a->source || (a->source==SOURCE_FILE && receiver_offset(a)==0)) return NULL;
+    if ((!a->source || a->source==SOURCE_FILE) && receiver_offset(a)==0) return NULL;
     const char *section=sources[a->source];
     GError *error=NULL;
     double frequency=g_key_file_get_double(a->config,section,"frequency",&error);
@@ -636,7 +641,8 @@ static const char *receiver_offset_problem(App *a) {
         return a->receiver_offset_error;
     }
     double width=channel_bandwidth(a);
-    if (!rx_bandwidth_fits(section,rate,offset,width)) {
+    if (!rx_bandwidth_fits(section,rate,offset,width) ||
+        (a->standard==2 && offset && 2*fabs(offset)+width>rate*.95)) {
         g_snprintf(a->receiver_offset_error,sizeof(a->receiver_offset_error),
             "Receiver offset + DVB bandwidth does not fit %s. Required: %.9g Hz; usable: %.9g Hz; "
             "sample rate: %.9g samples/s; receiver offset: %+.9g Hz. "
@@ -760,10 +766,7 @@ static void build_iq_stages(App *a) {
         char *resolved = *path ? g_canonicalize_filename(path, a->directory) : g_strdup("");
         add(s, "--in"); add(s, resolved);
         add_number(s, "--sample-rate", sample_rate);
-        if (!moon_enabled(a) && receiver_offset(a)!=0) {
-            char value[G_ASCII_DTOSTR_BUF_SIZE];
-            add(s,"--receiver-offset"); add(s,g_ascii_dtostr(value,sizeof(value),receiver_offset(a)));
-        }
+
         add(s, "--input-format"); add(s, input_format);
         add_number(s, "--header-bytes", integer_setting(a,"file","header_bytes",0,100000000));
         if (a->window) add(s,"--control-stdin");
@@ -800,9 +803,7 @@ static void build_iq_stages(App *a) {
         add_number(s, "--sample-rate", sample_rate);
         {
             char value[G_ASCII_DTOSTR_BUF_SIZE];
-            if (!moon_enabled(a) && receiver_offset(a) != 0) {
-                add(s, "--receiver-offset"); add(s,g_ascii_dtostr(value,sizeof(value),receiver_offset(a)));
-            }
+
             add(s, "--channel-bandwidth"); add(s,g_ascii_dtostr(value,sizeof(value),channel_bandwidth(a)));
         }
         if (a->source==2) {
@@ -831,6 +832,8 @@ static void build_iq_stages(App *a) {
             add(s, a->source == SOURCE_AFEDRI ? net_flags[i] : flags[i]); add(s, value); g_free(value);
         }
     }
+    int shift=moon_enabled(a) ? 0 : (int)receiver_offset(a);
+    if (shift) add_number(s,"--filter-center",shift);
     if (moon_enabled(a)) {
         char *rx=setting(a,"logging","my_locator"), *dx=setting(a,"moon","dx_locator");
         add(s,"--moon-track");
@@ -907,13 +910,14 @@ static void build_iq_stages(App *a) {
         if (a->sr==40000) {
             add(s,self);add(s,"--decoder-worker=bonding");
             if (!bonding_enabled(a)) add(s,"--no-auto");
-            add_number(s,"--anchor-offset",0);
+            add_number(s,"--anchor-offset",shift);
             add(s,"--");
         }
         add(s, self); g_free(self); add(s, "--decoder-worker=dvbt");
         options(a, s, "rbdvbt_rx", "args", "--stdin --input-format --sample-rate --sr --gi --fec --stdout-ts --ts-out --udp-ts --udp-out --visualizer-udp --frequency-offset --channel-filter --local-pilot-correction");
         if (g_key_file_get_boolean(a->config,"dvbt","local_pilot_correction",NULL))
             add(s,"--local-pilot-correction");
+        if (shift && a->sr!=40000) add_number(s,"--frequency-offset",shift);
         /* These are essential for the integrated live decode path, even when
          * an older/empty config does not supply them. */
         add(s, "--live"); add(s, "--resample-to-dvbt-rate");
@@ -932,8 +936,9 @@ static void build_iq_stages(App *a) {
             add(s,self); g_free(self); add(s,"--decoder-worker=leansdr");
         } else s = new_stage(a, "leandvb");
         options(a, s, "leandvb", a->standard ? "dvbs2_args" : "dvbs_args",
-                embedded ? "--s16 --u8 --f32 -f --standard --sr --cr --modcods --ldpc-helper --nhelpers --ldpc-batch" :
-                           "--s16 --u8 --f32 -f --standard --sr --cr --modcods");
+                embedded ? "--s16 --u8 --f32 -f --standard --sr --cr --modcods --derotate --ldpc-helper --nhelpers --ldpc-batch" :
+                           "--s16 --u8 --f32 -f --standard --sr --cr --modcods --derotate");
+        if (shift) add_number(s,"--derotate",shift);
         if (a->standard==1) {
             int acquisition=s2_choice(a,"acquisition",s2_acquisition_modes,G_N_ELEMENTS(s2_acquisition_modes));
             if (acquisition==1 || (acquisition==0 && s2_narrowband(a))) add(s,"--fastlock");
@@ -2034,7 +2039,8 @@ static void tuning_refresh(App *a) {
     } else gtk_label_set_text(GTK_LABEL(a->gain_display),"Gain —");
     gtk_widget_set_sensitive(a->converter_ranges_button,hardware_source(a));
     gtk_widget_set_sensitive(a->offset_box, a->standard!=4 && hardware_source(a) && !converter_ranges_active(a));
-    gtk_widget_set_sensitive(a->receiver_offset_box, a->standard!=4 && a->source!=0 && !hardware_ts_source(a));
+    gtk_widget_set_visible(a->shift_row,shift_section(a)!=NULL);
+    gtk_widget_set_sensitive(a->receiver_offset_box,shift_section(a)!=NULL);
     gtk_widget_set_sensitive(a->step_box, (a->standard!=4 || dab_free_tuning(a)) && hardware_source(a));
     double rx_offset=receiver_offset(a);
     a->iq_view.receiver_offset=rx_offset;
@@ -2078,9 +2084,9 @@ static void tuning_refresh(App *a) {
     }
     if (a->source==SOURCE_FILE) {
         double frequency=g_key_file_get_double(a->config,"file","frequency",NULL);
-        char *text=g_strdup_printf("%.6f MHz",(frequency+rx_offset)/1e6);
+        char *text=g_strdup_printf("%.6f MHz",frequency/1e6);
         gtk_label_set_text(GTK_LABEL(a->frequency_display),text); g_free(text);
-        gtk_label_set_text(GTK_LABEL(a->frequency_calculation),"File input: DVB receive frequency = recording center + receiver offset.");
+        gtk_label_set_text(GTK_LABEL(a->frequency_calculation),"File input: the display shows the recording center.");
         return;
     }
     if (!a->source) {
@@ -2098,24 +2104,22 @@ static void tuning_refresh(App *a) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->step_box), step);
     g_signal_handlers_unblock_by_func(a->offset_box, tuning_changed, a);
     g_signal_handlers_unblock_by_func(a->step_box, tuning_changed, a);
-    char *text = g_strdup_printf("%.6f MHz", (frequency + offset + rx_offset)/1e6);
+    char *text = g_strdup_printf("%.6f MHz", (frequency + offset)/1e6);
     gtk_label_set_text(GTK_LABEL(a->frequency_display), text); g_free(text);
-    text = g_strdup_printf("SDR/IF %.6f MHz + converter LO %+.6f MHz + receiver offset %+.3f kHz\n"
-        "Receive %.6f MHz · spectrum center %.6f MHz\n%s",
-        frequency/1e6,offset/1e6,rx_offset/1e3,(frequency+offset+rx_offset)/1e6,(frequency+offset)/1e6,
-        receiver_offset_problem(a) ? receiver_offset_problem(a) : rx_offset == 0 ?
-        "Receiver offset 0: digital frequency shift bypassed." : "DVB channel shifted digitally; spectrum and IQ recording retain the full SDR band.");
+    text = g_strdup_printf("IQ center %.6f MHz = SDR/IF %.6f MHz + converter LO %+.6f MHz",
+        (frequency+offset)/1e6,frequency/1e6,offset/1e6);
     gtk_label_set_text(GTK_LABEL(a->frequency_calculation), text); g_free(text);
 }
 
 static void tuning_changed(GtkWidget *widget, gpointer data) {
     App *a = data;
-    if (!hardware_source(a) && !(a->source==SOURCE_FILE && widget==a->receiver_offset_box)) return;
+    if (!hardware_source(a) && widget!=a->receiver_offset_box) return;
     if (a->running && (widget == a->receiver_offset_box || moon_enabled(a))) return;
     const char *section = sources[a->source];
-    double rf=configured_channel_hz(a);
-    g_key_file_set_double(a->config,section,"receiver_offset",
-        gtk_spin_button_get_value(GTK_SPIN_BUTTON(a->receiver_offset_box))*1000.0);
+    double rf=moon_center(a);
+    if (widget==a->receiver_offset_box && shift_section(a))
+        g_key_file_set_integer(a->config,shift_section(a),"tune_shift_hz",
+            (int)llround(gtk_spin_button_get_value(GTK_SPIN_BUTTON(widget))*1000.0));
     if (hardware_source(a)) {
         if (converter_ranges_active(a)) store_converter_tuning(a,rf);
         else g_key_file_set_double(a->config, section, "lo_offset",
@@ -2177,7 +2181,7 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
     }
     double rf=next;
     double lo=mt ? 0 : converter_lo(a,rf);
-    next=mt ? rf : rf-lo-receiver_offset(a);
+    next=mt ? rf : rf-lo;
     if (mt && (next<144e6 || next>2450e6 || fmod(next,1000)!=0)) {
         status(a,"MT Express requires 144–2450 MHz in whole kHz"); return FALSE;
     }
@@ -2238,7 +2242,7 @@ static void tune_step(App *a, int direction) {
     const char *section=sources[a->source];
     double step=g_key_file_get_double(a->config,section,"tune_step",NULL);
     if (a->source==SOURCE_MT_EXPRESS) step=1000;
-    double next=configured_channel_hz(a)+direction*step;
+    double next=moon_center(a)+direction*step;
     if (a->standard==4) {
         if (dab_free_tuning(a)) next=dab_frequency(a)+direction*step;
         else {
@@ -2276,7 +2280,7 @@ static void frequency_clicked(GtkButton *button, gpointer data) {
     GtkWidget *entry=gtk_entry_new();
     double frequency=a->standard==4 ? dab_frequency(a) :
         g_key_file_get_double(a->config,sources[a->source],"frequency",NULL)+
-        g_key_file_get_double(a->config,sources[a->source],"lo_offset",NULL)+receiver_offset(a);
+        g_key_file_get_double(a->config,sources[a->source],"lo_offset",NULL);
     char value[G_ASCII_DTOSTR_BUF_SIZE];
     g_ascii_formatd(value,sizeof(value),"%.6f",frequency/1e6);
     gtk_entry_set_text(GTK_ENTRY(entry),value);
@@ -3110,7 +3114,7 @@ static gboolean tuning_key(GtkWidget *widget, GdkEventKey *event, gpointer data)
 static void input_fields_visible(App *a) {
     gboolean iq=!hardware_ts_source(a);
     if (a->mt_scan) gtk_widget_set_visible(a->mt_scan,a->source==SOURCE_MT_EXPRESS);
-    const int iq_rows[]={1,2,5,6,7};
+    const int iq_rows[]={1,2,5,7};
     for (unsigned i=0;i<G_N_ELEMENTS(iq_rows);++i) {
         int row=iq_rows[i];
         gtk_widget_set_visible(gtk_grid_get_child_at(GTK_GRID(a->hardware),0,row),iq);
@@ -3267,7 +3271,7 @@ static void source_changed(GtkWidget *widget, gpointer data) {
     }
     const char *section = sources[a->source];
     if (a->standard==4 && hardware_source(a)) store_dab_tuning(a);
-    if (widget==a->source_box && a->standard!=4 && converter_ranges_active(a)) store_converter_tuning(a,configured_channel_hz(a));
+    if (widget==a->source_box && a->standard!=4 && converter_ranges_active(a)) store_converter_tuning(a,moon_center(a));
     if (widget == a->source_box)
         gtk_widget_set_tooltip_text(a->frequency_box,knucker ? knucker_frequency_range : NULL);
     gboolean ranges=a->standard!=4 && converter_ranges_active(a);
@@ -3319,7 +3323,7 @@ static void source_changed(GtkWidget *widget, gpointer data) {
             g_signal_handlers_unblock_by_func(a->sdriq_rate_box, source_changed, a);
         }
         if (hardware_source(a)) {
-            gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box), (ranges ? configured_channel_hz(a) : g_key_file_get_double(a->config, section, "frequency", NULL)) / 1000.0);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box), (ranges ? moon_center(a) : g_key_file_get_double(a->config, section, "frequency", NULL)) / 1000.0);
         }
         g_signal_handlers_unblock_by_func(a->rate_box, source_changed, a);
         g_signal_handlers_unblock_by_func(a->frequency_box, source_changed, a);
@@ -3541,7 +3545,6 @@ static void standard_changed(GtkWidget *widget, gpointer data) {
     if (a->standard==4) {
         const char *section=sources[a->source];
         if (hardware_source(a)) {
-            g_key_file_set_double(a->config,section,"receiver_offset",0);
             g_key_file_set_double(a->config,section,"lo_offset",0);
             store_dab_tuning(a);
             g_key_file_set_boolean(a->config,section,"filter_enabled",FALSE);
@@ -3555,7 +3558,7 @@ static void standard_changed(GtkWidget *widget, gpointer data) {
     fmatv_input_defaults(a);
     if (a->standard>=4 && a->source_box) source_changed(a->source_box,a);
     else if (a->frequency_box && converter_ranges_active(a)) {
-        store_converter_tuning(a,configured_channel_hz(a));
+        store_converter_tuning(a,moon_center(a));
         source_changed(a->source_box,a);
     } else if (a->frequency_box) {
         // Leaving DAB refreshes presentation without reselecting the source
@@ -4202,8 +4205,6 @@ static void source_defaults(App *a) {
             if (!g_key_file_has_key(a->config, sources[j], keys[i], NULL))
                 g_key_file_set_string(a->config, sources[j], keys[i], j == SOURCE_PLUTO ? pluto_values[i] : j == SOURCE_AIRSPYR2 ? airspyr2_values[i] : j == SOURCE_AIRSPYHF ? airspyhf_values[i] : rx_rsp(sources[j]) ? rsp_values[i] : j == SOURCE_LIME ? lime_values[i] : j == SOURCE_FCDPP ? funcube_values[i] : j == SOURCE_RTLSDR ? rtlsdr_values[i] : j == SOURCE_AFEDRI ? afedri_values[i] : j == 3 ? sdriq_values[i] : i == 6 && j == 1 ? "u8" : values[i]);
     for (int j = 1; j < SOURCE_FILE; ++j) {
-        if (!g_key_file_has_key(a->config,sources[j],"receiver_offset",NULL))
-            g_key_file_set_double(a->config,sources[j],"receiver_offset",0);
         if (!g_key_file_has_key(a->config, sources[j], "lo_offset", NULL))
             g_key_file_set_double(a->config, sources[j], "lo_offset", 0);
         if (!g_key_file_has_key(a->config, sources[j], "tune_step", NULL))
@@ -4453,7 +4454,7 @@ static gboolean apply_hardware(App *a) {
         gtk_widget_grab_focus(a->ip_box); return FALSE;
     }
     GtkWidget *fields[] = {a->rate_box, a->port_box, a->header_box, a->center_box,
-                           a->frequency_box, a->offset_box, a->receiver_offset_box, a->step_box, a->file_header, a->file_center};
+                           a->frequency_box, a->offset_box, a->step_box, a->file_header, a->file_center};
     for (unsigned i=0; i<G_N_ELEMENTS(fields); ++i)
         if (gtk_widget_is_sensitive(fields[i])) gtk_spin_button_update(GTK_SPIN_BUTTON(fields[i]));
     g_key_file_set_string(a->config, "linrad", "ip", ip);
@@ -4771,7 +4772,7 @@ typedef struct {
 
 static void converter_preview_refresh(GtkWidget *edited, gpointer data) {
     ConverterPreview *p=data;
-    double rf=configured_channel_hz(p->app), shift=receiver_offset(p->app);
+    double rf=moon_center(p->app);
     double lo=0;
     GtkTreeModel *model=GTK_TREE_MODEL(p->model);
     GtkTreeIter it;
@@ -4788,9 +4789,9 @@ static void converter_preview_refresh(GtkWidget *edited, gpointer data) {
     if (draft) lo=gtk_spin_button_get_value(GTK_SPIN_BUTTON(p->fields[2]));
     if (p->app->standard==4 && p->app->source==2 &&
         g_key_file_get_boolean(p->app->config,"dab","mixer_enabled",NULL)) lo=0;
-    char *text=g_strdup_printf("SDR/IF = receive RF − converter LO − receiver offset\n"
-        "%s%.6f − (%+.6f) − (%+.6f) = %.6f MHz",
-        draft ? "Entered range: " : "",rf/1e6,lo/1e6,shift/1e6,(rf-lo-shift)/1e6);
+    char *text=g_strdup_printf("SDR/IF = IQ center − converter LO\n"
+        "%s%.6f − (%+.6f) = %.6f MHz",
+        draft ? "Entered range: " : "",rf/1e6,lo/1e6,(rf-lo)/1e6);
     gtk_label_set_text(GTK_LABEL(p->label),text);
     g_free(text);
 }
@@ -4873,7 +4874,7 @@ static void converter_ranges_clicked(GtkButton *button,gpointer data) {
             continue;
         }
         if (response==GTK_RESPONSE_APPLY) {
-            double rf=configured_channel_hz(a);
+            double rf=moon_center(a);
             GArray *rows=g_array_new(FALSE,FALSE,sizeof(double));
             for (gboolean ok=gtk_tree_model_get_iter_first(GTK_TREE_MODEL(model),&iter);ok;
                  ok=gtk_tree_model_iter_next(GTK_TREE_MODEL(model),&iter)) {
@@ -5099,9 +5100,7 @@ static void create_config(App *a) {
     a->converter_ranges_button=gtk_button_new_with_label("Converter ranges…");
     gtk_grid_attach(GTK_GRID(a->hardware),a->converter_ranges_button,2,5,1,1);
     g_signal_connect(a->converter_ranges_button,"clicked",G_CALLBACK(converter_ranges_clicked),a);
-    a->receiver_offset_box=spin(a->hardware,"DVB receiver offset (kHz)",6,-50000,50000,1);
-    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->receiver_offset_box),3);
-    gtk_widget_set_tooltip_text(a->receiver_offset_box,"Receive = SDR + converter LO + receiver offset. Positive selects above the spectrum center; 0 bypasses digital mixing. Change while stopped.");
+
     a->step_box = spin(a->hardware, "Tuning step (Hz)", 7, 1, 10000000, 100);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->step_box), 1000);
     a->frequency_calculation = gtk_label_new("");
@@ -6107,6 +6106,14 @@ static void create_mode_renderer(App *a) {
     gtk_widget_set_no_show_all(a->bonding_box,TRUE);
     gtk_widget_set_visible(a->bonding_box,a->standard==2 && !terrestrial_ts_source(a));
     g_signal_connect(a->bonding_box,"toggled",G_CALLBACK(bonding_changed),a);
+    a->shift_row=gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(a->shift_row),12);
+    gtk_grid_attach(GTK_GRID(a->controls),a->shift_row,0,20,2,1);
+    a->receiver_offset_box=spin(a->shift_row,"Tune shift (kHz)",0,-50000,50000,1);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->receiver_offset_box),3);
+    gtk_widget_set_tooltip_text(a->receiver_offset_box,"Demodulator offset from IQ center. Positive selects a higher frequency.");
+    gtk_widget_show_all(a->shift_row);
+    gtk_widget_set_no_show_all(a->shift_row,TRUE);
     a->dab_controls=gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(a->dab_controls),8);
     gtk_grid_set_column_spacing(GTK_GRID(a->dab_controls),12);
@@ -6666,6 +6673,15 @@ static void load_session(App *a) {
         char *value = setting(a, "session", keys[i]);
         *values[i] = choice(value, lists[i], counts[i], keys[i]); g_free(value);
     }
+    /* An old session or preset describes one selected source/mode pair. */
+    const char *section=shift_section(a);
+    if (section && !g_key_file_has_key(a->config,section,"tune_shift_hz",NULL)) {
+        char *legacy=g_key_file_get_value(a->config,sources[a->source],"receiver_offset",NULL);
+        if (legacy) g_key_file_set_value(a->config,section,"tune_shift_hz",legacy);
+        g_free(legacy);
+    }
+    for (unsigned i=0;i<G_N_ELEMENTS(sources);++i)
+        g_key_file_remove_key(a->config,sources[i],"receiver_offset",NULL);
     a->sr = a->source==SOURCE_MT_EXPRESS ? mt_setting(a,"symbol_rate") : g_key_file_has_key(a->config, "session", "sr", NULL) ?
         integer_setting(a, "session", "sr", 1, 100000000) : (a->standard == 4 ? 1536000 : a->standard == 3 ? 8000000 : a->standard == 2 ? 150000 : 125000);
     if (a->standard >= 3) { a->fec=0; a->gi=3; a->constellation=0; }
@@ -6778,6 +6794,9 @@ static void preset_apply(App *a,int index) {
     /* Presets written before moon tracking selected the uncorrected channel. */
     if (!g_key_file_has_group(saved,"moon"))
         g_key_file_remove_group(a->config,"moon",NULL);
+    const char *shift_groups[]={"dvbs","dvbs2","dvbt"};
+    for (unsigned i=0;i<G_N_ELEMENTS(shift_groups);++i)
+        g_key_file_remove_key(a->config,shift_groups[i],"tune_shift_hz",NULL);
     /* Keep global settings current; replace the receiver's saved groups. */
     gsize count;char **groups=g_key_file_get_groups(saved,&count);
     for (gsize i=0;i<count;++i) {
@@ -7709,7 +7728,7 @@ int main(int argc, char **argv) {
     if (a.standard==4 && hardware_source(&a)) {
         store_dab_tuning(&a);
     }
-    if (a.standard!=4 && converter_ranges_active(&a)) store_converter_tuning(&a,configured_channel_hz(&a));
+    if (a.standard!=4 && converter_ranges_active(&a)) store_converter_tuning(&a,moon_center(&a));
     a.headless = run;
     g_free(source); g_free(iq_file);
     const char *offset_problem=pipeline_problem(&a);

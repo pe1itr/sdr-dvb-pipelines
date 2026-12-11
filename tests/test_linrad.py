@@ -384,7 +384,8 @@ class PipelineTests(unittest.TestCase):
                 with self.subTest(source=source, rate=rate, sr=sr, offset=offset):
                     if source not in cfg:
                         cfg[source] = {}
-                    cfg[source].update(sample_rate=str(rate), receiver_offset=str(offset))
+                    cfg[source].update(sample_rate=str(rate))
+                    cfg["dvbs2"]["tune_shift_hz"] = str(offset)
                     self.write_config(cfg, path)
                     result = subprocess.run([UI, "--config", path, "--source", source,
                         "--standard", "DVB-S2", "--sr", str(sr), "--print-pipeline"],
@@ -525,7 +526,7 @@ class PipelineTests(unittest.TestCase):
             cfg['fcdpp'].update(frequency='144550000', receiver_offset='50000')
             cfg['session'] = {'source':'fcdpp', 'standard':'DVB-T', 'sr':'40000', 'fec':'1/2'}
             for offset in ('0', '50000', '-50000'):
-                cfg['fcdpp']['receiver_offset'] = offset
+                cfg['dvbt']['tune_shift_hz'] = offset
                 self.write_config(cfg, path)
                 p = subprocess.run([UI, '--config', str(path), '--print-pipeline'], capture_output=True, text=True, timeout=3)
                 self.assertEqual(p.returncode, 0, p.stderr)
@@ -536,9 +537,12 @@ class PipelineTests(unittest.TestCase):
                     self.assertNotIn('--receiver-offset', source)
                     self.assertEqual(source[source.index('--channel-bandwidth')+1], '40000')
                 else:
-                    self.assertEqual(source[source.index('--receiver-offset')+1], offset)
+                    self.assertNotIn('--receiver-offset', source)
+                    self.assertEqual(source[source.index('--filter-center')+1], offset)
+                    self.assertEqual(decoder[decoder.index('--anchor-offset')+1], offset)
                     self.assertEqual(source[source.index('--channel-bandwidth')+1], '40000')
-            cfg['fcdpp']['receiver_offset'] = '50000'
+            cfg['dvbs']['tune_shift_hz'] = '50000'
+            cfg['dvbt']['tune_shift_hz'] = '50000'
             self.write_config(cfg, path)
             p = subprocess.run([UI, '--config', str(path), '--print-pipeline', '--standard','DVB-S','--sr','125000'],
                                capture_output=True, text=True, timeout=3)
@@ -549,7 +553,8 @@ class PipelineTests(unittest.TestCase):
             p = subprocess.run([UI, '--config', str(path), '--print-pipeline'], capture_output=True, text=True, timeout=3)
             self.assertEqual(p.returncode, 2)
             self.assertIn('Receiver offset + IQ filter', p.stderr)
-            cfg['fcdpp'].update(receiver_offset='nan', filter_enabled='false')
+            cfg['fcdpp']['filter_enabled'] = 'false'
+            cfg['dvbt']['tune_shift_hz'] = 'nan'
             self.write_config(cfg, path)
             p = subprocess.run([UI, '--config', str(path), '--print-pipeline'], capture_output=True, timeout=3)
             self.assertEqual(p.returncode, 2)

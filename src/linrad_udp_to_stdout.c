@@ -86,16 +86,16 @@ static int write_all(FILE *f, const uint8_t *p, size_t n) {
 int main(int argc, char **argv) {
     const char *ip = "127.0.0.1", *record_dir = NULL, *prefix = "linrad";
     int port = 50000, skip = 24, bufsize = 8192, u8 = 0, offset = 128, verbose = 0, record_stdout = 0;
-    double scale = 256, gain = 1, sample_rate = 0, bandwidth = 0;
+    double scale = 256, gain = 1, sample_rate = 0, bandwidth = 0, filter_center = 0;
     int control_stdin = 0;
     MoonTracker moon={0}; IQShift shift={.re=1};
     IQRecord capture = {0};
     TuneControl control = {.command=iq_record_command, .command_data=&capture};
     size_t limit = 0;
-    enum { IP = 256, PORT, SKIP, BUFSIZE, U8, SCALE, OFFSET, GAIN, MEASURE, RECORD, PREFIX, STDOUT, VERBOSE, SAMPLE_RATE, FILTER, CONTROL, MOON };
+    enum { IP = 256, PORT, SKIP, BUFSIZE, U8, SCALE, OFFSET, GAIN, MEASURE, RECORD, PREFIX, STDOUT, VERBOSE, SAMPLE_RATE, FILTER, FILTER_CENTER, CONTROL, MOON };
     const struct option opts[] = {
         {"moon-track",1,NULL,MOON},
-        {"sample-rate", 1, NULL, SAMPLE_RATE}, {"filter-bandwidth", 1, NULL, FILTER}, {"control-stdin", 0, NULL, CONTROL},
+        {"sample-rate", 1, NULL, SAMPLE_RATE}, {"filter-center",1,NULL,FILTER_CENTER}, {"filter-bandwidth", 1, NULL, FILTER}, {"control-stdin", 0, NULL, CONTROL},
         {"ip", 1, NULL, IP}, {"port", 1, NULL, PORT}, {"skip", 1, NULL, SKIP},
         {"bufsize", 1, NULL, BUFSIZE}, {"u8", 0, NULL, U8}, {"scale", 1, NULL, SCALE},
         {"offset", 1, NULL, OFFSET}, {"s16-gain", 1, NULL, GAIN}, {"measure", 1, NULL, MEASURE},
@@ -107,6 +107,7 @@ int main(int argc, char **argv) {
         switch (c) {
         case SAMPLE_RATE: sample_rate = number(optarg, 1, 100000000, 1); break;
         case MOON: if (!moon_tracker_parse(&moon,optarg)) return 2; break;
+        case FILTER_CENTER: filter_center = number(optarg,-50000000,50000000,1); break;
         case FILTER: bandwidth = number(optarg, 0, 100000000, 1); break;
         case CONTROL: control_stdin = 1; break;
         case IP: ip = optarg; break;
@@ -197,7 +198,7 @@ int main(int argc, char **argv) {
     int reported = 0, result = 0;
     uint64_t packets = 0, dropped = 0, input_bytes = 0, output_bytes = 0;
     fprintf(stderr, "[linrad] listening on %s:%d, header=%d, output=%s\n", ip, port, skip, u8 ? "u8" : "s16");
-    IQBandFilter *filter = sample_rate > 0 ? iq_bandfilter_create(sample_rate, bandwidth) : NULL;
+    IQBandFilter *filter = sample_rate > 0 ? iq_bandfilter_create_at(sample_rate,bandwidth,filter_center) : NULL;
     if (sample_rate > 0 && !filter) {
         fprintf(stderr, "Cannot create IQ filter\n");
         if (record) fclose(record);

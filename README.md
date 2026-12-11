@@ -332,8 +332,9 @@ only where applicable; hover over a control for its tooltip.
 
 | Button or control | Function |
 | --- | --- |
-| **Input** | Select the SDR, Linrad UDP or an IQ file; configure sample rate, device arguments, gain-related options, tuning step and frequency offsets. Stop reception to change hardware settings. |
-| **Receive frequency (MHz)** | Click the displayed frequency to enter a receive frequency in MHz while reception continues; press Enter or Tune. Accepts a decimal point or comma and includes configured frequency offsets. Direct SDR input only. DAB switches to Free frequency for values outside the channel list. |
+| **Input** | Select the SDR, Linrad UDP or an IQ file; configure sample rate, device arguments, gain-related options, tuning step and converter LO. Stop reception to change hardware settings. |
+| **Mode → Tune shift (kHz)** | DVB-S, DVB-S2 and DVB-T each remember a signed shift from the IQ center. The demodulator and IQ bandwidth filter follow the marker in the spectrum and waterfall. Change the shift while stopped. |
+| **Receive frequency (MHz)** | Click the displayed frequency to enter a receive frequency in MHz while reception continues; press Enter or Tune. Accepts a decimal point or comma and sets the IQ center including converter LO. Direct SDR input only. DAB switches to Free frequency for values outside the channel list. |
 | **Mode** | Select DVB-S/S2/T/T2, DAB, AM-ATV or FM-ATV. Set symbol rate/channel bandwidth, modulation, FEC and guard interval where applicable; choose DVB-S2 acquisition/CPU/GPU LDPC, DVB-T bonding, DVB-T2 PLP/GPU LDPC, or DAB channel/profile. |
 | **Output → Program Map Table (PMT)** | View the streams in each program. |
 | **Output → Status endpoint…** | Configure the HTTP status endpoint. |

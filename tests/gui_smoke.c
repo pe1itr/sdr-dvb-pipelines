@@ -289,9 +289,9 @@ static void exercise_model_limits(App *a) {
     tune_step(a,1);
     g_assert_cmpfloat(g_key_file_get_double(a->config,"airspyhf","frequency",NULL),==,260000000);
     /* A digital offset cannot move the channel beyond the physical VHF input. */
-    g_key_file_set_double(a->config,"airspyhf","receiver_offset",1000);
+    g_key_file_set_double(a->config,"dvbs","tune_shift_hz",1000);
     g_assert_nonnull(receiver_offset_problem(a));
-    g_key_file_set_double(a->config,"airspyhf","receiver_offset",0);
+    g_key_file_set_double(a->config,"dvbs","tune_shift_hz",0);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),SOURCE_AIRSPYR2);
     gtk_spin_button_get_range(GTK_SPIN_BUTTON(a->frequency_box),&low,&high);
     g_assert_cmpfloat(low,==,24000); g_assert_cmpfloat(high,==,1700000);
@@ -391,15 +391,15 @@ static void exercise_direct_frequency(App *a) {
     gtk_button_clicked(GTK_BUTTON(a->frequency_button));
     char command[80]={0};
     g_assert_cmpint(read(pipes[0],command,sizeof(command)-1),==,10);
-    g_assert_cmpstr(command,==,"570000000\n");
+    g_assert_cmpstr(command,==,"570125000\n");
     g_assert_true(a->running); g_assert_true(a->stages[0].args==args);
-    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,570000000);
+    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,570125000);
     const char *invalid[]={"", "oops", "nan", "inf", "570 MHz", "1.2.3", "-1", "999999999"};
     for (unsigned i=0;i<G_N_ELEMENTS(invalid);++i) g_assert_false(tune_frequency_text(a,invalid[i]));
-    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,570000000);
+    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,570125000);
     close(pipes[1]); a->tune_fd=-1;
     g_assert_false(tune_frequency_text(a,"1600"));
-    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,570000000);
+    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,570125000);
     close(pipes[0]); a->running=FALSE;
     g_key_file_set_double(a->config,"b210","frequency",frequency);
     g_key_file_set_double(a->config,"b210","lo_offset",lo);
@@ -560,7 +560,7 @@ static void exercise_receiver_offset(App *a) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box),144600);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
     g_assert_null(receiver_offset_problem(a));
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"144.650000 MHz");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"144.600000 MHz");
     g_assert_cmpfloat(g_key_file_get_double(a->config,"fcdpp","frequency",NULL),==,144600000);
     monitor_tick(a);
     g_assert_cmpfloat(a->iq_view.center,==,144600000);
@@ -579,7 +579,7 @@ static void exercise_receiver_offset(App *a) {
         g_free(path); cairo_destroy(cr); cairo_surface_destroy(surface);
     }
     char *pipeline=describe(a);
-    g_assert_nonnull(strstr(pipeline,"'--receiver-offset' '50000'"));
+    g_assert_nonnull(strstr(pipeline,"'--anchor-offset' '50000'"));
     g_assert_nonnull(strstr(pipeline,"'--channel-bandwidth' '40000'"));
     g_assert_nonnull(strstr(pipeline,"'--frequency' '144600000'")); g_free(pipeline);
     /* Arrow tuning sends hardware frequency while the display includes offset. */
@@ -591,7 +591,7 @@ static void exercise_receiver_offset(App *a) {
     g_assert_cmpint(tune_control_read(&control,fds[0],150000,1900000000,&frequency,
         0,59,1,&gain,192000,&bandwidth),==,1);
     g_assert_cmpfloat(frequency,==,144550000);
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"144.600000 MHz");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"144.550000 MHz");
     monitor_tick(a); g_assert_cmpfloat(a->iq_view.center,==,144550000);
     /* Recording stays raw: its RF metadata must NOT include receiver offset. */
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->record_button),TRUE);
@@ -600,7 +600,9 @@ static void exercise_receiver_offset(App *a) {
     g_assert_true(g_str_has_prefix(command,"record 144550000 "));
     a->record_pending=FALSE; a->recording=FALSE;
     close(fds[0]); close(fds[1]); a->tune_fd=-1; a->running=FALSE; record_refresh(a);
-    select_standard(a->standard_box,0); /* 125 ksym/s no longer fits */
+    select_standard(a->standard_box,0);
+    g_assert_cmpfloat(receiver_offset(a),==,0);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
     g_assert_nonnull(receiver_offset_problem(a));
     start_pipeline(a); g_assert_false(a->running); a->exit_code=0;
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),0);
@@ -609,29 +611,29 @@ static void exercise_receiver_offset(App *a) {
     select_standard(a->standard_box,2);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),2);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),-50);
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"144.500000 MHz");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"144.550000 MHz");
     /* Converter offset changes labels but does not change the digital shift. */
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->offset_box),100000);
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"244.500000 MHz");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)),==,"244.550000 MHz");
     /* Resolve on requested RF, including both endpoints and the digital shift. */
     g_assert_cmpfloat(converter_lo(a,2400000000.),==,100000000);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),2);
     int editor_step=0;
     g_idle_add(edit_converter_range,&editor_step);
     gtk_button_clicked(GTK_BUTTON(a->converter_ranges_button));
-    double saved_rf=configured_channel_hz(a);
+    double saved_rf=moon_center(a);
     double saved_shift=receiver_offset(a);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
     g_assert_true(tune_frequency_text(a,"2300"));
-    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,2209950000.);
+    g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","frequency",NULL),==,2210000000.);
     g_assert_true(tune_frequency_text(a,"2450"));
-    g_assert_cmpfloat(configured_channel_hz(a),==,2450000000.);
+    g_assert_cmpfloat(moon_center(a),==,2450000000.);
     tune_step(a,1);
     g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","lo_offset",NULL),==,0);
     tune_step(a,-1);
     g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","lo_offset",NULL),==,90000000);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box),2299999.999);
-    g_assert_cmpfloat(configured_channel_hz(a),==,2299999999.);
+    g_assert_cmpfloat(moon_center(a),==,2299999999.);
     g_assert_cmpfloat(g_key_file_get_double(a->config,"b210","lo_offset",NULL),==,0);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),saved_shift/1000.);
     g_assert_true(tune_frequency(a,saved_rf,FALSE));
@@ -643,7 +645,7 @@ static void exercise_receiver_offset(App *a) {
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->frequency_box),437001);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
     gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box),source);
-    g_assert_cmpfloat(receiver_offset(a),==,0);
+    g_assert_cmpfloat(receiver_offset(a),==,50000);
     select_standard(a->standard_box,standard);
     a->sr=sr; populate_rates(a); refresh_preview(a);
 }
@@ -924,9 +926,9 @@ static void exercise_file_selection(App *a) {
     g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(a->file_details)), "0.004 s"));
     g_assert_true(gtk_widget_is_sensitive(a->receiver_offset_box));
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
-    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)), ==, "144.650000 MHz");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->frequency_display)), ==, "144.600000 MHz");
     char *command=describe(a);
-    g_assert_nonnull(strstr(command,"'--receiver-offset' '50000'"));
+    g_assert_nonnull(strstr(command,"'--anchor-offset' '50000'"));
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),0);
     g_assert_nonnull(strstr(command,"iq_file_to_stdout"));
     g_assert_nonnull(strstr(command,"'--sr' '40000'")); g_free(command);
@@ -1650,7 +1652,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_cmpstr(entry->symbol_rate,==,"");
     g_assert_cmpstr(entry->bandwidth,==,"8000000");
     g_assert_cmpstr(entry->fec,==,"3/5");
-    g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency)),436.125,.0000001);
+    g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency)),436.0,.0000001);
     for (unsigned i=0;i<snapshot->count;++i) if (snapshot->services[i].id==snapshot->selected) {
         g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->service)),==,snapshot->services[i].name);
         g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->provider)),==,snapshot->services[i].provider);
@@ -2574,7 +2576,7 @@ static gboolean exercise(gpointer data) {
         g_assert_cmpint(g_key_file_get_integer(restored.config, "fcdpp", "sample_rate", NULL), ==, 192000);
         g_assert_cmpfloat(g_key_file_get_double(restored.config, "fcdpp", "gain", NULL), ==, 59);
         g_assert_cmpfloat(g_key_file_get_double(restored.config, "fcdpp", "frequency", NULL), ==, 437001000);
-        g_assert_cmpfloat(g_key_file_get_double(restored.config, "fcdpp", "receiver_offset", NULL), ==, 50000);
+        g_assert_cmpfloat(g_key_file_get_double(restored.config, "dvbt", "tune_shift_hz", NULL), ==, 50000);
         g_assert_cmpint(restored.source, ==, 3);
         g_assert_cmpint(restored.standard, ==, 2);
         g_assert_cmpint(restored.sr, ==, 40000);
@@ -3097,7 +3099,7 @@ static gboolean exercise_moon(gpointer data) {
     int original_source=a->source;
     a->source=SOURCE_FILE; a->running=TRUE; a->moon_sample_utc=0;
     g_key_file_set_double(a->config,"file","frequency",432100000);
-    g_key_file_set_double(a->config,"file","receiver_offset",1000);
+    g_key_file_set_double(a->config,shift_section(a),"tune_shift_hz",1000);
     moon_view_refresh(a);
     label=gtk_label_get_text(GTK_LABEL(a->moon_time));
     g_assert_nonnull(strstr(label,"current UTC (display only)"));
