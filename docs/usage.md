@@ -230,7 +230,7 @@ De GUI bevat onder andere:
   regels verdeeld; de volledige tekst is ook zichtbaar als tooltip.
 
 - DVB-S en DVB-S2: SR 35000, 66000, 125000, 250000 of 333000; FEC 1/2 of 2/3.
-- DVB-T: BW 35000, 40000, 150000, 250000, 333000 of 500000 Hz; FEC 1/2, 2/3, 3/4, 5/6 of 7/8;
+- DVB-T: BW 35000, 40000, 150000, 250000, 333000, 500000, 1000000 of 2000000 Hz; FEC 1/2, 2/3, 3/4, 5/6 of 7/8;
   guard interval 1/32, 1/16, 1/8 of auto.
 - Scatterfix aan/uit, één Start/Stop-knop, een pipelineweergave en een logvenster.
 

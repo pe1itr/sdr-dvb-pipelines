@@ -503,9 +503,9 @@ viel voor hogere verhoudingen terug op opnieuw decoderen per blok.
 Dit zijn de verhoudingen uit [DVB BlueBook A012, §4.3.3](https://dvb.org/wp-content/uploads/2019/12/a012_dvb-t_june_2015.pdf).
 Hogere verhoudingen geven bij gelijke modulatie/BW/GI meer nuttige bitrate en
 minder foutbescherming. De FEC moet overeenkomen met de zender.
-Voor 333 en 500 kHz BW moet de IQ-bron voldoende bandbreedte en samplerate
+Voor 333, 500, 1000 en 2000 kHz BW moet de IQ-bron voldoende bandbreedte en samplerate
 leveren. De nominale DVB-T-samplerates bij interpolatiefactor 1 zijn ongeveer
-381 en 571 ksample/s; een hogere bronrate wordt intern geresampled. De SDR-IQ
+381, 571, 1143 en 2286 ksample/s; een hogere bronrate wordt intern geresampled. De SDR-IQ
 met maximaal 196078 samples/s is voor die bandbreedtes onvoldoende. Kies een
 geschikte Linrad-uitvoer, HackRF/B210 of IQ-opname; controleer ook het bandfilter.
 `make test-dvbt` controleert de werkelijke decoder voor alle vijf FEC's met

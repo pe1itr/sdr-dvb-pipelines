@@ -65,7 +65,7 @@ static void check_private_ts(void) {
 }
 /* Stream entering the outer decoder after Viterbi. An unusable run longer
  * than the alignment probe is followed by valid interleaved RS(204,188). */
-static void check_outer_recovery(size_t chunk) {
+static void check_outer_recovery(size_t chunk, const char *bandwidth) {
     static const uint8_t parity[2][RS_PARITY_LEN] = {
         {0x16,0x88,0x97,0x90,0x3b,0x39,0xc7,0x8c,0x90,0x5e,0x41,0x5f,0x18,0x21,0x26,0xa9},
         {0xf7,0x90,0x2b,0x44,0x8a,0x86,0x23,0x9e,0x96,0x5c,0x9c,0x8d,0xd6,0x65,0x22,0xba}
@@ -86,7 +86,7 @@ static void check_outer_recovery(size_t chunk) {
     outer_deinterleaver_free(&interleaver);
     rbdvbt_fifo_t fifo;
     assert(!rbdvbt_fifo_init(&fifo,"test",sizeof(rbdvbt_ts_packet_t),8));
-    rbdvbt_status_context_t status={.symbol_rate="333ks",.fec="3/4",.raw_ts_output=1,.pilot_lock=1};
+    rbdvbt_status_context_t status={.symbol_rate=bandwidth,.fec="3/4",.raw_ts_output=1,.pilot_lock=1};
     ts_output_sink_t sink={.file=tmpfile()}; assert(sink.file);
     ts_validator_t validator; ts_validator_init(&validator);
     ts_output_gate_t gate; ts_output_gate_init(&gate,0);
@@ -112,8 +112,10 @@ static void check_outer_recovery(size_t chunk) {
     fclose(sink.file); rbdvbt_fifo_free(&fifo); free(input);
 }
 int main(void) {
-    check_outer_recovery(18144);
-    check_outer_recovery(250000);
+    check_outer_recovery(18144,"333ks");
+    check_outer_recovery(18144,"1000ks");
+    check_outer_recovery(18144,"2000ks");
+    check_outer_recovery(250000,"333ks");
     check_private_ts();
     check(0);
     check(1);

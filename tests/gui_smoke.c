@@ -2529,12 +2529,15 @@ static gboolean exercise(gpointer data) {
         select_standard(a->standard_box, 2);
         g_assert_true(gtk_combo_box_set_active_id(GTK_COMBO_BOX(a->fec_box), "0"));
         g_assert_true(gtk_widget_get_sensitive(a->gi_box));
-        g_assert_cmpint(gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(a->sr_box)),NULL), ==, 6);
-        for (int index=4;index<=5;++index) {
+        g_assert_cmpint(gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(a->sr_box)),NULL), ==, 8);
+        const int wide_bw[]={333000,500000,1000000,2000000};
+        for (int index=4;index<=7;++index) {
             gtk_combo_box_set_active(GTK_COMBO_BOX(a->sr_box),index);
-            g_assert_cmpint(a->sr, ==, index==4 ? 333000 : 500000);
+            g_assert_cmpint(a->sr, ==, wide_bw[index-4]);
             pipeline=describe(a);
-            g_assert_nonnull(strstr(pipeline,index==4 ? "'--sr' '333000'" : "'--sr' '500000'"));
+            char expected[32];
+            g_snprintf(expected,sizeof(expected),"'--sr' '%d'",wide_bw[index-4]);
+            g_assert_nonnull(strstr(pipeline,expected));
             g_free(pipeline);
         }
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->source_box), 3);

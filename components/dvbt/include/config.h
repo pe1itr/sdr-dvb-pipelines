@@ -19,7 +19,9 @@ typedef enum {
     RBDVBT_SR_150K = 150000,
     RBDVBT_SR_250K = 250000,
     RBDVBT_SR_333K = 333000,
-    RBDVBT_SR_500K = 500000
+    RBDVBT_SR_500K = 500000,
+    RBDVBT_SR_1000K = 1000000,
+    RBDVBT_SR_2000K = 2000000
 } rbdvbt_symbol_rate_t;
 
 typedef enum {

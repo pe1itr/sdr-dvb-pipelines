@@ -1268,6 +1268,8 @@ static uint32_t status_symbol_rate_hz(const rbdvbt_status_context_t *status)
     if (strstr(status->symbol_rate, "333") != NULL) {
         return 333000u;
     }
+    if (!strcmp(status->symbol_rate, "1000ks")) return 1000000u;
+    if (!strcmp(status->symbol_rate, "2000ks")) return 2000000u;
     if (strstr(status->symbol_rate, "500") != NULL) {
         return 500000u;
     }
@@ -3320,7 +3322,9 @@ static int live_grdvbt_outer_process(const uint8_t *inner,
             inner += take;
             inner_count -= take;
         }
-        if (live_grdvbt_outer.pending_count < policy.min_pending_bytes) {
+        /* At wider bandwidths the observation-time target exceeds one scan window. */
+        if (live_grdvbt_outer.pending_count < policy.min_pending_bytes &&
+            live_grdvbt_outer.pending_count < window) {
             if (rbdvbt_log_enabled(RBDVBT_LOG_DEBUG)) {
                 rbdvbt_log_printf(RBDVBT_LOG_DEBUG,
                         "[outer-state] grdvbt acquire accumulating pending=%zu need=%zu sr=%s\n",
