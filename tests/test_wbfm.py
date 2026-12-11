@@ -130,6 +130,25 @@ class BroadcastRadioTests(unittest.TestCase):
                 self.assertGreater(peaks[1], peaks[0]*1.3)
                 self.assertAlmostEqual(peaks[0], peaks[2], delta=.05)
 
+    def test_rtp_opus_packet_clock(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
+            receiver.bind(("127.0.0.1", 0))
+            receiver.settimeout(1)
+            env = dict(os.environ, SDL_AUDIODRIVER="dummy",
+                       LINRAD_RTP_OUT=f"127.0.0.1:{receiver.getsockname()[1]}")
+            subprocess.run([WORKER, "--decoder-worker=wbfm", "240000", "s16", "50"],
+                           input=broadcast(240000, "s16", True), env=env, check=True, timeout=10)
+            previous = None
+            for _ in range(25):
+                packet = receiver.recv(2048)
+                version, pt, seq, timestamp, ssrc = struct.unpack_from("!BBHII", packet)
+                self.assertEqual((version, pt), (128, 96 if previous else 224))
+                self.assertGreater(len(packet), 12)
+                if previous:
+                    self.assertEqual((seq, timestamp, ssrc),
+                                     ((previous[0]+1) % 65536, (previous[1]+960) % 2**32, previous[2]))
+                previous = seq, timestamp, ssrc
+
     def test_stereo_pilot_reports(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as monitor:
             monitor.bind(("127.0.0.1", 0))

@@ -1049,9 +1049,9 @@ static void exercise_menu_clicks(App *a) {
     g_assert_true(gtk_widget_get_visible(GTK_WIDGET(popover)));
     GtkWidget *options = gtk_bin_get_child(GTK_BIN(popover));
     GList *items = gtk_container_get_children(GTK_CONTAINER(options));
-    g_assert_cmpuint(g_list_length(items), ==, 4);
-    g_assert_true(g_list_nth_data(items,1) == a->information.buttons[2]);
-    g_assert_true(g_list_nth_data(items,2) == a->status_endpoint_item);
+    g_assert_cmpuint(g_list_length(items), ==, 5);
+    g_assert_true(g_list_nth_data(items,2) == a->information.buttons[2]);
+    g_assert_true(g_list_nth_data(items,3) == a->status_endpoint_item);
     gtk_button_clicked(GTK_BUTTON(items->data));
     g_assert_true(gtk_widget_get_visible(a->renderer_dialog));
     gtk_dialog_response(GTK_DIALOG(a->renderer_dialog), GTK_RESPONSE_CLOSE);

@@ -1,4 +1,5 @@
 #include "worker.h"
+#include "../../src/rtp_audio.h"
 #include "../uecp/output.h"
 #include "../fmatv/analog/nicam_core/core.h"
 #define SDL_MAIN_HANDLED
@@ -16,6 +17,7 @@
 
 enum { BLOCK = 4096, CORE_RATE = 1456000 };
 typedef struct {
+    RtpAudio *rtp;
     SRC_STATE *converter;
     double ratio;
     gboolean u8, failed, muted;
@@ -107,6 +109,7 @@ static int play(void *opaque, const void *pcm, size_t bytes)
         g_free(value);
         r->next_check=now+100000;
     }
+    rtp_audio_s16(r->rtp,pcm,bytes/4,32000,2);
     if (r->muted) return 0;
     while (SDL_GetQueuedAudioSize(r->device)>32000*4/10) SDL_Delay(2);
     if (SDL_QueueAudio(r->device,pcm,bytes)==0) return 0;
@@ -141,9 +144,11 @@ int nicam_worker(int argc, char **argv)
     if (r.ratio==1.0 || r.converter) {
         SDL_PauseAudioDevice(r.device,0);
         NicamCoreIO io={.read=read_iq,.pcm=play,.quality=quality,.opaque=&r};
+        r.rtp=rtp_audio_open();
         uecp_output_open(&r.uecp);
         if (r.uecp.socket) io.metadata=metadata;
         result=nicam_core_run(&io);
+        rtp_audio_close(r.rtp);
         g_clear_object(&r.uecp.socket);
         if (!result && !r.failed)
             while (SDL_GetQueuedAudioSize(r.device)) SDL_Delay(2);

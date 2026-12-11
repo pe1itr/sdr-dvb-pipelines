@@ -365,6 +365,7 @@ only where applicable; hover over a control for its tooltip.
 | **Output → Program Map Table (PMT)** | View the streams in each program. |
 | **Output → Status endpoint…** | Configure the HTTP status endpoint. |
 | **Output → Renderer** | Choose embedded or external video, a TS file, UDP or SRT output; configure the additional UDP copy. |
+| **Output → RTP en UECP** | Send WBFM, NICAM or DAB+ audio via RTP/Opus and WBFM or NICAM metadata via UECP. Each output has its own destination. |
 | **Presets** | Store and label up to ten receiver configurations. Recall them with the buttons below the constellation, arranged in five rows of two. |
 | **Start SDR / Stop SDR** | Start or stop reception. The label changes for Linrad input and IQ-file playback. |
 | **Record IQ** | Start/stop raw sample recording during live reception, with metadata for replay. This is different from saving decoded MPEG-TS through Renderer. |
@@ -944,7 +945,7 @@ The complete application builds on Linux. You need:
 
 - A C compiler, a C++20 compiler, Make, Bash, `pkg-config` and Rust/Cargo 1.70+.
 - Development libraries for GTK 3, GLib, json-c, single-precision FFTW3,
-  SoapySDR, UHD, ALSA, libsamplerate, libVLC 3, libzvbi and FFmpeg
+  SoapySDR, UHD, ALSA, libsamplerate, libopus, libVLC 3, libzvbi and FFmpeg
   (`libavcodec`, `libavformat`, `libavutil`, `libswscale`).
 - For DAB+ audio and slideshow: FAAD2 development files (`pkg-config faad2`).
   Our source-built libdxdabsdr handles Mode-I demodulation and EEP-A/B transport;

@@ -1,5 +1,6 @@
 #include "wbfm.h"
 #include "../components/uecp/output.h"
+#include "rtp_audio.h"
 #include "../components/fmatv/analog/fm_demod.h"
 #include "../components/oirt/stereo.h"
 #include "decoder_monitor.h"
@@ -197,6 +198,7 @@ int wbfm_worker(int argc,char **argv) {
         .sin_port=htons(port)};
     int monitor=port>0 && port<=65535 ? socket(AF_INET,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0) : -1;
     DecoderWbfm report={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_WBFM,.mpx_peak_khz=NAN,.mpx_power_dbr=NAN,.signal_dbfs=NAN,.snr_db=NAN};
+    RtpAudio *rtp=rtp_audio_open();
     UecpOutput output={0};
     uecp_output_open(&output);
     SentRds sent={0};
@@ -243,6 +245,7 @@ int wbfm_worker(int argc,char **argv) {
             // resampler and decoder with only samples beyond the source ack.
             if (boundary>consumed) skip=boundary-consumed;
             src_reset(filter);
+            rtp_audio_reset(rtp);
             reset_fft_detector(&fft);
             memset(&stereo,0,sizeof(stereo)); stereo_init(&stereo,emphasis,oirt);
             rds_reset(rds); measured_frames=0; sent=(SentRds){0};
@@ -305,6 +308,7 @@ int wbfm_worker(int argc,char **argv) {
                 if (g_file_get_contents(mute_file,&value,NULL,NULL)) muted=value[0]=='1';
                 g_free(value); next_check=now+100000;
             }
+            rtp_audio_float(rtp,pcm,samples/2);
             if (muted) memset(pcm,0,samples*sizeof(float));
             while (SDL_GetQueuedAudioSize(device)>AUDIO_RATE*2*sizeof(float)/10) SDL_Delay(5);
             if (samples && SDL_QueueAudio(device,pcm,samples*sizeof(float))<0) { error=-1; break; }
@@ -322,6 +326,7 @@ int wbfm_worker(int argc,char **argv) {
         if (!playing) SDL_PauseAudioDevice(device,0);
         while (SDL_GetQueuedAudioSize(device)) SDL_Delay(5);
     }
+    rtp_audio_close(rtp);
     g_clear_object(&output.socket);
     rds_destroy(rds); g_free(tuned);
     if (monitor>=0) close(monitor);

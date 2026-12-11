@@ -144,8 +144,10 @@ $(BUILD_DIR)/rtl_dvbt_rx: components/tsscatterfix/src/continuity.c components/ts
 endif
 GUI_HEADERS += src/signal_meter.h components/mt_express/scan.h
 GUI_HEADERS += components/nicam/worker.h src/wbfm.h components/oirt/stereo.h src/wbfm_splatter.h src/rx_limits.h components/rds/rds.h
-GUI_HEADERS += components/uecp/output.h components/uecp/uecp.h
-GUI_SOURCES += components/uecp/output.c components/uecp/uecp.c components/nicam/worker.c components/rds/rds.c src/wbfm.c components/oirt/stereo.c src/fmatv_view.c $(wildcard components/amatv/*.c) components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
+GTK_LIBS += $(shell pkg-config --libs opus)
+GTK_CFLAGS += $(shell pkg-config --cflags opus)
+GUI_HEADERS += src/rtp_audio.h components/uecp/output.h components/uecp/uecp.h
+GUI_SOURCES += src/rtp_audio.c components/uecp/output.c components/uecp/uecp.c components/nicam/worker.c components/rds/rds.c src/wbfm.c components/oirt/stereo.c src/fmatv_view.c $(wildcard components/amatv/*.c) components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
 GTK_CFLAGS += $(shell pkg-config --cflags sdl2)
 GTK_LIBS += $(shell pkg-config --libs sdl2)
 GUI_HEADERS += $(wildcard components/amatv/*.h components/fmatv/*.h components/fmatv/analog/*.h components/fmatv/analog/nicam_core/*.h components/fmatv/analog/nicam_core/*.c) src/fmatv_view.h src/reception_log.h src/maidenhead.h

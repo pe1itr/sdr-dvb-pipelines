@@ -2,6 +2,8 @@
 // Independent DX radio integration. Demodulation/MSC/PAD are project sources;
 // FAAD2 is used solely for MPEG-4 AAC decoding. No libdabsdr ABI is used.
 #include "dab_plus_radio.hpp"
+#include "rtp_audio.h"
+#include <memory>
 #include "dx_msc.hpp"
 #include "dx_pad.hpp"
 #include "libdxdabsdr.hpp"
@@ -320,6 +322,7 @@ struct DabPlusRadioSession::Impl
     }
     void audio_loop()
     {
+        std::unique_ptr<RtpAudio, decltype(&rtp_audio_close)> rtp(rtp_audio_open(), rtp_audio_close);
         NeAACDecHandle decoder = nullptr;
         snd_pcm_t *pcm = nullptr;
         int header = -1;
@@ -354,6 +357,7 @@ struct DabPlusRadioSession::Impl
                         snd_pcm_close(pcm);
                         pcm = nullptr;
                     }
+                    rtp_audio_reset(rtp.get());
                     header = item.unit.header;
                     epoch = item.generation;
                     losses = audio_drops;
@@ -439,6 +443,8 @@ struct DabPlusRadioSession::Impl
                 }
                 for (unsigned c = 0; c < channels; ++c)
                     last[c] = output[output.size() - channels + c];
+                if (epoch == generation)
+                    rtp_audio_s16(rtp.get(), output.data(), output.size() / channels, rate, channels);
                 if (!playback || muted || epoch != generation)
                 {
                     if (pcm)
@@ -447,7 +453,7 @@ struct DabPlusRadioSession::Impl
                         snd_pcm_close(pcm);
                         pcm = nullptr;
                     }
-                    fade_in = true;
+                    if (!rtp) fade_in = true;
                     continue;
                 }
                 if (!pcm)

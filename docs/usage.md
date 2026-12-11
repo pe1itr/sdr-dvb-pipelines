@@ -230,7 +230,7 @@ De GUI bevat onder andere:
   `Pipeline running` en `Settings saved`. Lange meldingen worden over twee
   regels verdeeld; de volledige tekst is ook zichtbaar als tooltip.
 
-- DVB-S en DVB-S2: SR 35000, 66000, 125000, 250000 of 333000; FEC 1/2 of 2/3.
+- DVB-S en DVB-S2: SR 25000, 30000, 33000, 35000, 66000, 125000, 250000 of 333000. DVB-S ondersteunt FEC 1/2, 2/3, 3/4, 5/6 en 7/8. Bij DVB-S2 hangt de FEC-keuze af van de constellatie.
 - DVB-T: BW 35000, 40000, 150000, 250000, 333000, 500000, 1000000 of 2000000 Hz; FEC 1/2, 2/3, 3/4, 5/6 of 7/8;
   guard interval 1/32, 1/16, 1/8 of auto.
 - Scatterfix aan/uit, één Start/Stop-knop, een pipelineweergave en een logvenster.
@@ -756,15 +756,20 @@ optie blijft klaarstaan voor de volgende ontvangst. UDP verzendt zonder op een
 ontvanger te wachten en zonder hertransmissie. Verzendfouten staan in de
 monitorstatus; verlies verderop in het netwerk is hiermee niet meetbaar.
 
-### Renderer en rechtstreeks MPEG-TS opslaan
+### RTP-audio en UECP-metadata
 
-Via **Output → Renderer** kies je **Embedded player (right panel)**, **UDP stream (external player)**,
-VLC, VLC met bediening, **FFplay**, een eigen programma of **MPEG-TS-bestand**.
-De rendererkeuze staat in dit menu; Scatterfix bedien je met
-de knop naast **BW** in het spectrum.
-Stop de ontvangst voordat je de uitvoer wijzigt. **W** bewaart de keuze in de INI.
+Open **Output → RTP en UECP…**. Beide uitgangen hebben een eigen schakelaar,
+doel-IPv4-adres en UDP-poort. Stel het adres in van het apparaat dat de stream
+ontvangt. De instellingen gelden vanaf de volgende start van de ontvangst.
+Met **W** in het hoofdvenster bewaar je ze voor de volgende sessie.
 
-Voor een RDS-encoder vink je **Send UECP 5.1 (WBFM RDS / NICAM RadioText) via UDP** aan.
+**Send RTP/Opus audio** stuurt de gedecodeerde audio van WBFM-CCIR, WBFM-OIRT,
+NICAM-728 of de geselecteerde DAB+-dienst. De standaardbestemming is
+`127.0.0.1:5004`. Configureer de RTP-ontvanger voor Opus, payloadtype **96**,
+48 kHz, stereo (SDP: `a=rtpmap:96 opus/48000/2`). Elk pakket bevat 20 ms audio.
+De lokale luidsprekermute heeft geen invloed op de RTP-uitgang.
+
+Voor een RDS-encoder vink je **Send UECP 5.1 metadata (WBFM, NICAM)** aan.
 Vul het doel-IPv4-adres en de UDP-poort in. De uitgang staat standaard uit en het
 voorgestelde doel is `127.0.0.1:5006`. WBFM-CCIR en WBFM-OIRT sturen de bevestigde
 PI, de volledige acht tekens van PS en complete RadioText door. Een lege titel wist
@@ -776,6 +781,14 @@ Alleen een compleet bericht met geldige CRC gaat naar de encoder. De stationsnaa
 van de studioverbinding blijft lokaal. ETSI definieert de positie van de elf
 AD-bits en reserveert hun toepassing. De UECP-tekstcodering is een afspraak
 tussen deze zender en ontvanger. [ETSI EN 300 163 §4.2.3](https://www.etsi.org/deliver/etsi_en/300100_300199/300163/01.02.01_60/en_300163v010201p.pdf#page=9)
+
+### Renderer en rechtstreeks MPEG-TS opslaan
+
+Via **Output → Renderer** kies je **Embedded player (right panel)**, **UDP stream (external player)**,
+VLC, VLC met bediening, **FFplay**, een eigen programma of **MPEG-TS-bestand**.
+De rendererkeuze staat in dit menu; Scatterfix bedien je met
+de knop naast **BW** in het spectrum.
+Stop de ontvangst voordat je de uitvoer wijzigt. **W** bewaart de keuze in de INI.
 
 De ingebouwde player toont beeld in het vaste rechterkader en speelt geluid af.
 Met **M** (of **m**) in het hoofdvenster schakel je speaker-mute aan of uit

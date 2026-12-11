@@ -29,7 +29,7 @@ def main():
                     str(build / "generated/linrad_build_info.h")], check=True)
     subprocess.run(["python3", "tools/build-api-docs.py", str(build / "generated/api_docs.h")], check=True)
     env = dict(os.environ, PKG_CONFIG_LIBDIR=str(sdk / "lib/pkgconfig"), PKG_CONFIG_PATH="")
-    modules = "gtk+-3.0 json-c fftw3f libsamplerate libvlc libavcodec libavformat libavutil libswscale zvbi-0.2 SoapySDR uhd portaudio-2.0 faad2 hidapi LimeSuite libiio".split()
+    modules = "gtk+-3.0 json-c fftw3f libsamplerate libvlc libavcodec libavformat libavutil libswscale zvbi-0.2 SoapySDR uhd portaudio-2.0 faad2 opus hidapi LimeSuite libiio".split()
     # MSYS2 calls the samplerate module 'samplerate'.
     modules[3] = "samplerate"
     def pkg(option):
@@ -45,7 +45,7 @@ def main():
               "-iquote", "components/tsscatterfix/src", "-Ithird_party/leansdr/src", "-include", "src/win32/platform.h",
               "-DLEANSDR_EXTENSIONS", '-DVERSION="linrad-leansdr-84c59e1"', "-DLINRAD_EMBEDDED_DVBT",
               '-DRBDVBT_VERSION="0.1.5"', *cflags]
-    gui = ["linrad_dvb", "iq_file", "decoder_view", "video_view", "dsmcc_messages", "dsmcc_output", "scatter_backend", "scatter_view", "ts_info", "ts_info_view",
+    gui = ["linrad_dvb", "rtp_audio", "iq_file", "decoder_view", "video_view", "dsmcc_messages", "dsmcc_output", "scatter_backend", "scatter_view", "ts_info", "ts_info_view",
            "usb_receiver", "usb_demod", "usb_tci", "program_view", "srt_output", "status_http", "dab_view", "dvbt_bonding", "dvbt_backend", "dvbt2_backend", "leansdr_backend", "ldpc_pool"]
     cpp = {"dvbt2_backend", "leansdr_backend", "ldpc_pool"}
     gui_sources = [f"src/{name}.{'cc' if name in cpp else 'c'}" for name in gui]
@@ -68,6 +68,7 @@ def main():
         programs[program] += moon_sources
     dab_sources = [f"components/dab/src/{name}.cpp" for name in
                    "libdxdabsdr dab_detector decoder_backend candidate_fic fic_identity_accumulator channel_filter mot_slideshow dynamic_label dx_msc dx_pad dab_plus_radio".split()]
+    dab_sources.append("src/rtp_audio.c")
     dab_dsp = ["components/dvbt2/src/dsp/resampler.cpp", "components/dvbt2/src/dsp/dsp_compat.cpp"]
     programs["dab_worker"] = ["src/dab_worker.cpp", *dab_sources, *dab_dsp]
     if args.tests:
