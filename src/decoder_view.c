@@ -176,6 +176,8 @@ GtkWidget *decoder_view_create(DecoderView *v) {
 void decoder_view_stop(DecoderView *v) {
     if (v->fd>=0 && v->port) close(v->fd);
     v->fd=-1; v->port=0; v->active=FALSE;
+    memset(v->dvbt_lamp_last_seen,0,sizeof(v->dvbt_lamp_last_seen));
+    v->selected_service_id=0;
     v->service_valid=FALSE; v->selected_service[0]=v->selected_provider[0]=0;
     v->selected_video_codec[0]=v->selected_audio_codec[0]=0;
     v->status_time=v->points_time=v->buffer_time=v->health_time=0;
@@ -407,9 +409,12 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     gtk_label_set_text(GTK_LABEL(g_object_get_data(G_OBJECT(v->rs_ok),"caption")),dab ? "FIGs" : (s2 || t2) ? "BCH OK" : "RS OK");
     gtk_label_set_text(GTK_LABEL(g_object_get_data(G_OBJECT(v->rs_errors),"caption")),mt && s2 ? "BCH flag" : dab ? "FIB errors" : (s2 || t2) ? "BCH errors" : "RS errors");
     gtk_widget_set_tooltip_text(v->buffer,mt ? "Estimated gain of the selected input LNA" : dab ? "Progress of the current 8-second FIC/TII capture" : t2 ? "Live IQ queue fill level (loss counters above)" : satellite ? "Not reported by this decoder" : "OFDM → FEC queue fill level");
-    if ((satellite || t2) && !v->hardware_ts) {
+    /* Use the TS parser's per-service SDT metadata across DVB-T decoder blocks. */
+    gboolean software_dvbt=!strcmp(mode,"DVB-T") && !v->hardware_ts;
+    gboolean selected_dvbt=software_dvbt && v->selected_service_id;
+    if ((satellite || t2 || selected_dvbt) && !v->hardware_ts) {
         s->lock_valid |= DECODER_SERVICE;
-        if (v->service_valid) s->locks |= DECODER_SERVICE; else s->locks &= ~DECODER_SERVICE;
+        if (v->service_valid && (!selected_dvbt || (s->locks & DECODER_TS))) s->locks |= DECODER_SERVICE; else s->locks &= ~DECODER_SERVICE;
         g_strlcpy(s->service,v->selected_service,sizeof(s->service));
         g_strlcpy(s->provider,v->selected_provider,sizeof(s->provider));
     }
@@ -422,11 +427,24 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
         g_snprintf(text,sizeof(text),"DVB-T · RTL2832 · TS %.2f Mbit/s",v->rtl_ts_bps/1e6);
     gtk_label_set_text(GTK_LABEL(v->state),text);
     const char *names[]={dab ? "Sync" : satellite ? (s2 ? "PL lock" : "Sync") : "OFDM", dab ? "FIC" : "FEC", dab ? "Ensemble" : "TS", dab ? "Audio" : "Service"};
+    gint64 now=g_get_monotonic_time();
     for (int i=0;i<4;++i) {
         unsigned lock=dab && i>=2 ? (i==2 ? DECODER_SERVICE : DECODER_TS) : (1u<<i);
-        const char *color=(!fresh || ((satellite || dab || v->hardware_ts) && !(s->lock_valid & lock))) ? "#888888" : (s->locks & lock) ? "#36d866" : "#e05a55";
+        gboolean lit=(s->locks & lock)!=0;
+        /* These three DVB-T flags describe individual processing blocks. */
+        if (software_dvbt && i>0) {
+            if (!fresh || !(s->locks & DECODER_OFDM) ||
+                (lock==DECODER_SERVICE && selected_dvbt && !v->service_valid))
+                v->dvbt_lamp_last_seen[i]=0;
+            else if (lit)
+                v->dvbt_lamp_last_seen[i]=v->status_time;
+            else if (v->dvbt_lamp_last_seen[i] && now-v->dvbt_lamp_last_seen[i]<G_USEC_PER_SEC)
+                lit=TRUE;
+        }
+        const char *color=(!fresh || ((satellite || dab || v->hardware_ts) && !(s->lock_valid & lock))) ? "#888888" : lit ? "#36d866" : "#e05a55";
         g_snprintf(text,sizeof(text),"<span foreground=\"%s\">●</span> %s",color,names[i]);
-        gtk_label_set_markup(GTK_LABEL(v->lamps[i]),text);
+        if (strcmp(gtk_label_get_label(GTK_LABEL(v->lamps[i])),text))
+            gtk_label_set_markup(GTK_LABEL(v->lamps[i]),text);
     }
     if (fresh) {
         measurement(v->snr,"%.1f",satellite ? s->mer_db : s->snr_db);

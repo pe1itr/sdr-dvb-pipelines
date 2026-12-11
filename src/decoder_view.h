@@ -27,6 +27,8 @@ typedef struct {
     char selected_service[128], selected_provider[128];
     char selected_video_codec[32], selected_audio_codec[32];
     gboolean service_valid;
+    guint16 selected_service_id;
+    gint64 dvbt_lamp_last_seen[4];
     DecoderConstellation points;
     DecoderConstellation history[DECODER_HISTORY_FRAMES];
     gint64 history_time[DECODER_HISTORY_FRAMES];

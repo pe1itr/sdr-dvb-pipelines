@@ -732,6 +732,34 @@ static void exercise_decoder_view(App *a) {
     v->history_time[0]-=DECODER_HISTORY_AGE+10000;
     g_assert_false(constellation_green_at(v,.707,.707));
     g_assert_true(constellation_green_at(v,.4,.4));
+    /* A block without SI still belongs to the selected DVB-T service. */
+    v->selected_service_id=1;
+    v->service_valid=TRUE;
+    g_strlcpy(v->selected_service,"PE1ITR",sizeof(v->selected_service));
+    g_strlcpy(v->selected_provider,"Provider",sizeof(v->selected_provider));
+    status.service[0]=status.provider[0]=0;
+    status.locks=DECODER_OFDM|DECODER_TS|DECODER_FEC;
+    sendto(sender,&status,sizeof(status),0,(struct sockaddr *)&dest,sizeof(dest));
+    decoder_view_tick(v,TRUE,"DVB-T");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->service)),==,"PE1ITR");
+    g_assert_cmpstr(v->status.provider,==,"Provider");
+    g_assert_true((v->status.locks & DECODER_SERVICE)!=0);
+    status.locks=DECODER_OFDM;
+    sendto(sender,&status,sizeof(status),0,(struct sockaddr *)&dest,sizeof(dest));
+    decoder_view_tick(v,TRUE,"DVB-T");
+    g_assert_false((v->status.locks & DECODER_SERVICE)!=0);
+    for (unsigned i=1;i<4;++i) {
+        g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(v->lamps[i])),"#36d866"));
+        v->dvbt_lamp_last_seen[i]-=2*G_USEC_PER_SEC;
+    }
+    decoder_view_tick(v,TRUE,"DVB-T");
+    for (unsigned i=1;i<4;++i)
+        g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(v->lamps[i])),"#e05a55"));
+    v->selected_service_id=2;
+    v->selected_service[0]=v->selected_provider[0]=0;
+    v->service_valid=FALSE;
+    decoder_view_tick(v,TRUE,"DVB-T");
+    g_assert_cmpstr(v->status.service,==,"");
     status.rms_dbfs=NAN;
     sendto(sender,&status,sizeof(status),0,(struct sockaddr *)&dest,sizeof(dest));
     decoder_view_tick(v,TRUE,"DVB-T");
@@ -752,6 +780,7 @@ static void exercise_decoder_view(App *a) {
     g_assert_false(constellation_green_at(v,.4,.4));
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(v->service)),==,"—");
     dest.sin_port=htons(v->port);
+    status.locks=DECODER_OFDM|DECODER_FEC|DECODER_TS;
     status.satellite=2; status.constellation_order=8; status.mer_db=12.5;
     status.modcod=14; status.short_frame=1; status.pilots=1;
     status.lock_valid=DECODER_OFDM|DECODER_FEC|DECODER_TS;

@@ -3900,6 +3900,7 @@ static gboolean decoder_tick(gpointer data) {
         a->decoder_view.selected_service[0]=a->decoder_view.selected_provider[0]=0;
         a->decoder_view.selected_video_codec[0]=a->decoder_view.selected_audio_codec[0]=0;
         a->decoder_view.service_valid=FALSE;
+        a->decoder_view.selected_service_id=0;
         if (a->running && !a->stopping && a->scatter_backend) {
             TsInfoSnapshot snapshot={0};
             ts_info_backend_snapshot(a->scatter_backend->information,&snapshot);
@@ -3920,6 +3921,7 @@ static gboolean decoder_tick(gpointer data) {
             for (unsigned i=0;i<snapshot.count;++i) if (snapshot.services[i].id==snapshot.selected) {
                 g_strlcpy(a->decoder_view.selected_service,snapshot.services[i].name,sizeof(a->decoder_view.selected_service));
                 g_strlcpy(a->decoder_view.selected_provider,snapshot.services[i].provider,sizeof(a->decoder_view.selected_provider));
+                a->decoder_view.selected_service_id=snapshot.selected;
                 a->decoder_view.service_valid=snapshot.pmt_seen;
             }
             ts_info_snapshot_clear(&snapshot);

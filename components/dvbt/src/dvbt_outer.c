@@ -3300,14 +3300,25 @@ static int live_grdvbt_outer_process(const uint8_t *inner,
     size_t start = 0u;
     size_t drop_deint = 0u;
 
-    if (!live_grdvbt_outer.valid) {
+    while (!live_grdvbt_outer.valid) {
         outer_candidate_t best;
         outer_scan_policy_t policy = outer_scan_policy_for_status(status);
         int probation_lock = 0;
 
-        if (live_grdvbt_outer_append_pending(inner, inner_count) != 0) {
+        /* Include startup delay and all candidate byte and interleaver phases. */
+        size_t window = OUTER_I - 1u + OUTER_TRANSIENT + RS_BLOCK_LEN - 1u
+                      + (size_t)policy.sync_scan_blocks * RS_BLOCK_LEN;
+        size_t take = window - live_grdvbt_outer.pending_count;
+        if (take > inner_count) {
+            take = inner_count;
+        }
+        if (live_grdvbt_outer_append_pending(inner, take) != 0) {
             fprintf(stderr, "[outer] failed to append live gr-dvbt pending bytes\n");
             return -1;
+        }
+        if (take) {
+            inner += take;
+            inner_count -= take;
         }
         if (live_grdvbt_outer.pending_count < policy.min_pending_bytes) {
             if (rbdvbt_log_enabled(RBDVBT_LOG_DEBUG)) {
@@ -3334,6 +3345,17 @@ static int live_grdvbt_outer_process(const uint8_t *inner,
                         policy.min_sync_ok,
                         policy.min_sync_only_ok,
                         status != NULL && status->symbol_rate != NULL ? status->symbol_rate : "unknown");
+            }
+            if (live_grdvbt_outer.pending_count == window) {
+                /* Overlap consecutive RS probes so good blocks near a window
+                 * boundary can still establish lock together. */
+                size_t advance = (size_t)policy.rs_probe_blocks / 2u * RS_BLOCK_LEN;
+                live_grdvbt_outer.pending_count -= advance;
+                memmove(live_grdvbt_outer.pending, live_grdvbt_outer.pending + advance,
+                        live_grdvbt_outer.pending_count);
+            }
+            if (inner_count) {
+                continue;
             }
             return 0;
         }
@@ -3393,7 +3415,6 @@ static int live_grdvbt_outer_process(const uint8_t *inner,
             return -1;
         }
         live_grdvbt_outer.pending_count = 0u;
-        return 0;
     }
 
     return live_grdvbt_outer_process_bytes(inner,
