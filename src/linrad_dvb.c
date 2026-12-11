@@ -115,7 +115,7 @@ typedef struct {
     char *config_path, *directory;
     int standard, sr, fec, gi, exit_code, source, constellation;
     GtkWidget *source_box, *rate_box, *sdriq_rate_box, *frequency_box, *format_box;
-    GtkWidget *converter_ranges_button, *frequency_button, *frequency_display, *frequency_calculation, *gain_display, *offset_box, *shift_row, *receiver_offset_box, *step_box;
+    GtkWidget *converter_ranges_button, *frequency_button, *frequency_display, *frequency_calculation, *gain_display, *offset_box, *shift_row, *shift_warning, *receiver_offset_box, *step_box;
     GtkWidget *filter_box;
     GtkWidget *config_dialog, *hardware, *hardware_stack, *renderer_panel, *renderer_box;
     GtkWidget *b210_input_box;
@@ -2039,6 +2039,7 @@ static void tuning_refresh(App *a) {
     } else gtk_label_set_text(GTK_LABEL(a->gain_display),"Gain —");
     gtk_widget_set_sensitive(a->converter_ranges_button,hardware_source(a));
     gtk_widget_set_sensitive(a->offset_box, a->standard!=4 && hardware_source(a) && !converter_ranges_active(a));
+    gtk_widget_hide(a->shift_warning);
     gtk_widget_set_visible(a->shift_row,shift_section(a)!=NULL);
     gtk_widget_set_sensitive(a->receiver_offset_box,shift_section(a)!=NULL);
     gtk_widget_set_sensitive(a->step_box, (a->standard!=4 || dab_free_tuning(a)) && hardware_source(a));
@@ -2117,9 +2118,28 @@ static void tuning_changed(GtkWidget *widget, gpointer data) {
     if (a->running && (widget == a->receiver_offset_box || moon_enabled(a))) return;
     const char *section = sources[a->source];
     double rf=moon_center(a);
-    if (widget==a->receiver_offset_box && shift_section(a))
-        g_key_file_set_integer(a->config,shift_section(a),"tune_shift_hz",
-            (int)llround(gtk_spin_button_get_value(GTK_SPIN_BUTTON(widget))*1000.0));
+    if (widget==a->receiver_offset_box && shift_section(a)) {
+        int shift=(int)llround(gtk_spin_button_get_value(GTK_SPIN_BUTTON(widget))*1000.0);
+        double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
+        double width=channel_bandwidth(a);
+        if (g_key_file_get_boolean(a->config,section,"filter_enabled",NULL))
+            width=fmax(width,g_key_file_get_double(a->config,section,"filter_bandwidth",NULL));
+        if (!rx_bandwidth_fits(section,rate,shift,width)) {
+            double limit=floor((rx_usable_bandwidth(section,rate)-width)/2);
+            char warning[192];
+            if (limit>=0)
+                g_snprintf(warning,sizeof(warning),"Shift %+.3f kHz exceeds the usable IQ band. Allowed: ±%.3f kHz.",
+                    shift/1000.,limit/1000.);
+            else
+                g_snprintf(warning,sizeof(warning),"Channel or filter is wider than the usable IQ band. Reduce bandwidth or increase sample rate.");
+            tuning_refresh(a);
+            gtk_label_set_text(GTK_LABEL(a->shift_warning),warning);
+            gtk_widget_show(a->shift_warning);
+            status(a,warning);
+            return;
+        }
+        g_key_file_set_integer(a->config,shift_section(a),"tune_shift_hz",shift);
+    }
     if (hardware_source(a)) {
         if (converter_ranges_active(a)) store_converter_tuning(a,rf);
         else g_key_file_set_double(a->config, section, "lo_offset",
@@ -2493,7 +2513,7 @@ static void collect_settings(App *a, gboolean commit_fields) {
     g_key_file_set_string(a->config, "session", "renderer", renderers[a->renderer]);
 }
 
-static void save_settings(App *a) {
+static gboolean save_settings(App *a) {
     collect_settings(a,TRUE);
     GError *error = NULL;
     gsize length;
@@ -2507,6 +2527,7 @@ static void save_settings(App *a) {
         g_strdup_printf("Save failed: %s", error ? error->message : "unknown error");
     status(a, message);
     g_free(message); g_free(contents); g_clear_error(&error);
+    return saved;
 }
 
 static void save_screenshot(App *a) {
@@ -6112,6 +6133,11 @@ static void create_mode_renderer(App *a) {
     a->receiver_offset_box=spin(a->shift_row,"Tune shift (kHz)",0,-50000,50000,1);
     gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->receiver_offset_box),3);
     gtk_widget_set_tooltip_text(a->receiver_offset_box,"Demodulator offset from IQ center. Positive selects a higher frequency.");
+    a->shift_warning=gtk_label_new(NULL);
+    gtk_label_set_line_wrap(GTK_LABEL(a->shift_warning),TRUE);
+    gtk_label_set_xalign(GTK_LABEL(a->shift_warning),0);
+    gtk_grid_attach(GTK_GRID(a->shift_row),a->shift_warning,0,1,2,1);
+    gtk_widget_set_no_show_all(a->shift_warning,TRUE);
     gtk_widget_show_all(a->shift_row);
     gtk_widget_set_no_show_all(a->shift_row,TRUE);
     a->dab_controls=gtk_grid_new();
@@ -7095,6 +7121,10 @@ static const char *network_control(gpointer data,const char *command,const char 
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->scatter_box),!strcmp(mode,"on"));
         return "200 OK";
     }
+    if (!strcmp(command,"write")) {
+        if (!save_settings(a)) return control_failure(error,"500 Internal Server Error",a->status_message);
+        return "200 OK";
+    }
     if (!strcmp(command,"start")) {
         start_pipeline(a);
         power_refresh(a);
@@ -7390,6 +7420,13 @@ static char *network_status(gpointer data) {
     NUM(root,"telemetry_age_ms",age);
     BOOL(root,"telemetry_fresh",a->running && !a->stopping && isfinite(age) && age<2000);
     NUM(root,"configured_frequency_hz",configured_channel_hz(a));
+    if (a->config && shift_section(a)) {
+        double center=g_key_file_has_key(a->config,sources[a->source],"frequency",NULL) ? moon_center(a) : NAN;
+        double shift=receiver_offset(a);
+        NUM(root,"iq_center_hz",center);
+        NUM(root,"tune_shift_hz",shift);
+        NUM(root,"demod_frequency_hz",center+shift);
+    }
     if (a->config && moon_enabled(a) && a->running && a->moon_report_time) {
         json_object *m=json_object_new_object();
         NUM(m,"sample_utc",a->moon_sample_utc);

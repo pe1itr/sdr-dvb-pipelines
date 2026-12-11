@@ -565,6 +565,24 @@ static void exercise_receiver_offset(App *a) {
     monitor_tick(a);
     g_assert_cmpfloat(a->iq_view.center,==,144600000);
     g_assert_cmpfloat(a->iq_view.receiver_offset,==,50000);
+    /* 192 kS/s gives 182.4 kHz usable. An 80 kHz filter limits the
+     * center to ±51.2 kHz even though the 40 kHz channel alone fits. */
+    gboolean enabled=g_key_file_get_boolean(a->config,"fcdpp","filter_enabled",NULL);
+    int width=g_key_file_get_integer(a->config,"fcdpp","filter_bandwidth",NULL);
+    g_key_file_set_boolean(a->config,"fcdpp","filter_enabled",TRUE);
+    g_key_file_set_integer(a->config,"fcdpp","filter_bandwidth",80000);
+    for (int sign=-1;sign<=1;sign+=2) {
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),sign*51.2);
+        g_assert_cmpfloat(receiver_offset(a),==,sign*51200);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),sign*51.201);
+        g_assert_cmpfloat(receiver_offset(a),==,sign*51200);
+        g_assert_cmpfloat(a->iq_view.receiver_offset,==,sign*51200);
+        g_assert_true(gtk_widget_get_visible(a->shift_warning));
+    }
+    g_key_file_set_boolean(a->config,"fcdpp","filter_enabled",enabled);
+    g_key_file_set_integer(a->config,"fcdpp","filter_bandwidth",width);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
+    g_assert_false(gtk_widget_get_visible(a->shift_warning));
     const char *screenshot=g_getenv("LINRAD_GUI_SCREENSHOT");
     if (screenshot) {
         GtkRequisition minimum,natural;
@@ -603,9 +621,11 @@ static void exercise_receiver_offset(App *a) {
     select_standard(a->standard_box,0);
     g_assert_cmpfloat(receiver_offset(a),==,0);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),50);
-    g_assert_nonnull(receiver_offset_problem(a));
-    start_pipeline(a); g_assert_false(a->running); a->exit_code=0;
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),0);
+    g_assert_cmpfloat(receiver_offset(a),==,0);
+    g_assert_true(gtk_widget_get_visible(a->shift_warning));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),-50);
+    g_assert_cmpfloat(gtk_spin_button_get_value(GTK_SPIN_BUTTON(a->receiver_offset_box)),==,0);
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(a->shift_warning)),"Allowed:"));
     g_assert_null(receiver_offset_problem(a));
     pipeline=describe(a); g_assert_null(strstr(pipeline,"--receiver-offset")); g_free(pipeline);
     select_standard(a->standard_box,2);

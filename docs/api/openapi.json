@@ -175,6 +175,19 @@
         }
       }
     },
+    "/control/write": {
+      "put": {
+        "tags": ["Receiver control"],
+        "summary": "Write receiver settings",
+        "description": "Write the current settings to the active receiver INI, like pressing W in the receiver window. Available during reception and while stopped.",
+        "responses": {
+          "200": {"$ref": "#/components/responses/200"},
+          "403": {"$ref": "#/components/responses/403"},
+          "409": {"$ref": "#/components/responses/409"},
+          "500": {"description": "Could not write the active configuration file."}
+        }
+      }
+    },
     "/control/start": {
       "put": {
         "tags": [
@@ -800,6 +813,18 @@
           },
           "rate": {
             "type": "number"
+          },
+          "iq_center_hz": {
+            "type": "number", "nullable": true,
+            "description": "Configured RF center of the IQ spectrum, including converter LO where applicable. Present for software DVB-S, DVB-S2 and DVB-T inputs."
+          },
+          "tune_shift_hz": {
+            "type": "number", "nullable": true,
+            "description": "Configured signed demodulator offset from IQ center in Hz. Positive selects a higher frequency. Present for software DVB-S, DVB-S2 and DVB-T inputs."
+          },
+          "demod_frequency_hz": {
+            "type": "number", "nullable": true,
+            "description": "Nominal demodulator RF frequency, iq_center_hz + tune_shift_hz. Present for software DVB-S, DVB-S2 and DVB-T inputs. For active lunar Doppler tracking see moon.echo_rf_hz."
           },
           "configured_frequency_hz": {
             "type": "number",

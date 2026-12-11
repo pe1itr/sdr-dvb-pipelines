@@ -77,11 +77,26 @@ static void exercise_sdr_status(void) {
     const char *readback="[SDR] RTL-SDR tuner readback: 144599999 Hz\n";
     record_log(&a,readback,12);
     record_log(&a,readback+12,strlen(readback)-12);
-    g_key_file_set_double(a.config,"rtlsdr","receiver_offset",-5000);
+    g_key_file_set_double(a.config,"dvbs","tune_shift_hz",-5000);
     text=network_status(&a);root=json_tokener_parse(text);g_free(text);
     tuning=json_object_object_get(root,"tuning");
     g_assert_cmpfloat(json_object_get_double(json_object_object_get(tuning,"sdr_readback_hz")),==,144599999);
     g_assert_cmpfloat(json_object_get_double(json_object_object_get(tuning,"rf_frequency_hz")),==,10368594999.);
+    json_object_put(root);
+    a.source=2;
+    g_key_file_set_double(a.config,"b210","frequency",437000000);
+    const int shifts[]={-5000,0,125000};
+    for (a.standard=0;a.standard<3;++a.standard) {
+        g_key_file_set_integer(a.config,shift_section(&a),"tune_shift_hz",shifts[a.standard]);
+        text=network_status(&a);root=json_tokener_parse(text);g_free(text);
+        g_assert_cmpfloat(json_object_get_double(json_object_object_get(root,"iq_center_hz")),==,437000000);
+        g_assert_true(json_object_object_get_ex(root,"tune_shift_hz",&value));
+        g_assert_cmpfloat(json_object_get_double(value),==,shifts[a.standard]);
+        g_assert_cmpfloat(json_object_get_double(json_object_object_get(root,"demod_frequency_hz")),==,437000000+shifts[a.standard]);
+        json_object_put(root);
+    }
+    text=network_status(&a);root=json_tokener_parse(text);g_free(text);
+    g_assert_false(json_object_object_get_ex(root,"tune_shift_hz",&value));
     json_object_put(root);
     g_key_file_unref(a.config);
     puts("SDR endpoint: fragmented logs, separate losses, stale/stopped freshness passed");

@@ -268,6 +268,10 @@ class ReceiverControlTests(unittest.TestCase):
             put('wbfm/fmdetector/fm2', 400)
         put('fmatv/fmdetector/fm1', 409)
         put('mode/fm-atv')
+        put('write')
+        saved = configparser.ConfigParser(interpolation=None)
+        saved.read(directory / 'test.ini')
+        self.assertEqual(saved['session']['standard'], 'FM-ATV')
         self.assertEqual(self.get()[1]['fmatv_fmdetector'], 'fm0')
         for detector in ('fm1', 'fm2', 'fm2', 'fm0'):
             put('fmatv/fmdetector/' + detector)
@@ -341,6 +345,7 @@ class ReceiverControlTests(unittest.TestCase):
         put('record/stop')
         put('record/toggle', 400)
         put('start')
+        put('write')
         self.assertTrue(self.get()[1]['running'])
         payload = bytes(range(128))
         for action in ('start', 'stop'):
