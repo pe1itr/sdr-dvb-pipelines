@@ -517,6 +517,7 @@ date from **9 November 2026**.
 | --- | --- | --- |
 | **Linux x86-64, AMD Ryzen 7 5800H — 8 physical cores / 16 logical processors** | Main development/build machine; recorded-IQ DVB-S/S2/T/T2 tests, live 8 MHz DVB-T2 with B210-compatible Kintex-7 and HackRF, and live DAB+ with RTL-SDR/B210. | B210 live intervals sustained about 19,400 TS packets/s with very few bad blocks. HackRF also approached that throughput after the LNA-first gain change, though losses remained in its measured interval. |
 | **Native Windows x64, AMD Ryzen 5 5500H — 4 physical cores / 8 logical processors** | Live DVB-T2 with B210-compatible Kintex-7 and HackRF; RTL-SDR DVB-T/DVB-S and DAB+, plus B210 DAB+. GPU video rendering was also tried. | DAB+ comparisons had intervals without measured audio/IQ losses. Heavy DVB-T2 reception remained variable, with hardware overflows, decoder/FEC losses or jerky playback in several runs. |
+| **Debian 13, Intel N150 — 4 physical cores / 4 logical processors** | Live Pluto DVB-S/S2, DVB-T reception and Intel hardware video tests. | Pluto sustained 14 MS/s with DVB-S at 333 ksym/s. At 10 MS/s IQ, DVB-S and DVB-S2 both decoded 2 Msym/s QPSK 3/4. [N150 measurements](#intel-n150-live-reception-and-video) |
 | **Linux, Intel Core i5 (2012)** | Live Pluto reception at 1280 MHz on 8 December 2026. DVB-S QPSK, 125 ksym/s, FEC 2/3, continuous search. The startup log confirmed the SSE2 Viterbi kernel. | Over 33.8 s the decoder input kept up with the SDR at 4.00 MS/s. The SDR output queue reported zero dropped samples. The decoder delivered 2,487 TS packets and counted 964 uncorrectable packets (28% of good plus bad FEC packets). |
 | **ODROID-XU4 and ODROID-N2** | Headless reception of low-bitrate DVB-S, DVB-S2 and DVB-T signals on both boards. | Both can serve as the receiver in a low-bitrate DATV repeater. |
 
@@ -529,6 +530,49 @@ Windows executables also undergo software tests **under Wine on the Linux
 5800H**. Those tests check correctness and integration; they are not native
 Windows radio/performance measurements. For a headless repeater configuration with RTL-SDR input
 and SRT output, see the [headless setup guide](docs/headless.md).
+
+### Intel N150 live reception and video
+
+The 11 December 2026 Pluto tests used an IQ center of 1285.000 MHz. The table
+shows changes in counters between endpoint snapshots. IQ rates are complex
+samples per second, and symbol rates describe the received signal. All rows
+used QPSK 3/4 and a +500 kHz tune shift except the indicated zero-shift run.
+
+| Signal and receiver configuration | IQ rate | Interval | TS packets written | Good / bad FEC |
+| --- | ---: | ---: | ---: | ---: |
+| DVB-S, 333 ksym/s | 10 MS/s | 61.47 s | 18,823 | 18,823 / 0 |
+| DVB-S, 333 ksym/s, before integer IQ input | 12 MS/s requested | 120.67 s | 11,105 | 11,120 / 1,441 |
+| DVB-S, 333 ksym/s, integer IQ input | 12 MS/s | 134.19 s | 41,062 | 41,062 / 0 |
+| DVB-S, 333 ksym/s, integer IQ input | 14 MS/s | 120.83 s | 36,977 | 36,977 / 0 |
+| DVB-S, 2 Msym/s, before the AVX2 Viterbi update | 10 MS/s | 20.04 s | 329 | 359 / 1,887 |
+| DVB-S, 2 Msym/s, AVX2 Viterbi | 10 MS/s | 32.23 s | 59,310 | 59,310 / 0 |
+| DVB-S2, 2 Msym/s, zero shift | 10 MS/s | 36.58 s | 70,725 | 2,201 / 0 |
+| DVB-S2, 2 Msym/s, +500 kHz shift | 10 MS/s | 40.72 s | 78,533 | 2,444 / 0 |
+
+DVB-S counts FEC packets and DVB-S2 counts FEC frames. With integer IQ input
+the standalone Pluto test also held 12 MS/s after startup, with zero IQ writer
+drops. At 14 MS/s the live receiver reported full lock in all 25 snapshots,
+and RX and decoder input both averaged 14.00 MS/s. The operator also tried
+16 MS/s and observed interruptions. The next saved snapshot was taken after
+returning to 10 MS/s, so the loss at 16 MS/s was not quantified.
+
+At 2 Msym/s before the DVB-S Viterbi update, `top -H` showed the single
+LeanSDR thread at 99–100% of one logical CPU. Pluto delivered 10 MS/s while
+the decoder accepted about 4.1 MS/s and the writer queue filled. With AVX2
+the decoder kept up at 10 MS/s, with zero writer drops and **2.768 Mbit/s**
+of TS. These runs establish the change in throughput. A matched post-update
+thread CPU measurement is unavailable.
+
+On DVB-S2 the +500 kHz shift reduced the reported carrier offset from
++495.9 kHz to −3.98 kHz. TS throughput was 2.908 Mbit/s at zero shift and
+2.901 Mbit/s with the shift. Both intervals had full lock at both endpoints.
+The operator also reported good DVB-T reception at **2 MHz channel bandwidth**;
+no packet-error counts were recorded for that observation.
+
+On Debian 13.8 the Intel GPU completed separate FFmpeg H.264 encode/decode
+tests with VAAPI and Quick Sync. Each test processed all 50 frames at 640×360,
+25 fps, with zero reported drops. The build guide records the CPU instruction
+sets, i915/iHD and VPL setup, and the commands used. [N150 build and Intel video tests](docs/linux-build-profiles.md)
 
 ### DVB-S live reception on the 2012 Intel Core i5
 
