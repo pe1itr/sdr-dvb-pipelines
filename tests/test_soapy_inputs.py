@@ -79,7 +79,7 @@ class SoapyInputTests(unittest.TestCase):
                     result = self.receiver(source, '--format', fmt,
                         commands=b'145000000\ngain 41\n')
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    expected = struct.pack('<4h', 32767, -32768 if source == 'airspyr2' else -32767, 16384, -16384) if fmt == 's16' else bytes([255, 0, 192, 64])
+                    expected = struct.pack('<4h', 32767, -32767 if source == 'airspyhf' else -32768, 16384, -16384) if fmt == 's16' else bytes([255, 0, 192, 64])
                     self.assertEqual(result.stdout, expected, result.stderr)
                     self.assertIn(b'MOCK frequency 145000000', result.stderr)
                     if source == 'airspyhf':

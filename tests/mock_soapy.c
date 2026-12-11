@@ -72,7 +72,7 @@ SoapySDRStream *SoapySDRDevice_setupStream(SoapySDRDevice *d, int dir, const cha
 int SoapySDRDevice_setupStream(SoapySDRDevice *d, SoapySDRStream **out, int dir, const char *format,
 #endif
         const size_t *channels, size_t n, const SoapySDRKwargs *args) {
-    native_s16=!strcmp(getenv("MOCK_MODEL"),"Airspy") || !strcmp(getenv("MOCK_MODEL"),"HackRF");
+    native_s16=!strncmp(getenv("MOCK_MODEL"),"RSP",3) || !strcmp(getenv("MOCK_MODEL"),"Airspy") || !strcmp(getenv("MOCK_MODEL"),"HackRF");
     assert(!strcmp(format,native_s16 ? "CS16" : "CF32") && n==1 && *channels==0);
 #if SOAPY_SDR_API_VERSION >= 0x00080000
     return (SoapySDRStream *)&handle;

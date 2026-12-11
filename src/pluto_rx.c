@@ -44,7 +44,7 @@ struct PlutoSource {
     size_t capacity, remaining;
     const char *next_i, *next_q;
     ptrdiff_t step;
-    float scale_i, scale_q;
+    int scale_i, scale_q;
     int native_format;
     SampleFormat format_i, format_q;
     uint64_t read_blocks, read_samples;
@@ -139,7 +139,7 @@ PlutoSource *pluto_source_open(PlutoConfig *c)
        fi->bits+fi->shift>16 || fq->bits+fq->shift>16) {
         fprintf(stderr,"Pluto: unsupported IQ format (signed 12/16-bit required)\n"); goto fail;
     }
-    s->scale_i=1.0f/(1u<<(fi->bits-1)); s->scale_q=1.0f/(1u<<(fq->bits-1));
+    s->scale_i=1<<(16-fi->bits); s->scale_q=1<<(16-fq->bits);
     const uint16_t endian=1;
     int host_be=*(const unsigned char *)&endian==0;
     s->native_format=!fi->shift && !fq->shift && fi->is_be==host_be && fq->is_be==host_be &&
@@ -187,7 +187,13 @@ static int refill(PlutoSource *s, size_t n)
     ++s->read_blocks;
     return 1;
 }
-int pluto_source_read(PlutoSource *s, PlutoIQ *iq, size_t n)
+static inline int16_t scale_s16(int value, int scale)
+{
+    int scaled=value*scale;
+    return scaled>INT16_MAX ? INT16_MAX : scaled<INT16_MIN ? INT16_MIN : (int16_t)scaled;
+}
+
+int pluto_source_read(PlutoSource *s, int16_t *iq, size_t n)
 {
     if(!n) return 0;
     if(!s->remaining) {
@@ -198,11 +204,27 @@ int pluto_source_read(PlutoSource *s, PlutoIQ *iq, size_t n)
     size_t count=n<s->remaining ? n : s->remaining;
     const char *pi=s->next_i, *pq=s->next_q;
     ptrdiff_t step=s->step;
-    for(size_t k=0;k<count;++k) {
-        int16_t vi,vq;
-        if(s->native_format) { memcpy(&vi,pi+k*step,2); memcpy(&vq,pq+k*step,2); }
-        else { vi=(int16_t)unpack_sample(pi+k*step,&s->format_i); vq=(int16_t)unpack_sample(pq+k*step,&s->format_q); }
-        iq[k]=(PlutoIQ){vi*s->scale_i,vq*s->scale_q};
+    if(s->native_format && step==4 && pq==pi+2 && s->scale_i==s->scale_q) {
+        /* Contiguous IQIQ. memcpy also supports unaligned IIO buffers. */
+        if(s->scale_i==1) memcpy(iq,pi,count*2*sizeof(*iq));
+        else for(size_t k=0;k<count*2;++k) {
+            int16_t value;
+            memcpy(&value,pi+k*2,sizeof(value));
+            iq[k]=scale_s16(value,16);
+        }
+    } else {
+        for(size_t k=0;k<count;++k) {
+            int16_t vi,vq;
+            if(s->native_format) {
+                memcpy(&vi,pi+k*step,sizeof(vi));
+                memcpy(&vq,pq+k*step,sizeof(vq));
+            } else {
+                vi=(int16_t)unpack_sample(pi+k*step,&s->format_i);
+                vq=(int16_t)unpack_sample(pq+k*step,&s->format_q);
+            }
+            iq[2*k]=scale_s16(vi,s->scale_i);
+            iq[2*k+1]=scale_s16(vq,s->scale_q);
+        }
     }
     s->remaining-=count;
     if(s->remaining) {
@@ -232,7 +254,7 @@ PlutoSource *pluto_source_open(PlutoConfig *c)
     (void)c; fprintf(stderr,"Pluto: this build needs libiio >= 0.23 and < 1.0 (libiio-dev); rebuild with make -B\n"); return NULL;
 }
 int pluto_source_tune(PlutoSource *s,double *hz,double *gain) { (void)s; (void)hz; (void)gain; return -1; }
-int pluto_source_read(PlutoSource *s,PlutoIQ *iq,size_t n) { (void)s; (void)iq; (void)n; return -1; }
+int pluto_source_read(PlutoSource *s,int16_t *iq,size_t n) { (void)s; (void)iq; (void)n; return -1; }
 void pluto_source_stop(PlutoSource *s) { (void)s; }
 void pluto_source_close(PlutoSource *s) { (void)s; }
 #endif

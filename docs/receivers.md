@@ -115,8 +115,8 @@ Sluit de antenne/converter dus aan op de VHF-connector.
 
 Bij SDRplay is `gain` de **IF gain reduction**, 20–59 dB: hoger betekent minder
 gain. RFGR staat op 0. De HF+ VHF-ingang gebruikt automatische gain (`gain=0`);
-de gainpijlen veranderen daar niets. Beide ingangen gebruiken CF32 van de driver
-met conversie naar `s16` of `u8` voor de bestaande decoderketen. De helper
+de gainpijlen veranderen daar niets. SDRplay levert native CS16 aan de ontvanger.
+De HF+ levert CF32, dat de ontvanger omzet naar s16. Beide ondersteunen u8-uitvoer. De helper
 controleert de werkelijke sample rate; een stilzwijgend afgeronde rate wordt
 geweigerd. HF+-rates worden bij starten gecontroleerd tegen de lijst uit het apparaat.
 

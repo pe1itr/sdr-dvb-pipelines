@@ -110,7 +110,7 @@ static void test_sample_formats(void)
     for(int be=0;be<2;++be) {
         fmt=(struct iio_data_format){.length=16,.bits=bits,.shift=shift,.is_be=be,.is_signed=true,.repeat=1};
         PlutoConfig c=config(); PlutoSource *s=pluto_source_open(&c); assert(s);
-        PlutoIQ iq[4]; refill_result=16;
+        int16_t iq[8]; refill_result=16;
         /* Allocate buffer before filling its wire bytes. */
         assert(pluto_source_read(s,iq,4)==4);
         for(unsigned word=0;word<65536;word+=4) {
@@ -123,21 +123,45 @@ static void test_sample_formats(void)
             }
             assert(pluto_source_read(s,iq,4)==4);
             for(unsigned k=0;k<4;++k) {
-                assert(iq[k].i==expected[2*k]/(float)(1u<<(bits-1)));
-                assert(iq[k].q==expected[2*k+1]/(float)(1u<<(bits-1)));
+                assert(iq[2*k]==expected[2*k]*(1<<(16-bits)));
+                assert(iq[2*k+1]==expected[2*k+1]*(1<<(16-bits)));
             }
         }
         pluto_source_close(s); clean();
     }
+}
+/* Compare the native Pluto fast path against the former float and clip path,
+ * including out-of-range words and both full-scale endpoints. */
+static void test_native_s12(void)
+{
+    const uint16_t endian=1;
+    fmt=(struct iio_data_format){.length=16,.bits=12,.is_signed=true,.repeat=1,
+        .is_fully_defined=true,.is_be=*(const unsigned char *)&endian==0};
+    PlutoConfig c=config();
+    PlutoSource *s=pluto_source_open(&c);
+    assert(s);
+    int16_t iq[8];
+    refill_result=16;
+    assert(pluto_source_read(s,iq,4)==4);
+    for(int base=INT16_MIN;base<=INT16_MAX;base+=8) {
+        for(int k=0;k<8;++k) buffer.data[k]=(int16_t)(base+k);
+        assert(pluto_source_read(s,iq,4)==4);
+        for(int k=0;k<8;++k) {
+            float normalized=(base+k)/2048.0f;
+            int16_t expected=(int16_t)fmax(-32768,fmin(32767,normalized*32768));
+            assert(iq[k]==expected);
+        }
+    }
+    pluto_source_close(s); clean();
 }
 int main(void) {
     fmt=(struct iio_data_format){.length=16,.bits=12,.is_signed=true,.repeat=1};
     PlutoConfig c=config();
     PlutoSource *s=pluto_source_open(&c); assert(s); int setup_calls=calls;
     assert(c.rate==10e6 && c.bandwidth==8e6 && c.frequency==1252e6 && c.gain==30);
-    PlutoIQ iq[4]; buffer.data[0]=2047; buffer.data[1]=0x800; buffer.data[2]=1024; buffer.data[3]=0xc00;
+    int16_t iq[8]; buffer.data[0]=2047; buffer.data[1]=0x800; buffer.data[2]=1024; buffer.data[3]=0xc00;
     refill_result=8; assert(pluto_source_read(s,iq,4)==2);
-    assert(iq[0].i==2047/2048.0f && iq[0].q==-1 && iq[1].i==.5f && iq[1].q==-.5f);
+    assert(iq[0]==32752 && iq[1]==-32768 && iq[2]==16384 && iq[3]==-16384);
     double hz=1300e6,g=40; assert(!pluto_source_tune(s,&hz,&g)); assert(!buffers && hz==1300e6 && g==40);
     /* Saved gain and arrow keys cannot exceed the current RF band's range. */
     const double frequencies[]={1252e6,1300e6,1300e6+2,4000e6,4000e6+2,5800e6};
@@ -167,14 +191,14 @@ int main(void) {
     fmt.bits=12; fmt.shift=4; fmt.is_be=true;
     s=pluto_source_open(&c); assert(s);
     unsigned char *p=(unsigned char *)buffer.data; p[0]=0x80; p[1]=0; p[2]=0x40; p[3]=0;
-    refill_result=4; assert(pluto_source_read(s,iq,4)==1); assert(iq[0].i==-1 && iq[0].q==.5f);
+    refill_result=4; assert(pluto_source_read(s,iq,4)==1); assert(iq[0]==-32768 && iq[1]==16384);
     pluto_source_stop(s); assert(!buffers);
     fail_at=calls+1; assert(pluto_source_read(s,iq,4)==-1); fail_at=0;
     pluto_source_close(s); clean();
     fmt=(struct iio_data_format){.length=16,.bits=16,.is_signed=true,.is_fully_defined=true,.repeat=1};
     const uint16_t endian=1; fmt.is_be=*(const unsigned char *)&endian==0;
     s=pluto_source_open(&c); assert(s); buffer.data[0]=-32768; buffer.data[1]=16384;
-    assert(pluto_source_read(s,iq,4)==1 && iq[0].i==-1 && iq[0].q==.5f);
+    assert(pluto_source_read(s,iq,4)==1 && iq[0]==-32768 && iq[1]==16384);
     pluto_source_close(s); clean();
     c.channel=1; assert(!pluto_source_open(&c)); c.channel=0; c.ref="external"; assert(!pluto_source_open(&c)); clean();
     c=config(); c.iio_buffer_samples=16;
@@ -184,7 +208,7 @@ int main(void) {
     for(int start=0;start<13;start+=4) {
         int count=pluto_source_read(s,iq,4);
         assert(capacity==16 && count==(start==12 ? 1 : 4));
-        for(int k=0;k<count;++k) assert(iq[k].i==(start+k+1)/32768.0f);
+        for(int k=0;k<count;++k) assert(iq[2*k]==start+k+1);
         refill_result=-ETIMEDOUT;
     }
     assert(pluto_source_read(s,iq,4)==0);
@@ -193,5 +217,6 @@ int main(void) {
     refill_result=-ETIMEDOUT; assert(pluto_source_read(s,iq,4)==0);
     pluto_source_close(s); clean();
     test_sample_formats();
+    test_native_s12();
     puts("Pluto RX tests passed");
 }

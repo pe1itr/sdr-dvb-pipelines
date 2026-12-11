@@ -209,7 +209,7 @@ int main(int argc, char **argv) {
     int sdriq = !strcmp(source, "sdriq");
     int hackrf = !strcmp(source, "hackrf"), u8 = !strcmp(format, "u8");
     int soapy = hackrf || sdriq || rtlsdr || rsp || airspyhf || airspyr2;
-    int float_stream = sdriq || rsp || airspyhf;
+    int float_stream = sdriq || airspyhf;
     if ((!pluto && !airspyr2 && !rsp && !airspyhf && !lime && !fcdpp && !hackrf && !sdriq && !afedri && !rtlsdr && strcmp(source, "b210")) || (strcmp(format, "s16") && !u8) ||
         (pluto ? (rate < 2083334 || rate > 61440000 || rate != floor(rate) || !rx_frequency_valid(source,freq) || gain < 0 || gain > 73) :
          airspyr2 ? (!rx_airspyr2_rate_valid(rate) || !rx_frequency_valid(source,freq) || gain < 0 || gain > 45 || gain != floor(gain)) :
@@ -270,10 +270,9 @@ int main(int argc, char **argv) {
     /* Blocks are kept large to amortize pipe and driver overhead at 10+ MS/s. */
     int16_t iq[65536 * 2]; unsigned char packed[65536 * 2];
     float float_iq[2048 * 2];
-    PlutoIQ pluto_iq[65536];
     /* About 5 ms of Afedri IQ per DSP/audio block, at most one FIR block.
      * A 16k FFT for each 256-sample datagram otherwise costs ~20x as much. */
-    size_t block_samples = lime ? (size_t)fmax(256, fmin(65536, ceil(rate/100/256)*256)) : fcdpp ? 2048 : afedri ? (size_t)fmax(256, fmin(8192, ceil(rate/200/256)*256)) : float_stream ? 2048 : rtlsdr ? 8192 : 65536;
+    size_t block_samples = lime ? (size_t)fmax(256, fmin(65536, ceil(rate/100/256)*256)) : fcdpp ? 2048 : afedri ? (size_t)fmax(256, fmin(8192, ceil(rate/200/256)*256)) : (float_stream || rsp) ? 2048 : rtlsdr ? 8192 : 65536;
     float *shifted=(receiver_offset != 0 || moon.tx) ? malloc(block_samples*2*sizeof(float)) : NULL;
     if ((receiver_offset != 0 || moon.tx) && !shifted) { fprintf(stderr,"Cannot allocate DVB offset buffer\n"); goto done; }
     if (pluto) {
@@ -392,7 +391,7 @@ int main(int argc, char **argv) {
             snprintf(buffers, sizeof(buffers), "%.0f", fmax(15, ceil(rate*.5/8192)));
             SoapySDRKwargs_set(&stream_args, "buffers", buffers);
         }
-        const char *stream_format = float_stream ? SOAPY_SDR_CF32 : (u8 && !airspyr2 ? SOAPY_SDR_CS8 : SOAPY_SDR_CS16);
+        const char *stream_format = float_stream ? SOAPY_SDR_CF32 : (u8 && (hackrf || rtlsdr) ? SOAPY_SDR_CS8 : SOAPY_SDR_CS16);
 #if SOAPY_SDR_API_VERSION >= 0x00080000
         stream = SoapySDRDevice_setupStream(dev, SOAPY_SDR_RX, stream_format, &channel, 1, &stream_args);
 #else
@@ -590,15 +589,11 @@ int main(int argc, char **argv) {
         if (output_error) { fprintf(stderr, "IQ output: %s\n", strerror(output_error)); goto done; }
         size_t got = 0; void *buffers[] = {float_stream ? (void *)float_iq : ((hackrf || rtlsdr) && u8 ? (void *)packed : (void *)iq)};
         if (pluto) {
-            int n = pluto_source_read(pluto_rx, pluto_iq, block_samples);
+            int n = pluto_source_read(pluto_rx, iq, block_samples);
             if (n == -2) { ++overflows; continue; }
             if (n < 0) goto done;
             if (!n) continue;
             got = (size_t)n;
-            for (size_t k=0;k<got;++k) {
-                iq[2*k]=(int16_t)fmax(-32768,fmin(32767,pluto_iq[k].i*32768));
-                iq[2*k+1]=(int16_t)fmax(-32768,fmin(32767,pluto_iq[k].q*32768));
-            }
         } else if (lime) {
             int n = lime_rx_read(mini, iq, block_samples);
             if (n < 0) goto done;
