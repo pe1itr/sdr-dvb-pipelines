@@ -21,7 +21,7 @@
 
 #include <stdint.h>
 #if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__))
-#include <emmintrin.h>
+#include <immintrin.h>
 #define LEANSDR_DVBS_SSE2 1
 #endif
 
@@ -1258,6 +1258,91 @@ namespace leansdr {
     typedef trellis<TS,64, TUS,128, 256> trellis_78;
     typedef viterbi_dec<TS,64, TUS,128, TCS,256, TBM, TPM, path_78> dvb_dec_78;
 
+#ifdef LEANSDR_DVBS_SSE2
+    template<class Decoder, int Predecessors, int Labels>
+    struct high_rate_avx2 : Decoder {
+      static constexpr int groups = 64 / Predecessors;
+      static constexpr int stride = Predecessors < 32 ? 32 : Predecessors;
+      uint8_t labels[groups][Predecessors][stride]{};
+
+      template<class Trellis>
+      explicit high_rate_avx2(Trellis *t) : Decoder(t) {
+        // Destinations with the same low bits share all predecessors.
+        // For 7/8 a predecessor can reach one destination via two labels.
+        // Ascending insertion retains the last label, as in the scalar scan.
+        for (int s=0; s<64; ++s)
+          for (int label=0; label<Labels; ++label) {
+            int pred=t->states[s].branches[label].pred;
+            if (pred!=t->NOSTATE)
+              labels[s%groups][pred%Predecessors][s/groups]=label;
+          }
+      }
+
+      __attribute__((target("avx2")))
+      TUS update(TCS symbol, TBM cost, TPM *quality=nullptr) override {
+        auto &inputs=*this->states;
+        auto &outputs=*this->newstates;
+        for (int g=0; g<groups; ++g) {
+          TPM minimum=inputs[g*Predecessors].cost;
+          __m256i winners[stride/32]{};
+          for (int p=0; p<Predecessors; ++p) {
+            TPM metric=inputs[g*Predecessors+p].cost;
+            if (metric>minimum) continue;
+            for (int i=0; i<stride/32; ++i) {
+              auto row=_mm256_loadu_si256((const __m256i *)&labels[g][p][32*i]);
+              if (p && metric==minimum) row=_mm256_max_epu8(winners[i],row);
+              winners[i]=row;
+            }
+            minimum=metric;
+          }
+          uint8_t neutral[stride];
+          for (int i=0; i<stride/32; ++i)
+            _mm256_storeu_si256((__m256i *)&neutral[32*i],winners[i]);
+          for (int lane=0; lane<Predecessors; ++lane) {
+            int s=lane*groups+g;
+            auto branches=this->trell->states[s].branches;
+            auto winner=&branches[neutral[lane]];
+            TPM metric=minimum;
+            auto special=&branches[symbol];
+            if (special->pred!=this->trell->NOSTATE &&
+                inputs[special->pred].cost+cost<minimum) {
+              winner=special;
+              metric=inputs[special->pred].cost+cost;
+            }
+            outputs[s].cost=metric;
+            outputs[s].path=inputs[winner->pred].path;
+            outputs[s].path.append(winner->us);
+          }
+        }
+        TPM first=INT32_MAX, second=INT32_MAX;
+        int best=0;
+        for (int s=0; s<64; ++s) {
+          TPM metric=outputs[s].cost;
+          if (metric<first) { second=first; first=metric; best=s; }
+          else if (metric<second) second=metric;
+        }
+        for (auto &state : outputs) state.cost-=first;
+        this->newstates=this->states;
+        this->states=&outputs;
+        if (quality) *quality=second-first;
+        return outputs[best].path.read();
+      }
+    };
+#endif
+
+    template<class Decoder, int Predecessors, int Labels, class Trellis>
+    void init_high_rate(Trellis *t) {
+#ifdef LEANSDR_DVBS_SSE2
+      if (__builtin_cpu_supports("avx2") && !getenv("LINRAD_DVBS_VITERBI_SCALAR")) {
+        fprintf(stderr,"DVB-S Viterbi %d/%d: avx2\n",fec->bits_in,fec->bits_out);
+        for (int s=0; s<nsyncs; ++s)
+          syncs[s].dec=new high_rate_avx2<Decoder,Predecessors,Labels>(t);
+        return;
+      }
+#endif
+      for (int s=0; s<nsyncs; ++s) syncs[s].dec=new Decoder(t);
+    }
+
   private:
     pipereader<eucl_ss> in;
     pipewriter<unsigned char> out;
@@ -1365,7 +1450,7 @@ namespace leansdr {
       else if ( cr == FEC34 ) {
 	trellis_34 *trell = new trellis_34();
 	trell->init_convolutional(fec->polys);
-	for ( int s=0; s<nsyncs; ++s ) syncs[s].dec = new dvb_dec_34(trell);
+	init_high_rate<dvb_dec_34,8,16>(trell);
       }
       else if ( cr == FEC45 ) {
 	trellis_45 *trell = new trellis_45();
@@ -1375,12 +1460,12 @@ namespace leansdr {
       else if ( cr == FEC56 ) {
 	trellis_56 *trell = new trellis_56();
 	trell->init_convolutional(fec->polys);
-	for ( int s=0; s<nsyncs; ++s ) syncs[s].dec = new dvb_dec_56(trell);
+	init_high_rate<dvb_dec_56,32,64>(trell);
       }
       else if ( cr == FEC78 ) {
 	trellis_78 *trell = new trellis_78();
 	trell->init_convolutional(fec->polys);
-	for ( int s=0; s<nsyncs; ++s ) syncs[s].dec = new dvb_dec_78(trell);
+	init_high_rate<dvb_dec_78,64,256>(trell);
       }
       else
 	fail("CR not supported");
