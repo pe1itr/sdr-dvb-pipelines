@@ -1315,6 +1315,11 @@ static void record_log(App *a, const char *text, size_t length) {
         if (text[i] == '\n') {
             a->record_log_line[a->record_log_used] = 0;
             const char *line = a->record_log_line;
+            const char *clock_prefix="[B210 Kintex-7] Clock reference selected: ";
+            if (g_str_has_prefix(line,clock_prefix)) {
+                g_strchomp(a->record_log_line);
+                a->iq_view.internal_reference=g_str_equal(line+strlen(clock_prefix),"internal");
+            }
             if (a->standard==STANDARD_DIGINICAM && g_str_has_prefix(line,"[diginicam] ")) {
                 int mode,sync,offset=0;
                 unsigned good,bad,seq,aux;
@@ -1792,6 +1797,7 @@ static void start_pipeline(App *a) {
     const char *problem=pipeline_problem(a);
     if (problem) { a->exit_code=1; status(a,problem); return; }
     a->record_log_used = 0;
+    a->iq_view.internal_reference=FALSE;
     a->pzn_time=0;
     a->afedri_receiving = FALSE;
     a->bond_detected=a->bond_active=a->bond_pair=FALSE;

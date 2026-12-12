@@ -4,6 +4,14 @@ static void exercise_sdr_status(void) {
     g_assert_cmpstr(json_object_to_json_string_ext(maximum,JSON_C_TO_STRING_PLAIN),==,"18446744073709551615");
     json_object_put(maximum);
     App a={.running=TRUE,.standard=3,.source=2};
+    const char *internal="[B210 Kintex-7] Clock reference selected: internal\r\n";
+    const char *external="[B210 Kintex-7] Clock reference selected: external (10 MHz)\n";
+    record_log(&a,internal,15);
+    g_assert_false(a.iq_view.internal_reference);
+    record_log(&a,internal+15,strlen(internal)-15);
+    g_assert_true(a.iq_view.internal_reference);
+    record_log(&a,external,strlen(external));
+    g_assert_false(a.iq_view.internal_reference);
     const char *line="OO[SDR] RX timing: calls=100 samples=6553600 overflows=7 timeouts=2 output_dropped=0 gaps_over_5ms=4 spectrum_dropped=9 rate=9142857.000 interval_ms=1001.000 recv_mean_ms=6.100 recv_max_ms=9.200 gap_max_ms=8.100 call_interval_max_ms=15.000 overflow_gap_max_ms=8.100 monitor_max_ms=0.100 output_max_ms=0.200 spectrum_async=1\n";
     record_log(&a,line,25);g_assert_cmpint(a.sdr_status_time,==,0);
     record_log(&a,line+25,strlen(line)-25);g_assert_cmpint(a.sdr_status_time,>,0);

@@ -19,7 +19,7 @@ typedef struct {
     gboolean enabled, active, mt_scan, second_receiver, parallel_first;
     double second_offset, parallel_offset;
     double mt_floor, mt_span;
-    gboolean usb_enabled;
+    gboolean usb_enabled, internal_reference;
     MonitorMode monitor_mode;
     double usb_frequency;
     gint64 last_frame;
@@ -153,11 +153,22 @@ static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
             /* USB dial is the lower edge; FM dial is the channel center. */
             g_snprintf(text,sizeof(text),"%s %.6f MHz",monitor_name(v->monitor_mode),v->usb_frequency/1e6);
             cairo_text_extents(cr,text,&ext);
-            tx=beat-6-ext.width-ext.x_bearing; ty=top+44;
+            tx=CLAMP(beat-6-ext.width,left+3,right-ext.width-3)-ext.x_bearing; ty=top+44;
             cairo_set_source_rgba(cr,0,0,0,.85);
             cairo_rectangle(cr,tx+ext.x_bearing-3,ty+ext.y_bearing-3,ext.width+6,ext.height+6);
             cairo_fill(cr); cairo_set_source_rgb(cr,1,.8,.4);
             cairo_move_to(cr,tx,ty); cairo_show_text(cr,text);
+            if (v->active && v->internal_reference) {
+                const char *warning="No reference lock";
+                cairo_text_extents(cr,warning,&ext);
+                tx=CLAMP(tx,left+3-ext.x_bearing,right-ext.width-3-ext.x_bearing);
+                ty+=19;
+                cairo_set_source_rgb(cr,.75,.03,.03);
+                cairo_rectangle(cr,tx+ext.x_bearing-3,ty+ext.y_bearing-3,ext.width+6,ext.height+6);
+                cairo_fill(cr);
+                cairo_set_source_rgb(cr,1,1,1);
+                cairo_move_to(cr,tx,ty); cairo_show_text(cr,warning);
+            }
             cairo_restore(cr);
         }
     }
