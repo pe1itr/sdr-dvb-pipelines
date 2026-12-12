@@ -1687,7 +1687,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     gtk_entry_set_text(GTK_ENTRY(entry->provider),"Provider, one");
     GtkEntry *code=GTK_ENTRY(entry->fields[LOG_ATV_RX_CODE]);
     GtkGrid *grid=GTK_GRID(gtk_widget_get_parent(GTK_WIDGET(code)));
-    GtkLabel *sum=GTK_LABEL(gtk_grid_get_child_at(grid,2,LOG_ATV_DIRECTION+1));
+    GtkLabel *sum=GTK_LABEL(gtk_grid_get_child_at(grid,5,4));
     g_assert_cmpstr(gtk_label_get_text(sum),==,"");
     gtk_entry_set_text(code,"0000");
     g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 0");
@@ -1730,7 +1730,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_cmpint(entry->edit_index,==,0);
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_ATV_RX_CODE])),==,"0042");
     grid=GTK_GRID(gtk_widget_get_parent(entry->fields[LOG_ATV_RX_CODE]));
-    sum=GTK_LABEL(gtk_grid_get_child_at(grid,2,LOG_ATV_DIRECTION+1));
+    sum=GTK_LABEL(gtk_grid_get_child_at(grid,5,4));
     g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 6");
     gtk_entry_set_text(GTK_ENTRY(entry->points),"4321");
     gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_FEC]),"2/3");

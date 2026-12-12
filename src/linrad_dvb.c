@@ -2892,20 +2892,12 @@ static void update_atv_code_sum(GtkEntry *field, GtkLabel *label) {
 
 static const int reception_field_order[]={
     LOG_TIME, LOG_FREQUENCY, LOG_SERVICE, LOG_PROVIDER, LOG_MODE, LOG_TII, LOG_SOURCE,
-    LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_ATV_POINTS, LOG_ATV_DIRECTION, LOG_ATV_RX_CODE,
-    LOG_HIS_CALLSIGN, LOG_HIS_LOCATOR, LOG_HIS_REPORT, LOG_HIS_SERIAL, LOG_MY_REPORT, LOG_MY_SERIAL,
-    LOG_RDS_PI, LOG_RDS_PS, LOG_MY_CALLSIGN, LOG_MY_LOCATOR
-};
-G_STATIC_ASSERT(G_N_ELEMENTS(reception_field_order)==LOG_COLUMNS);
-
-static const int manual_field_order[]={
-    LOG_TIME, LOG_FREQUENCY, LOG_SERVICE, LOG_PROVIDER, LOG_MODE, LOG_TII, LOG_SOURCE,
     LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_RDS_PI, LOG_RDS_PS,
     LOG_HIS_CALLSIGN, LOG_HIS_LOCATOR, LOG_HIS_REPORT, LOG_HIS_SERIAL, LOG_ATV_RX_CODE, LOG_ATV_DIRECTION,
     LOG_ATV_POINTS,
     LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_MY_REPORT, LOG_MY_SERIAL
 };
-G_STATIC_ASSERT(G_N_ELEMENTS(manual_field_order)==LOG_COLUMNS);
+G_STATIC_ASSERT(G_N_ELEMENTS(reception_field_order)==LOG_COLUMNS);
 
 static void update_manual_serial(GtkWidget *widget, ReceptionEntry *entry) {
     (void)widget;
@@ -2950,9 +2942,9 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     gtk_grid_set_row_spacing(GTK_GRID(grid),6); gtk_grid_set_column_spacing(GTK_GRID(grid),12);
     gtk_container_set_border_width(GTK_CONTAINER(grid),12);
     GtkWidget *scroll=gtk_scrolled_window_new(NULL,NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),manual ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_AUTOMATIC,GTK_POLICY_AUTOMATIC);
     gtk_widget_set_vexpand(scroll,TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog),manual ? 1100 : 560,620);
+    gtk_window_set_default_size(GTK_WINDOW(dialog),1100,620);
     gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),scroll);
     gtk_container_add(GTK_CONTAINER(scroll),grid);
     const char *labels[]={"Time (UTC)","Frequency (MHz)","Service name","Provider name","Mode","TII","Source",
@@ -2960,8 +2952,8 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
         "His Callsign","His report","His serial","My report","My serial","His Locator"};
     int column=0, line=0;
     for (int position=0;position<LOG_COLUMNS;++position,++line) {
-        int i=manual ? manual_field_order[position] : reception_field_order[position];
-        if (manual && (i==LOG_HIS_CALLSIGN || i==LOG_MY_CALLSIGN)) {
+        int i=reception_field_order[position];
+        if (i==LOG_HIS_CALLSIGN || i==LOG_MY_CALLSIGN) {
             column+=3;
             line=0;
         }
@@ -2982,7 +2974,7 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
                 if (edit_index<0) gtk_entry_set_text(GTK_ENTRY(field),"B");
                 gtk_widget_set_tooltip_text(field,"ATV report: B0 to B5");
             }
-            if (manual && column>0) gtk_entry_set_width_chars(GTK_ENTRY(field),10);
+            if (column>0) gtk_entry_set_width_chars(GTK_ENTRY(field),10);
             if (i==LOG_ATV_RX_CODE) {
                 gtk_entry_set_input_purpose(GTK_ENTRY(field),GTK_INPUT_PURPOSE_DIGITS);
                 gtk_entry_set_placeholder_text(GTK_ENTRY(field),"4 digits (optional)");
@@ -3019,7 +3011,7 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
         "Service and provider together identify the station. Complete missing names before saving.";
     GtkWidget *help=gtk_label_new(hint);
     gtk_label_set_line_wrap(GTK_LABEL(help),TRUE); gtk_label_set_max_width_chars(GTK_LABEL(help),70);
-    gtk_grid_attach(GTK_GRID(grid),help,0,LOG_COLUMNS,manual ? 8 : 2,1);
+    gtk_grid_attach(GTK_GRID(grid),help,0,LOG_COLUMNS,8,1);
     entry->error=gtk_label_new("");
     gtk_label_set_line_wrap(GTK_LABEL(entry->error),TRUE); gtk_label_set_max_width_chars(GTK_LABEL(entry->error),70);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),entry->error,FALSE,FALSE,0);
