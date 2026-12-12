@@ -4,6 +4,7 @@ set(AVM_COMPONENT_DIR "" CACHE PATH "AVM component checkout")
 add_subdirectory("${AVM_COMPONENT_DIR}" modem)
 add_executable(avm_worker worker.cpp playback.cpp "${AVM_SOURCE_DIR}/avm/c++/framing.cpp"
     "${AVM_SOURCE_DIR}/avm/c++/wavelet_core.cpp")
+target_include_directories(avm_worker PRIVATE "${AVM_SOURCE_DIR}/avm/c++")
 target_compile_features(avm_worker PRIVATE cxx_std_17)
 target_link_libraries(avm_worker PRIVATE avm_sh)
 

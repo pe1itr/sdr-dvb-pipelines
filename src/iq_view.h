@@ -2,6 +2,8 @@
 #ifndef IQ_VIEW_H
 #define IQ_VIEW_H
 #include "iq_monitor.h"
+#include "waterfall_color.h"
+#include "../components/avm/spectrum.h"
 #include "../components/mt_express/scan.h"
 #include "signal_meter.h"
 #include "usb_demod.h"
@@ -23,6 +25,7 @@ typedef struct {
     MonitorMode monitor_mode;
     double usb_frequency;
     gint64 last_frame;
+    AvmSpectrum avm;
     SignalMeter meter;
 } IQView;
 static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
@@ -53,9 +56,8 @@ static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
                 ((uint32_t *)(bytes+y*stride))[x]=0x303030;
                 continue;
             }
-            double t=y<v->rows ? CLAMP((v->history[y][x]-floor)/span,0,1) : 0;
-            unsigned r=255*CLAMP(3*t-1.5,0,1), g=255*CLAMP(3*t-.5,0,1), b=255*CLAMP(3*t,0,1)*(1-CLAMP(3*t-2,0,1));
-            ((uint32_t *)(bytes+y*stride))[x]=(r<<16)|(g<<8)|b;
+            double t=y<v->rows ? (v->history[y][x]-floor)/span : 0;
+            ((uint32_t *)(bytes+y*stride))[x]=waterfall_color(t);
         }
         cairo_surface_mark_dirty(surface); cairo_save(cr); cairo_translate(cr,left,wf);
         cairo_scale(cr,(right-left)/IQ_MONITOR_BINS,wh/IQ_VIEW_ROWS);
@@ -192,6 +194,11 @@ static void iq_view_receive(IQView *v) {
         union { IQMonitorFrame iq; MtScanRow scan; } packet;
         ssize_t n=recv(v->fd,&packet,sizeof(packet),MSG_DONTWAIT|MSG_TRUNC);
         if(n<0) break;
+        if (v->avm.width>0 && v->active && n>=12 && n<(ssize_t)sizeof(packet) &&
+            !memcmp(&packet,"[waterfall] ",12)) {
+            avm_spectrum_receive(&v->avm,(const char *)&packet,n);
+            continue;
+        }
         if (v->mt_scan) {
             const MtScanRow *row=&packet.scan;
             if (!v->active || n!=sizeof(*row) || row->magic!=MT_SCAN_MAGIC ||
@@ -216,6 +223,7 @@ static void iq_view_receive(IQView *v) {
         v->frame=frame; v->rows=MIN(v->rows+1,IQ_VIEW_ROWS); v->last_frame=g_get_monotonic_time();
         if (!v->mt_scan) signal_meter_feed(&v->meter,&frame,v->last_frame/1e6);
     }
+    if (v->avm.width>0 && v->avm.area) gtk_widget_queue_draw(v->avm.area);
     gtk_widget_queue_draw(v->area);
     if (v->meter.area) gtk_widget_queue_draw(v->meter.area);
 }

@@ -1,4 +1,9 @@
 #include "avm_sh.h"
+#include "rx_engine.h"
+#include <cstdlib>
+extern "C" {
+#include <libavformat/avio.h>
+}
 #include "playback.h"
 #include "../../src/iq_shift.h"
 #include <exception>
@@ -35,6 +40,7 @@ static bool parse_unsigned(const char *text, unsigned &number) {
 }
 
 struct Output {
+    AVIOContext *spectrum = nullptr;
     AvmPlayback *playback = nullptr;
     void *deframer = nullptr;
     unsigned long long fragments = 0, bytes = 0;
@@ -112,11 +118,29 @@ static void write_fragment(void *user, const unsigned char *data, size_t count) 
     }
 }
 
+// The modem produces spectra of the tuned channel even
+// before acquisition. Keep the plot telemetry out of the media and log pipes.
+static void modem_log(void *user, const char *line) {
+    auto &out = *static_cast<Output *>(user);
+    if (std::strncmp(line, "[waterfall] ", 12) == 0) {
+        if (out.spectrum) {
+            avio_write(out.spectrum, reinterpret_cast<const unsigned char *>(line), std::strlen(line));
+            avio_flush(out.spectrum);
+        }
+    } else if (std::strncmp(line, "[spectrum] ", 11) != 0) {
+        std::fprintf(stderr, "%s\n", line);
+    }
+}
+
 // Mix before the modem resamples. Keep the oscillator phase across reads.
-static int push_shifted(avm_vu_session *rx, IQShift &shift, avm_vu_iq_format format,
+static int push_iq(void *rx, IQShift &shift, avm_vu_iq_format format,
                         const unsigned char *raw, size_t count) {
     size_t stride = format == AVM_VU_U8 ? 1 : format == AVM_VU_S16LE ? 2 : sizeof(float);
     if (count % (2 * stride)) return -1;
+    if (!shift.offset && format == AVM_VU_CF32) {
+        avm_rx_push(rx, raw, count);
+        return 0;
+    }
     float iq[4096];
     while (count) {
         size_t values = std::min(count / stride, sizeof(iq) / sizeof(*iq));
@@ -129,8 +153,8 @@ static int push_shifted(avm_vu_session *rx, IQShift &shift, avm_vu_iq_format for
                 iq[i] = (value >= 32768 ? value - 65536 : value) / 32768.f;
             }
         }
-        iq_shift_process(&shift, iq, values / 2);
-        if (avm_vu_push(rx, iq, values * sizeof(float))) return -1;
+        if (shift.offset) iq_shift_process(&shift, iq, values / 2);
+        avm_rx_push(rx, iq, values * sizeof(float));
         raw += values * stride;
         count -= values * stride;
     }
@@ -165,15 +189,34 @@ int main(int argc, char **argv) {
     AvmPlayback playback;
     Output output;
     if (play) output.playback=&playback;
-    output.deframer = df_create(sh ? AVM_SH_FRAGMENT_BYTES : avm_vu_fragment_bytes(width));
-    avm_vu_callbacks cb{};
+    unsigned fragment = sh ? AVM_SH_FRAGMENT_BYTES : avm_vu_fragment_bytes(width);
+    if (!fragment || (sh && width != 10 && width != 20 && width != 40) || rate < width * 1000)
+        return 2;
+    const char *port_text = std::getenv("LINRAD_AVM_SPECTRUM_PORT");
+    unsigned port;
+    if (sh && port_text && parse_unsigned(port_text, port) && port > 0 && port <= 65535) {
+        std::string url = "udp://127.0.0.1:" + std::to_string(port) + "?pkt_size=4096";
+        if (avio_open(&output.spectrum, url.c_str(), AVIO_FLAG_WRITE) < 0)
+            std::fprintf(stderr, "Cannot open AVM spectrum display output\n");
+    }
+    output.deframer = df_create(fragment);
+    avm_rx_callbacks cb{};
     cb.data = write_fragment;
-    cb.log = [](void *, const char *line) { std::fprintf(stderr, "%s\n", line); };
+    cb.log = modem_log;
     cb.done = [](void *user) { static_cast<Output *>(user)->done = true; };
     cb.user = &output;
-    auto *rx = sh ? avm_sh_open_rx(width, rate, &cb) : avm_vu_open(AVM_VU_RX, width, rate, &cb);
+    std::string size = std::to_string(fragment);
+    std::string span_hz = std::to_string(8 * width * 1000);
+    const char *args[] = {"--mode", sh ? "SH" : "VU", "--occupancy", argv[3]+2,
+                          "--modulation", "qpsk", "--fec", "ldpc", "--fragment-size", size.c_str(),
+                          "--sample-rate", argv[1], "--fragment-gap-ms", "0", "--no-output-pacing", "--spectrum",
+                          "--spectrum-span-hz", span_hz.c_str()};
+    int argc_rx=sizeof(args)/sizeof(*args)-3;
+    if (output.spectrum) argc_rx += 3;
+    auto *rx = avm_rx_create(argc_rx, args, &cb);
     if (!rx) {
         std::fprintf(stderr, "Cannot open AVM receiver for %s at %u samples/s\n", argv[3], rate);
+        avio_closep(&output.spectrum);
         df_free(output.deframer);
         return 1;
     }
@@ -185,8 +228,7 @@ int main(int argc, char **argv) {
     bool ok = true;
     while (!output.failed) {
         size_t count = std::fread(raw, 1, sizeof(raw), stdin);
-        if (std::ferror(stdin) || (offset ? push_shifted(rx, shift, format, raw, count) :
-                                           avm_vu_rx_push_iq(rx, format, raw, count))) {
+        if (std::ferror(stdin) || push_iq(rx, shift, format, raw, count)) {
             std::fprintf(stderr, "Unreadable or incomplete IQ sample\n");
             ok = false;
             break;
@@ -194,11 +236,12 @@ int main(int argc, char **argv) {
         if (!count) break;
     }
     if (ok && !output.failed) {
-        avm_vu_end_input(rx);
+        avm_rx_end_input(rx);
         while (!output.done && !output.failed)
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    avm_vu_close(rx);
+    avm_rx_destroy(rx);
+    avio_closep(&output.spectrum);
     df_free(output.deframer);
     if (play && ok && !output.failed) {
         try {

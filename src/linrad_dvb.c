@@ -489,6 +489,9 @@ static int pzn_first_shift(App *a) {
 static double pzn_filter_width(App *a) {
     return pzn_bandwidth(a)+(pzn_dual(a) ? 2*fabs(a->pzn_shift2-receiver_offset(a)) : 0);
 }
+static gboolean avm_tuning_waterfall(App *a) {
+    return a->standard==STANDARD_AVM && avm_profiles[a->avm_profile][0]=='S';
+}
 static double channel_bandwidth(App *a) { return a->standard==STANDARD_AVM ? avm_bandwidth[a->avm_profile] : a->standard==STANDARD_DIGINICAM ? pzn_bandwidth(a) : a->standard==STANDARD_NICAM ? NICAM_BANDWIDTH : broadcast_radio(a) ? WBFM_BANDWIDTH : analog_tv(a) ? fmatv_bandwidth(a) : a->standard == 4 ? 1536000 : a->standard >= 2 ? a->sr : a->sr*1.35; }
 static gboolean bonding_enabled(App *a) {
     return a->standard==2 && !g_key_file_get_boolean(a->config,"dvbt","disable_bonding",NULL);
@@ -1549,6 +1552,7 @@ static void scatter_refresh(App *a) {
     gboolean fmatv = analog_tv(a);
     gboolean radio=direct_audio(a);
     gboolean avm=a->standard==STANDARD_AVM;
+    if (a->iq_view.avm.frame) gtk_widget_set_visible(a->iq_view.avm.frame,avm_tuning_waterfall(a));
     if (a->avm_controls) gtk_widget_set_visible(a->avm_controls,avm);
     if (a->wbfm_meter_height)
         gtk_size_group_set_mode(a->wbfm_meter_height,radio ? GTK_SIZE_GROUP_VERTICAL : GTK_SIZE_GROUP_NONE);
@@ -2047,6 +2051,11 @@ static void start_pipeline(App *a) {
         GError *error = NULL; Stage *s = &a->stages[i];
         char **env = g_get_environ();
         env = g_environ_unsetenv(env, "LINRAD_IQ_MONITOR_PORT");
+        env = g_environ_unsetenv(env, "LINRAD_AVM_SPECTRUM_PORT");
+        if (i==1 && avm_tuning_waterfall(a) && a->window && a->iq_view.port) {
+            char port[16]; g_snprintf(port,sizeof(port),"%d",a->iq_view.port);
+            env=g_environ_setenv(env,"LINRAD_AVM_SPECTRUM_PORT",port,TRUE);
+        }
         env = g_environ_unsetenv(env, "LINRAD_DECODER_MONITOR_PORT");
         env = g_environ_unsetenv(env,"LINRAD_MT_TUNE_PIPE");
         env = g_environ_unsetenv(env,"LINRAD_MT_SCAN_PORT");
@@ -2673,6 +2682,7 @@ static void collect_settings(App *a, gboolean commit_fields) {
                               a->rate_box,a->dab_frequency_box};
         for (unsigned i = 0; i < G_N_ELEMENTS(fields); ++i)
             if (commit_fields && gtk_widget_is_sensitive(fields[i])) gtk_spin_button_update(GTK_SPIN_BUTTON(fields[i]));
+        g_key_file_set_integer(a->config,"display","avm_brightness_db",a->iq_view.avm.brightness);
         g_key_file_set_double(a->config, "display", "floor_dbfs_hz", a->iq_view.floor);
         g_key_file_set_double(a->config, "display", "range_db", a->iq_view.span);
         signal_meter_save(&a->iq_view.meter,a->config);
@@ -4355,6 +4365,12 @@ static gboolean monitor_tick(gpointer data) {
     if (center != a->iq_view.center || rate != a->iq_view.rate) {
         a->iq_view.rows = 0; a->iq_view.last_frame = 0;
     }
+    AvmSpectrum *detail=&a->iq_view.avm;
+    detail->channel_width=avm_tuning_waterfall(a) ? avm_bandwidth[a->avm_profile] : 0;
+    double width=4*detail->channel_width;
+    if (!a->iq_view.active || detail->width!=width || detail->shift!=a->iq_view.receiver_offset ||
+        detail->rate!=rate || center!=a->iq_view.center) detail->received=0;
+    detail->width=width; detail->shift=a->iq_view.receiver_offset; detail->rate=rate;
     a->iq_view.center = center; a->iq_view.rate = rate;
     usb_source_refresh(a);
     a->iq_view.usb_enabled=usb_receiver_running(a->usb_receiver);
@@ -7109,6 +7125,8 @@ static void gui(App *a, gboolean start_usb) {
     gtk_size_group_add_widget(a->wbfm_meter_height,meter);
     gtk_box_pack_start(GTK_BOX(video_column),meter,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(receiver_row),video_column,FALSE,FALSE,0);
+    gtk_box_pack_start(GTK_BOX(receiver_row),avm_spectrum_create(&a->iq_view.avm,
+        iq_view_saved_level(a->config,"avm_brightness_db",12,-24,24)),FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(receiver_row), scatter_view_create(&a->scatter_view), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row), program_view_create(&a->programs, select_program, a), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row),a->dab.stations_frame,FALSE,FALSE,0);
@@ -7337,6 +7355,7 @@ static void preset_apply(App *a,int index) {
     g_signal_handlers_block_by_func(a->scatter_box,scatter_changed,a);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->scatter_box),a->scatter);
     g_signal_handlers_unblock_by_func(a->scatter_box,scatter_changed,a);
+    avm_waterfall_set_level(&a->iq_view.avm,iq_view_saved_level(a->config,"avm_brightness_db",12,-24,24));
     a->iq_view.floor=iq_view_saved_level(a->config,"floor_dbfs_hz",-160,-200,-10);
     a->iq_view.span=iq_view_saved_level(a->config,"range_db",100,10,160);
     a->iq_view.meter.reference=signal_meter_setting(a->config,"meter_reference_dbfs",-50,-200,20);

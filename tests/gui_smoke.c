@@ -3508,7 +3508,7 @@ static gboolean exercise_amatv(gpointer data) {
  * render path, including the TS demux inside the embedded VLC instance. */
 static gboolean exercise_avm_playback(gpointer data) {
     App *a=data;
-    static gboolean started, rendered;
+    static gboolean started, rendered, spectrum_received;
     static gint64 deadline;
     if (!started) {
         started=TRUE;
@@ -3522,9 +3522,11 @@ static gboolean exercise_avm_playback(gpointer data) {
     g_mutex_lock(&v->mutex);
     gboolean picture=v->ready && v->frame_time>0;
     g_mutex_unlock(&v->mutex);
+    if (a->iq_view.avm.rows>=2 && a->iq_view.avm.received && gtk_widget_get_mapped(a->iq_view.avm.area)) spectrum_received=TRUE;
     if (picture && v->player && libvlc_audio_get_track(v->player)>0) rendered=TRUE;
     if (!a->running || g_get_monotonic_time()>deadline) {
         g_assert_true(rendered);
+        g_assert_cmpint(spectrum_received,==,avm_tuning_waterfall(a));
         g_assert_false(a->running);
         gtk_main_quit();
         return G_SOURCE_REMOVE;
@@ -3538,9 +3540,25 @@ static gboolean exercise_avm(gpointer data) {
     show_mode(NULL,a);
     GtkWidget *submode=gtk_grid_get_child_at(GTK_GRID(a->avm_controls),1,0);
     g_assert_true(gtk_widget_get_mapped(submode));
+    AvmSpectrum *waterfall=&a->iq_view.avm;
+    gtk_combo_box_set_active(GTK_COMBO_BOX(submode),3);
+    g_assert_true(gtk_widget_get_mapped(waterfall->area));
+    g_assert_cmpint(waterfall->brightness,==,iq_view_saved_level(a->config,"avm_brightness_db",12,-24,24));
+    avm_waterfall_set_level(waterfall,-24);
+    g_assert_false(gtk_widget_get_sensitive(waterfall->darker));
+    gtk_button_clicked(GTK_BUTTON(waterfall->brighter));
+    g_assert_cmpint(waterfall->brightness,==,-21);
+    gtk_button_clicked(GTK_BUTTON(waterfall->darker));
+    g_assert_cmpint(waterfall->brightness,==,-24);
+    collect_settings(a,FALSE);
+    g_assert_cmpint(g_key_file_get_integer(a->config,"display","avm_brightness_db",NULL),==,-24);
     g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"avm");
     for (unsigned i=0;i<G_N_ELEMENTS(avm_profiles);++i) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(submode),i);
+        monitor_tick(a);
+        const int spans[]={0,0,0,80000,160000,320000};
+        g_assert_cmpint(gtk_widget_get_mapped(waterfall->area),==,spans[i]>0);
+        g_assert_cmpfloat(2*waterfall->width,==,spans[i]);
         g_assert_cmpint(a->sr,==,avm_bandwidth[i]);
         g_assert_null(pipeline_problem(a));
         g_assert_cmpint(a->stage_count,==,2);
@@ -3566,6 +3584,7 @@ static gboolean exercise_avm(gpointer data) {
     g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(service->lamps[1])),"#888888"));
     select_standard(a->standard_box,0);
     g_assert_false(gtk_widget_get_visible(a->avm_controls));
+    g_assert_false(gtk_widget_get_visible(a->iq_view.avm.frame));
     gtk_main_quit();
     return G_SOURCE_REMOVE;
 }

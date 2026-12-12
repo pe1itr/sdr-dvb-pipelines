@@ -153,7 +153,7 @@ $(BUILD_DIR)/linrad_dvb: $(BUILD_DIR)/rtl_dvbt_rx
 $(BUILD_DIR)/rtl_dvbt_rx: components/tsscatterfix/src/continuity.c components/tsscatterfix/src/ts_packet.c components/tsscatterfix/src/continuity.h components/tsscatterfix/src/ts_packet.h components/rtl_dvbt/receiver.c components/rtl_dvbt/frontend.c components/rtl_dvbt/frontend.h components/rtl_dvbt/options.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS) $(GLIB_LIBS)
 endif
-GUI_HEADERS += components/avm/service.h src/signal_meter.h components/mt_express/scan.h
+GUI_HEADERS += src/waterfall_color.h components/avm/spectrum.h components/avm/service.h src/signal_meter.h components/mt_express/scan.h
 GUI_HEADERS += $(wildcard components/diginicam/*.h) components/nicam/worker.h src/wbfm.h components/oirt/stereo.h src/wbfm_splatter.h src/rx_limits.h components/rds/rds.h
 GTK_LIBS += $(shell pkg-config --libs opus)
 GTK_CFLAGS += $(shell pkg-config --cflags opus)
