@@ -150,6 +150,7 @@ Tune to a Band III channel or enter a frequency, then choose a DAB+ station from
 #### WBFM-CCIR
 
 Select WBFM-CCIR for broadcast FM stereo with a 19 kHz pilot tone. When the station transmits RDS, Service Info shows the programme identification code (PI), station name (PS) and RadioText.
+The [Splatterkiller](docs/usage.md#splatterkiller-voor-wbfm-omroepontvangst) automatically detects and suppresses interference from stronger FM stations on either side of the tuned frequency.
 
 #### WBFM-OIRT
 
