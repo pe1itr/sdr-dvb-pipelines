@@ -1665,6 +1665,8 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     char *path=g_build_filename(a->directory,"reception-log.csv",NULL);
     show_reception_log(NULL,&test);
     g_assert_nonnull(test.reception_dialog);
+    g_assert_null(gtk_window_get_transient_for(GTK_WINDOW(test.reception_dialog)));
+    g_assert_false(gtk_window_get_modal(GTK_WINDOW(test.reception_dialog)));
     ReceptionEntry *entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
     g_assert_cmpstr(entry->mode,==,"DVB-T2");
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_MY_CALLSIGN])),==,"PE1ITR/P");
@@ -1685,6 +1687,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
     gtk_entry_set_text(GTK_ENTRY(entry->service),"Test, \"TV\" é");
     gtk_entry_set_text(GTK_ENTRY(entry->provider),"Provider, one");
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_HIS_CALLSIGN]),"PA0TV");
     GtkEntry *code=GTK_ENTRY(entry->fields[LOG_ATV_RX_CODE]);
     GtkGrid *grid=GTK_GRID(gtk_widget_get_parent(GTK_WIDGET(code)));
     GtkLabel *sum=GTK_LABEL(gtk_grid_get_child_at(grid,5,4));
@@ -1717,7 +1720,17 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
 
     show_logbook(NULL,&test);
     g_assert_cmpint(gtk_tree_model_iter_n_children(GTK_TREE_MODEL(test.logbook_store),NULL),==,2);
-    gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(test.logbook_store),LOG_COLUMNS,GTK_SORT_ASCENDING);
+    gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(test.logbook_store),LOGBOOK_FREQUENCY,GTK_SORT_ASCENDING);
+    GtkTreeIter station_iter;
+    GtkTreeModel *model=GTK_TREE_MODEL(test.logbook_store);
+    const char *stations[]={"DAB service","PA0TV"};
+    for (int i=0;i<2;++i) {
+        char *station=NULL;
+        g_assert_true(gtk_tree_model_iter_nth_child(model,&station_iter,NULL,i));
+        gtk_tree_model_get(model,&station_iter,LOGBOOK_STATION,&station,-1);
+        g_assert_cmpstr(station,==,stations[i]);
+        g_free(station);
+    }
     GtkTreeSelection *selection=gtk_tree_view_get_selection(GTK_TREE_VIEW(test.logbook_view));
     /* Sorted row 1 is file row 0. Edit it while the receiver is stopped. */
     test.running=FALSE;

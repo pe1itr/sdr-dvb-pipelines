@@ -2944,9 +2944,11 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     g_strlcpy(entry->symbol_rate,row[LOG_SYMBOL_RATE],sizeof(entry->symbol_rate));
     g_strlcpy(entry->bandwidth,row[LOG_BANDWIDTH],sizeof(entry->bandwidth));
     g_strlcpy(entry->fec,row[LOG_FEC],sizeof(entry->fec));
-    GtkWidget *dialog=gtk_dialog_new_with_buttons(edit_index>=0 ? "Edit reception" : "Log reception",GTK_WINDOW(a->window),
-        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,"Cancel",GTK_RESPONSE_CANCEL,
+    GtkWidget *dialog=gtk_dialog_new_with_buttons(edit_index>=0 ? "Edit reception" : "Log reception",NULL,
+        0,"Cancel",GTK_RESPONSE_CANCEL,
         edit_index>=0 ? "Save changes" : "Save reception",GTK_RESPONSE_ACCEPT,NULL);
+    gtk_window_set_type_hint(GTK_WINDOW(dialog),GDK_WINDOW_TYPE_HINT_NORMAL);
+    g_signal_connect_object(a->window,"destroy",G_CALLBACK(gtk_widget_destroy),dialog,G_CONNECT_SWAPPED);
     a->reception_dialog=dialog;
     g_object_set_data_full(G_OBJECT(dialog),"reception-entry",entry,reception_entry_free);
     GtkWidget *grid=gtk_grid_new();
@@ -3100,6 +3102,8 @@ static void show_reception_log(GtkWidget *widget, gpointer data) {
     new_reception_editor(a,FALSE,service,provider,pi,ps);
 }
 
+enum { LOGBOOK_FREQUENCY=LOG_COLUMNS, LOGBOOK_ROW_INDEX, LOGBOOK_STATION, LOGBOOK_COLUMNS };
+
 static void logbook_refresh(App *a) {
     if (!a->logbook_dialog) return;
     char *path=reception_log_path(a);
@@ -3113,8 +3117,8 @@ static void logbook_refresh(App *a) {
             gtk_list_store_append(a->logbook_store,&iter);
             for (int j=0;j<LOG_COLUMNS;++j)
                 gtk_list_store_set(a->logbook_store,&iter,j,row[j],-1);
-            gtk_list_store_set(a->logbook_store,&iter,LOG_COLUMNS,g_ascii_strtod(row[LOG_FREQUENCY],NULL),
-                LOG_COLUMNS+1,i,-1);
+            gtk_list_store_set(a->logbook_store,&iter,LOGBOOK_FREQUENCY,g_ascii_strtod(row[LOG_FREQUENCY],NULL),
+                LOGBOOK_ROW_INDEX,i,LOGBOOK_STATION,*row[LOG_HIS_CALLSIGN] ? row[LOG_HIS_CALLSIGN] : row[LOG_SERVICE],-1);
         }
     }
     char *message=rows ? g_strdup_printf("%u receptions · %s",rows->len,path) : g_strdup(error->message);
@@ -3154,7 +3158,7 @@ static void logbook_edit(App *a) {
         if (gtk_tree_model_get_iter(model,&iter,paths->data)) {
             char *row[LOG_COLUMNS+1]={0}; guint index;
             for (int j=0;j<LOG_COLUMNS;++j) gtk_tree_model_get(model,&iter,j,&row[j],-1);
-            gtk_tree_model_get(model,&iter,LOG_COLUMNS+1,&index,-1);
+            gtk_tree_model_get(model,&iter,LOGBOOK_ROW_INDEX,&index,-1);
             show_reception_editor(a,row,index);
             for (int j=0;j<LOG_COLUMNS;++j) g_free(row[j]);
         }
@@ -3218,22 +3222,24 @@ static void show_logbook(GtkWidget *widget, gpointer data) {
         gtk_window_set_default_size(GTK_WINDOW(a->logbook_dialog),900,450);
         GtkWidget *box=gtk_dialog_get_content_area(GTK_DIALOG(a->logbook_dialog));
         gtk_container_set_border_width(GTK_CONTAINER(box),10);
-        GType types[LOG_COLUMNS+2];
+        GType types[LOGBOOK_COLUMNS];
         for (int i=0;i<LOG_COLUMNS;++i) types[i]=G_TYPE_STRING;
-        types[LOG_COLUMNS]=G_TYPE_DOUBLE;
-        types[LOG_COLUMNS+1]=G_TYPE_UINT;
-        a->logbook_store=gtk_list_store_newv(LOG_COLUMNS+2,types);
+        types[LOGBOOK_FREQUENCY]=G_TYPE_DOUBLE;
+        types[LOGBOOK_ROW_INDEX]=G_TYPE_UINT;
+        types[LOGBOOK_STATION]=G_TYPE_STRING;
+        a->logbook_store=gtk_list_store_newv(LOGBOOK_COLUMNS,types);
         a->logbook_view=gtk_tree_view_new_with_model(GTK_TREE_MODEL(a->logbook_store));
         g_object_unref(a->logbook_store); /* owned by the view */
-        const char *columns[]={"Time (UTC)","Frequency (Hz)","Service name","Provider name","Mode","TII","Source",
+        const char *columns[]={"Time (UTC)","Frequency (Hz)","Callsign / Service name","Provider name","Mode","TII","Source",
             "SR (baud)","BW (Hz)","FEC","ATV points","ATV direction","My Callsign","My Locator","RDS PI","RDS PS","ATV contestcode",
         "His Callsign","His report","His serial","My report","My serial","His Locator"};
         for (int position=0;position<LOG_COLUMNS;++position) {
             int i=reception_field_order[position];
             GtkCellRenderer *cell=gtk_cell_renderer_text_new();
-            GtkTreeViewColumn *column=gtk_tree_view_column_new_with_attributes(columns[i],cell,"text",i,NULL);
+            int displayed=i==LOG_SERVICE ? LOGBOOK_STATION : i;
+            GtkTreeViewColumn *column=gtk_tree_view_column_new_with_attributes(columns[i],cell,"text",displayed,NULL);
             gtk_tree_view_column_set_resizable(column,TRUE);
-            gtk_tree_view_column_set_sort_column_id(column,i==LOG_FREQUENCY ? LOG_COLUMNS : i);
+            gtk_tree_view_column_set_sort_column_id(column,i==LOG_FREQUENCY ? LOGBOOK_FREQUENCY : displayed);
             gtk_tree_view_append_column(GTK_TREE_VIEW(a->logbook_view),column);
         }
         gtk_tree_selection_set_mode(gtk_tree_view_get_selection(GTK_TREE_VIEW(a->logbook_view)),GTK_SELECTION_MULTIPLE);
