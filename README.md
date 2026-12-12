@@ -157,7 +157,9 @@ Select WBFM-OIRT for FM stations using polar stereo with a 31.25 kHz subcarrier.
 
 #### NICAM-728
 
-The NICAM-728 mode is designed for direct stereo audio links. Tune the receiver to the link’s RF carrier frequency. The decoder is also compatible with the **6.552 MHz NICAM subcarrier** in a demodulated television signal. When using that signal as input, tune to **6.552 MHz**.
+This mode receives stereo audio over a direct NICAM link between transmitter and receiver.
+
+The same decoder can also pick up NICAM audio from the 6.552 MHz subcarrier in a demodulated video multiplex.
 
 #### digiNICAM
 
@@ -168,6 +170,8 @@ The NICAM-728 mode is designed for direct stereo audio links. Tune the receiver 
 With reception stopped, set **Mode → Aantal RX** to **2** to receive two digiNICAM carriers from one IQ input. **Tune shift (kHz)** and **Tune shift 2 (kHz)** are both relative to the SDR center. Both receivers use the selected submode. In **Auto**, each detects its own submode. Both stereo signals play through the same local and RTP/Opus audio mix. Service Info and the constellation show RX 1. RX 2 has its own spectrum marker and decoder log. In standalone digiNICAM mode, an enabled IQ filter must pass both carriers.
 
 Enable **Start simultaan met DVB** in the digiNICAM Mode settings to start the configured audio receivers whenever DVB-S, DVB-S2, DVB-T or DVB-T2 starts on an IQ source. Their offsets stay relative to the raw IQ center. The audio branch receives the samples before DVB filtering and Doppler correction. The DVB decoder and player keep their own settings. Inputs that provide only a transport stream run DVB alone. Press **W** to save the preference.
+
+The mode PE1PZN calls **NICAM B/G** on his website is compatible with this receiver’s [NICAM-728 mode](#nicam-728). This receiver does not implement **NICAM I**.
 
 ## Weak-signal and DX reception
 
