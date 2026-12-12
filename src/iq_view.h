@@ -159,7 +159,7 @@ static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
             cairo_fill(cr); cairo_set_source_rgb(cr,1,.8,.4);
             cairo_move_to(cr,tx,ty); cairo_show_text(cr,text);
             if (v->active && v->internal_reference) {
-                const char *warning="No reference lock";
+                const char *warning="No external ref";
                 cairo_text_extents(cr,warning,&ext);
                 tx=CLAMP(tx,left+3-ext.x_bearing,right-ext.width-3-ext.x_bearing);
                 ty+=19;
