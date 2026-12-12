@@ -16,7 +16,8 @@ typedef struct {
     IQMonitorFrame frame;
     float history[IQ_VIEW_ROWS][IQ_MONITOR_BINS];
     double bandwidth, center, rate, floor, span, receiver_offset;
-    gboolean enabled, active, mt_scan;
+    gboolean enabled, active, mt_scan, second_receiver;
+    double second_offset;
     double mt_floor, mt_span;
     gboolean usb_enabled;
     MonitorMode monitor_mode;
@@ -111,6 +112,13 @@ static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
             const double dash[]={3,3}; cairo_set_dash(cr,dash,2,0);
             cairo_move_to(cr,center,top); cairo_line_to(cr,center,bottom);
             cairo_move_to(cr,center,wf); cairo_line_to(cr,center,wf+wh); cairo_stroke(cr);
+        }
+        if (v->second_receiver) {
+            double x=(left+right)/2+v->second_offset/rate*(right-left);
+            cairo_set_source_rgb(cr,1,.75,.30);
+            cairo_move_to(cr,x,top); cairo_line_to(cr,x,bottom);
+            cairo_move_to(cr,x,wf); cairo_line_to(cr,x,wf+wh); cairo_stroke(cr);
+            cairo_move_to(cr,x+4,bottom-5); cairo_show_text(cr,"RX 2");
         }
         cairo_restore(cr);
         /* Right-align the bandwidth just inside the right filter boundary;

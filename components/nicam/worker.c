@@ -20,6 +20,13 @@
 
 enum { BLOCK = 4096, CORE_RATE = 1456000 };
 typedef struct {
+    IQShift shift;
+    float second[2*BLOCK], interleaved[4*BLOCK], output[4*BLOCK];
+    int16_t timeline[2][72*64*2];
+} DualInput;
+
+typedef struct {
+    DualInput *dual;
     RtpAudio *rtp;
     SRC_STATE *converter;
     double ratio;
@@ -47,6 +54,10 @@ static long read_float_block(Receiver *r, size_t count)
         for (size_t i=0;i<2*frames;i++)
             r->input[i]=(r->raw.bytes[i]-127.5f)/127.5f;
     } else src_short_to_float_array(r->raw.shorts,r->input,2*frames);
+    if (r->dual) {
+        memcpy(r->dual->second,r->input,2*frames*sizeof(float));
+        iq_shift_process(&r->dual->shift,r->dual->second,frames);
+    }
     if (r->shift.offset) iq_shift_process(&r->shift,r->input,frames);
     return frames;
 }
@@ -54,8 +65,16 @@ static long read_float_block(Receiver *r, size_t count)
 static long read_float(void *opaque, float **samples)
 {
     Receiver *r=opaque;
+    long frames=read_float_block(r,BLOCK);
     *samples=r->input;
-    return read_float_block(r,BLOCK);
+    if (r->dual) {
+        for (long i=0;i<frames;i++) {
+            memcpy(r->dual->interleaved+4*i,r->input+2*i,2*sizeof(float));
+            memcpy(r->dual->interleaved+4*i+2,r->dual->second+2*i,2*sizeof(float));
+        }
+        *samples=r->dual->interleaved;
+    }
+    return frames;
 }
 
 static int read_iq(void *opaque, void *dest, size_t bytes)
@@ -146,63 +165,135 @@ static GSocket *pzn_monitor_open(void)
     return socket;
 }
 
+typedef struct {
+    PznReceiver rx;
+    int16_t *iq, pcm[72*64*2];
+    DecoderConstellation packet;
+    gint64 next_report;
+    int previous_sync, previous_audio, pcm_start;
+    unsigned good, bad;
+    char reported_id[9];
+} PznChannel;
+
+static int decode_pzn(PznChannel *ch, const PznMode *selected, int samples, int rate,
+                      int overlap, gboolean final, GSocket *monitor, const char *tag)
+{
+    PznConstellation plot;
+    G_STATIC_ASSERT(PZN_PLOT_POINTS<=DECODER_POINTS);
+    PznWindowInfo info;
+    int bytes=pzn_receive_s16_window(&ch->rx,selected,ch->iq,samples,rate,overlap,final,(uint8_t *)ch->pcm,&info,monitor ? &plot : NULL);
+    if (bytes<0) {
+        fprintf(stderr,"digiNICAM: could not process IQ window\n");
+        return -1;
+    }
+    if (monitor && (plot.count || ch->packet.count)) {
+        ch->packet.type=ch->rx.lock && ch->rx.lock->dx ? DECODER_DX_SOFT_BITS : DECODER_CONSTELLATION;
+        ch->packet.count=plot.count;
+        memcpy(ch->packet.iq,plot.iq,2*plot.count*sizeof(float));
+        g_socket_send(monitor,(const char *)&ch->packet,sizeof(ch->packet),NULL,NULL);
+    }
+    ch->pcm_start=info.pcm_start;
+    ch->good+=info.good;
+    ch->bad+=info.bad;
+    int sync=info.sync ? (int)(info.sync-pzn_modes)+1 : 0;
+    int audio=info.good ? sync : 0;
+    gint64 now=g_get_monotonic_time();
+    const char *id=ch->rx.id_positions==255 && audio ? ch->rx.station_id : "";
+    if (sync!=ch->previous_sync || audio!=ch->previous_audio || strcmp(id,ch->reported_id) || now>=ch->next_report || final) {
+        fprintf(stderr,"[%s] mode=%d sync=%d good=%u bad_crc=%u sequence=%u aux=%04X id=%s\n",
+                tag,audio,sync,ch->good,ch->bad,info.sequence,info.header_data,id);
+        g_strlcpy(ch->reported_id,id,sizeof(ch->reported_id));
+        fflush(stderr);
+        ch->previous_sync=sync;
+        ch->previous_audio=audio;
+        ch->next_report=now+500000;
+    }
+    return bytes;
+}
+
+static int read_dual_iq(Receiver *r, int16_t *first, int16_t *second, int wanted)
+{
+    int used=0;
+    while (used<wanted && !r->failed) {
+        int count=MIN(wanted-used,BLOCK);
+        long frames;
+        if (r->converter) {
+            frames=src_callback_read(r->converter,r->ratio,count,r->dual->output);
+            if (!frames && src_error(r->converter)) r->failed=TRUE;
+            for (long i=0;i<frames;i++) {
+                memcpy(r->input+2*i,r->dual->output+4*i,2*sizeof(float));
+                memcpy(r->dual->second+2*i,r->dual->output+4*i+2,2*sizeof(float));
+            }
+        } else frames=read_float_block(r,count);
+        if (!frames) break;
+        src_float_to_short_array(r->input,first+2*used,2*frames);
+        src_float_to_short_array(r->dual->second,second+2*used,2*frames);
+        used+=frames;
+    }
+    return used;
+}
+
+/* Keep the eight overlapping periods in place until the next decode.
+ * Each carrier has its own frame phase and can acquire or drop lock independently. */
+static int play_dual_window(Receiver *r, PznChannel channels[2], const int bytes[2],
+                            int samples, int period, gboolean final)
+{
+    int frames=samples*64/period;
+    int emit=final ? frames : frames-8*64;
+    for (int i=0;i<2;i++) {
+        int start=MIN(channels[i].pcm_start,frames);
+        int length=MIN(bytes[i]/4,frames-start);
+        memcpy(r->dual->timeline[i]+2*start,channels[i].pcm,length*4);
+    }
+    int16_t *mixed=channels[0].pcm;
+    for (int i=0;i<2*emit;i++)
+        mixed[i]=(r->dual->timeline[0][i]+r->dual->timeline[1][i])/2;
+    for (int i=0;i<2;i++) {
+        int16_t *audio=r->dual->timeline[i];
+        memmove(audio,audio+2*emit,(frames-emit)*4);
+        memset(audio+2*(frames-emit),0,sizeof(r->dual->timeline[i])-(frames-emit)*4);
+    }
+    return play(r,mixed,emit*4);
+}
+
 static int play_pzn(Receiver *r,int mode,int rate)
 {
     const PznMode *selected=mode ? &pzn_modes[mode-1] : NULL;
-    int period=rate/500, overlap=0;
-    int16_t *iq=g_new(int16_t,72*period*2);
-    int16_t pcm[72*64*2];
-    PznReceiver rx={0};
+    int period=rate/500, overlap=0, count=r->dual ? 2 : 1;
+    PznChannel *channels=g_new0(PznChannel,count);
     GSocket *monitor=pzn_monitor_open();
-    PznConstellation plot;
-    DecoderConstellation packet={.magic=DECODER_MONITOR_MAGIC,.type=DECODER_CONSTELLATION};
-    G_STATIC_ASSERT(PZN_PLOT_POINTS<=DECODER_POINTS);
-    gint64 next_report=0;
-    int previous_sync=-1,previous_audio=-1;
-    unsigned good=0,bad=0;
-    char reported_id[9]="";
+    for (int i=0;i<count;i++) {
+        channels[i].iq=g_new(int16_t,72*period*2);
+        channels[i].previous_sync=channels[i].previous_audio=-1;
+        channels[i].packet.magic=DECODER_MONITOR_MAGIC;
+        channels[i].packet.type=DECODER_CONSTELLATION;
+    }
     pzn_codec_init();
     for (;;) {
-        int wanted=64*period*4;
-        int got=read_iq(r,iq+2*overlap*period,wanted);
-        int samples=overlap*period+got/4;
+        int start=overlap*period*2, wanted=64*period;
+        int got=r->dual ? read_dual_iq(r,channels[0].iq+start,channels[1].iq+start,wanted)
+                        : read_iq(r,channels[0].iq+start,4*wanted)/4;
+        int samples=overlap*period+got;
         gboolean final=got<wanted;
         if (samples<6*period || r->failed) break;
-        PznWindowInfo info;
-        int bytes=pzn_receive_s16_window(&rx,selected,iq,samples,rate,overlap,final,(uint8_t *)pcm,&info,monitor ? &plot : NULL);
-        if (bytes<0) {
-            fprintf(stderr,"digiNICAM: could not process IQ window\n");
-            r->failed=TRUE;
-            break;
+        int bytes[2]={0};
+        for (int i=0;i<count;i++) {
+            bytes[i]=decode_pzn(&channels[i],selected,samples,rate,overlap,final,
+                                i ? NULL : monitor,i ? "diginicam2" : "diginicam");
+            if (bytes[i]<0) r->failed=TRUE;
         }
-        if (monitor && (plot.count || packet.count)) {
-            packet.type=rx.lock && rx.lock->dx ? DECODER_DX_SOFT_BITS : DECODER_CONSTELLATION;
-            packet.count=plot.count;
-            memcpy(packet.iq,plot.iq,2*plot.count*sizeof(float));
-            g_socket_send(monitor,(const char *)&packet,sizeof(packet),NULL,NULL);
-        }
-        good+=info.good;
-        bad+=info.bad;
-        int sync=info.sync ? (int)(info.sync-pzn_modes)+1 : 0;
-        int audio=info.good ? sync : 0;
-        gint64 now=g_get_monotonic_time();
-        const char *id=rx.id_positions==255 && audio ? rx.station_id : "";
-        if (sync!=previous_sync || audio!=previous_audio || strcmp(id,reported_id) || now>=next_report || final) {
-            fprintf(stderr,"[diginicam] mode=%d sync=%d good=%u bad_crc=%u sequence=%u aux=%04X id=%s\n",
-                    audio,sync,good,bad,info.sequence,info.header_data,id);
-            g_strlcpy(reported_id,id,sizeof(reported_id));
-            fflush(stderr);
-            previous_sync=sync;
-            previous_audio=audio;
-            next_report=now+500000;
-        }
-        if (bytes && play(r,pcm,bytes)) break;
+        if (r->failed) break;
+        if (r->dual) {
+            if (play_dual_window(r,channels,bytes,samples,period,final)) break;
+        } else if (bytes[0] && play(r,channels[0].pcm,bytes[0])) break;
         if (final) break;
         overlap=8;
-        memmove(iq,iq+2*(samples-overlap*period),overlap*period*4);
+        for (int i=0;i<count;i++)
+            memmove(channels[i].iq,channels[i].iq+2*(samples-overlap*period),overlap*period*4);
     }
     g_clear_object(&monitor);
-    g_free(iq);
+    for (int i=0;i<count;i++) g_free(channels[i].iq);
+    g_free(channels);
     return r->failed;
 }
 
@@ -210,7 +301,7 @@ int nicam_worker(int argc, char **argv)
 {
     gboolean digi=!strcmp(argv[0],"--decoder-worker=diginicam");
     int mode=0;
-    if (digi ? (argc!=4 && argc!=5) : argc!=3) return 2;
+    if (digi ? (argc<4 || argc>6) : argc!=3) return 2;
     if (digi) {
         while (mode<PZN_MODES && strcmp(argv[3],pzn_labels[mode])) mode++;
         if (mode==PZN_MODES) return 2;
@@ -228,10 +319,19 @@ int nicam_worker(int argc, char **argv)
     int core_rate=digi && rate%500==0 && rate<=2400000 ? rate : CORE_RATE;
     Receiver r={.ratio=(double)core_rate/rate,.u8=!strcmp(argv[2],"u8"),
                 .mute_path=g_getenv("LINRAD_NICAM_MUTE")};
-    if (digi && argc==5) {
+    if (digi && argc>=5) {
         gint64 offset;
         if (!g_ascii_string_to_signed(argv[4],10,-50000000,50000000,&offset,NULL) ||
             iq_shift_init(&r.shift,rate,offset)) return 2;
+    }
+    if (digi && argc==6) {
+        gint64 offset;
+        r.dual=g_new0(DualInput,1);
+        if (!g_ascii_string_to_signed(argv[5],10,-50000000,50000000,&offset,NULL) ||
+            iq_shift_init(&r.dual->shift,rate,offset)) {
+            g_free(r.dual);
+            return 2;
+        }
     }
     SDL_SetMainReady();
     SDL_AudioSpec spec={.freq=32000,.format=AUDIO_S16SYS,.channels=2,.samples=512};
@@ -239,11 +339,12 @@ int nicam_worker(int argc, char **argv)
         r.device=SDL_OpenAudioDevice(NULL,0,&spec,NULL,0);
     if (!r.device) {
         fprintf(stderr,"%s audio: %s\n",name,SDL_GetError());
+        g_free(r.dual);
         SDL_Quit();
         return 1;
     }
     int error=0;
-    if (r.ratio!=1.0) r.converter=src_callback_new(read_float,SRC_SINC_FASTEST,2,&error,&r);
+    if (r.ratio!=1.0) r.converter=src_callback_new(read_float,SRC_SINC_FASTEST,r.dual ? 4 : 2,&error,&r);
     int result=1;
     if (r.ratio==1.0 || r.converter) {
         SDL_PauseAudioDevice(r.device,0);
@@ -259,6 +360,7 @@ int nicam_worker(int argc, char **argv)
         if (r.converter) src_delete(r.converter);
     } else fprintf(stderr,"%s resampler: %s\n",name,src_strerror(error));
     if (!digi) fprintf(stderr,"NICAM-728: %u good frames, %u bad frames\n",r.good,r.bad);
+    g_free(r.dual);
     SDL_CloseAudioDevice(r.device);
     SDL_Quit();
     return result || r.failed;

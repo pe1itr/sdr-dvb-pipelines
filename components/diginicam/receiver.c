@@ -322,6 +322,7 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
         rx->lock = m;
         /* Sample one emitted frame per display update. Only this frame needs
          * the extra backward pass for the MSB/LSB reliability measurements. */
+        info->pcm_start = (start * 64 + m->symbols / 2) / m->symbols + first * 64;
         int display_frame = first + (frames - !final - first) / 2;
         if (plot && m->dx) {
             forward = malloc((m->bitrate * 4 + 46) / 2 * sizeof(*forward));

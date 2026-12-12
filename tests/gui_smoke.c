@@ -3422,6 +3422,19 @@ static gboolean exercise_diginicam(gpointer data) {
         g_free(command);
     }
     gtk_combo_box_set_active(box,0);
+    g_assert_false(gtk_widget_get_visible(a->pzn_shift2_row));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_count_box),2);
+    g_assert_true(gtk_widget_get_visible(a->pzn_shift2_row));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_shift2_box),75);
+    g_assert_null(pipeline_problem(a));
+    g_assert_cmpstr(g_ptr_array_index(a->stages[1].args,6),==,"75000");
+    g_assert_true(a->iq_view.second_receiver);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_shift2_box),50000);
+    g_assert_nonnull(pipeline_problem(a));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_count_box),1);
+    g_assert_null(pipeline_problem(a));
+    g_assert_false(gtk_widget_get_visible(a->pzn_shift2_row));
+    g_assert_false(a->iq_view.second_receiver);
     a->running=TRUE;
     const char report[]="[diginicam] mode=4 sync=4 good=96 bad_crc=2 sequence=7 aux=41D2 id=AB<&123 \n";
     record_log(a,report,sizeof(report)-1);

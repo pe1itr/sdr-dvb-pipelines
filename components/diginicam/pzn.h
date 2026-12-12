@@ -50,6 +50,7 @@ typedef struct {
 typedef struct {
     const PznMode *sync;
     unsigned good, bad, sequence, header_data;
+    int pcm_start; /* First stereo sample pair in this window at 32 kHz. */
 } PznWindowInfo;
 /* Signed max-log trellis cost differences; positive favors 1. */
 typedef struct {

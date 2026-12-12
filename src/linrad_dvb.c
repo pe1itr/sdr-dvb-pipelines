@@ -130,6 +130,8 @@ typedef struct {
     GtkWidget *amatv_controls, *amatv_detector_box, *amatv_norm_box, *amatv_sound_box, *fmatv_controls, *fmatv_detector_box;
     int fmatv_detector;
     GtkWidget *pzn_controls, *pzn_service, *pzn_lamps[2], *pzn_values[7];
+    GtkWidget *pzn_count_box, *pzn_shift2_row, *pzn_shift2_box;
+    int pzn_count, pzn_shift2;
     int pzn_selection, pzn_detected, pzn_sync;
     unsigned pzn_good, pzn_bad, pzn_sequence, pzn_aux;
     gint64 pzn_time;
@@ -456,6 +458,14 @@ static double fmatv_bandwidth(App *a) {
 static int pzn_bandwidth(const App *a) {
     static const int width[PZN_MODES]={551760,160050,256080,212850,340560,344850,551760,450450};
     return width[a->pzn_selection];
+}
+static gboolean pzn_dual(const App *a) {
+    return a->standard==STANDARD_DIGINICAM && a->pzn_count==2;
+}
+
+/* The optional common IQ filter is centered on RX 1. */
+static double pzn_filter_width(App *a) {
+    return pzn_bandwidth(a)+(pzn_dual(a) ? 2*fabs(a->pzn_shift2-receiver_offset(a)) : 0);
 }
 static double channel_bandwidth(App *a) { return a->standard==STANDARD_DIGINICAM ? pzn_bandwidth(a) : a->standard==STANDARD_NICAM ? NICAM_BANDWIDTH : broadcast_radio(a) ? WBFM_BANDWIDTH : analog_tv(a) ? fmatv_bandwidth(a) : a->standard == 4 ? 1536000 : a->standard >= 2 ? a->sr : a->sr*1.35; }
 static gboolean bonding_enabled(App *a) {
@@ -866,7 +876,8 @@ static void build_iq_stages(App *a) {
         if (a->standard==STANDARD_DIGINICAM) {
             add(s,"--decoder-worker=diginicam"); add_number(s,NULL,sample_rate); add(s,format);
             add(s,pzn_labels[a->pzn_selection]);
-            if (shift) add_number(s,NULL,shift);
+            if (shift || pzn_dual(a)) add_number(s,NULL,shift);
+            if (pzn_dual(a)) add_number(s,NULL,a->pzn_shift2);
         } else if (a->standard==STANDARD_NICAM) {
             add(s,"--decoder-worker=nicam"); add_number(s,NULL,sample_rate); add(s,format);
         } else if (broadcast_radio(a)) {
@@ -988,6 +999,16 @@ static const char *pipeline_problem(App *a) {
         double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
         if (!(rate>=NICAM_MIN_RATE && rate<=NICAM_MAX_RATE))
             return "digiNICAM needs an IQ sample rate between 600 kS/s and 64 MS/s.";
+        if (pzn_dual(a)) {
+            double frequency=g_key_file_get_double(a->config,section,"frequency",NULL);
+            if (!rx_bandwidth_fits(section,rate,a->pzn_shift2,pzn_bandwidth(a)))
+                return "RX 2 and its digiNICAM bandwidth must fit inside the usable IQ band.";
+            if (hardware_source(a) && !rx_tuning_valid(section,frequency,a->pzn_shift2))
+                return "RX 2 frequency is outside the tuner range.";
+            if (g_key_file_get_boolean(a->config,section,"filter_enabled",NULL) &&
+                g_key_file_get_integer(a->config,section,"filter_bandwidth",NULL)<pzn_filter_width(a))
+                return "Widen or disable the IQ filter to pass both digiNICAM receivers.";
+        }
         if (g_key_file_get_boolean(a->config,section,"filter_enabled",NULL) &&
             g_key_file_get_integer(a->config,section,"filter_bandwidth",NULL)<pzn_bandwidth(a))
             return "Widen the IQ filter for the selected digiNICAM submode.";
@@ -2101,6 +2122,8 @@ static void tuning_refresh(App *a) {
     gtk_widget_set_sensitive(a->step_box, (a->standard!=4 || dab_free_tuning(a)) && hardware_source(a));
     double rx_offset=receiver_offset(a);
     a->iq_view.receiver_offset=rx_offset;
+    a->iq_view.second_receiver=pzn_dual(a);
+    a->iq_view.second_offset=a->pzn_shift2;
     g_signal_handlers_block_by_func(a->receiver_offset_box, tuning_changed, a);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),isfinite(rx_offset) ? rx_offset/1000.0 : 0);
     g_signal_handlers_unblock_by_func(a->receiver_offset_box, tuning_changed, a);
@@ -2261,7 +2284,8 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
     if (mt && (next<144e6 || next>2450e6 || fmod(next,1000)!=0)) {
         status(a,"MT Express requires 144–2450 MHz in whole kHz"); return FALSE;
     }
-    if (!mt && !rx_tuning_valid(section,next,receiver_offset(a))) {
+    if (!mt && (!rx_tuning_valid(section,next,receiver_offset(a)) ||
+                (pzn_dual(a) && !rx_tuning_valid(section,next,a->pzn_shift2)))) {
         status(a, "SDR/IF tuning limit reached (converter LO does not extend the hardware range)"); return FALSE;
     }
     if (a->running) {
@@ -2470,8 +2494,8 @@ static void filter_apply(App *a, int width, gboolean enabled) {
     if (enabled && analog_tv(a) && width<FMATV_MIN_BANDWIDTH_HZ) {
         status(a,"Analog TV needs at least 250 kHz of IQ bandwidth.");filter_refresh(a);return;
     }
-    if (enabled && a->standard==STANDARD_DIGINICAM && width<pzn_bandwidth(a)) {
-        status(a,"Widen the IQ filter for the selected digiNICAM submode."); filter_refresh(a); return;
+    if (enabled && a->standard==STANDARD_DIGINICAM && width<pzn_filter_width(a)) {
+        status(a,pzn_dual(a) ? "Widen or disable the IQ filter to pass both digiNICAM receivers." : "Widen the IQ filter for the selected digiNICAM submode."); filter_refresh(a); return;
     }
     if (enabled && a->standard==STANDARD_NICAM && width<NICAM_BANDWIDTH) {
         status(a,"NICAM-728 needs at least 510 kHz of IQ bandwidth."); filter_refresh(a); return;
@@ -6046,6 +6070,22 @@ static void pzn_changed(GtkComboBox *box,gpointer data) {
     refresh_preview(a);
 }
 
+static void pzn_receivers_changed(GtkSpinButton *spin_box,gpointer data) {
+    App *a=data;
+    if (a->running || a->stopping) return;
+    if (GTK_WIDGET(spin_box)==a->pzn_count_box) {
+        a->pzn_count=gtk_spin_button_get_value_as_int(spin_box);
+        g_key_file_set_integer(a->config,"diginicam","rx_count",a->pzn_count);
+        gtk_widget_set_visible(a->pzn_shift2_row,a->pzn_count==2);
+    } else {
+        a->pzn_shift2=llround(gtk_spin_button_get_value(spin_box)*1000);
+        g_key_file_set_integer(a->config,"diginicam","tune_shift_2_hz",a->pzn_shift2);
+    }
+    tuning_refresh(a);
+    refresh_preview(a);
+    if (a->iq_view.area) gtk_widget_queue_draw(a->iq_view.area);
+}
+
 static void deemphasis_changed(GtkComboBox *box,gpointer data) {
     App *a=data;
     int index=gtk_combo_box_get_active(box);
@@ -6142,7 +6182,21 @@ static void create_mode_renderer(App *a) {
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->mode_dialog))),
                        a->pzn_controls,FALSE,FALSE,0);
     GtkWidget *pzn_box=combo(a->pzn_controls,"digiNICAM submode",0,pzn_labels,PZN_MODES,a->pzn_selection);
-    g_object_bind_property(a->controls,"sensitive",pzn_box,"sensitive",G_BINDING_SYNC_CREATE);
+    a->pzn_count_box=spin(a->pzn_controls,"Aantal RX",1,1,2,1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_count_box),a->pzn_count==2 ? 2 : 1);
+    a->pzn_shift2_row=gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(a->pzn_shift2_row),12);
+    gtk_grid_attach(GTK_GRID(a->pzn_controls),a->pzn_shift2_row,0,2,2,1);
+    a->pzn_shift2_box=spin(a->pzn_shift2_row,"Tune shift 2 (kHz)",0,-50000,50000,1);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->pzn_shift2_box),3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_shift2_box),a->pzn_shift2/1000.);
+    gtk_widget_set_tooltip_text(a->pzn_shift2_box,"RX 2 offset from the same IQ center as RX 1.");
+    gtk_widget_show_all(a->pzn_shift2_row);
+    gtk_widget_set_no_show_all(a->pzn_shift2_row,TRUE);
+    gtk_widget_set_visible(a->pzn_shift2_row,a->pzn_count==2);
+    g_signal_connect(a->pzn_count_box,"value-changed",G_CALLBACK(pzn_receivers_changed),a);
+    g_signal_connect(a->pzn_shift2_box,"value-changed",G_CALLBACK(pzn_receivers_changed),a);
+    g_object_bind_property(a->controls,"sensitive",a->pzn_controls,"sensitive",G_BINDING_SYNC_CREATE);
     g_signal_connect(pzn_box,"changed",G_CALLBACK(pzn_changed),a);
     gtk_widget_show_all(a->pzn_controls);
     gtk_widget_set_no_show_all(a->pzn_controls,TRUE);
@@ -6846,6 +6900,8 @@ static void gui(App *a, gboolean start_usb) {
 
 static void load_session(App *a) {
     char *submode=g_key_file_get_string(a->config,"diginicam","submode",NULL);
+    a->pzn_count=g_key_file_get_integer(a->config,"diginicam","rx_count",NULL)==2 ? 2 : 1;
+    a->pzn_shift2=g_key_file_get_integer(a->config,"diginicam","tune_shift_2_hz",NULL);
     a->pzn_selection=0;
     for (int i=1;i<PZN_MODES;i++) if (!g_strcmp0(submode,pzn_labels[i])) a->pzn_selection=i;
     g_free(submode);
@@ -6985,6 +7041,10 @@ static void preset_apply(App *a,int index) {
     /* Presets written before moon tracking selected the uncorrected channel. */
     if (!g_key_file_has_group(saved,"moon"))
         g_key_file_remove_group(a->config,"moon",NULL);
+    if (!g_key_file_has_group(saved,"diginicam")) {
+        g_key_file_remove_key(a->config,"diginicam","rx_count",NULL);
+        g_key_file_remove_key(a->config,"diginicam","tune_shift_2_hz",NULL);
+    }
     const char *shift_groups[]={"dvbs","dvbs2","dvbt","diginicam"};
     for (unsigned i=0;i<G_N_ELEMENTS(shift_groups);++i)
         g_key_file_remove_key(a->config,shift_groups[i],"tune_shift_hz",NULL);
