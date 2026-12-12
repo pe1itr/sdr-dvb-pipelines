@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include "iq_bandfilter.h"
 #include "iq_monitor.h"
+#include "diginicam_tap.h"
 #include "iq_record.h"
 #include "tune_control.h"
 #include <poll.h>
@@ -87,13 +88,16 @@ int main(int argc, char **argv) {
     const char *ip = "127.0.0.1", *record_dir = NULL, *prefix = "linrad";
     int port = 50000, skip = 24, bufsize = 8192, u8 = 0, offset = 128, verbose = 0, record_stdout = 0;
     double scale = 256, gain = 1, sample_rate = 0, bandwidth = 0, filter_center = 0;
+    const char *diginicam=NULL;
+    DigiNicamTap tap={0};
     int control_stdin = 0;
     MoonTracker moon={0}; IQShift shift={.re=1};
     IQRecord capture = {0};
     TuneControl control = {.command=iq_record_command, .command_data=&capture};
     size_t limit = 0;
-    enum { IP = 256, PORT, SKIP, BUFSIZE, U8, SCALE, OFFSET, GAIN, MEASURE, RECORD, PREFIX, STDOUT, VERBOSE, SAMPLE_RATE, FILTER, FILTER_CENTER, CONTROL, MOON };
+    enum { IP = 256, PORT, SKIP, BUFSIZE, U8, SCALE, OFFSET, GAIN, MEASURE, RECORD, PREFIX, STDOUT, VERBOSE, SAMPLE_RATE, FILTER, FILTER_CENTER, CONTROL, MOON, DIGINICAM };
     const struct option opts[] = {
+        {"diginicam",1,NULL,DIGINICAM},
         {"moon-track",1,NULL,MOON},
         {"sample-rate", 1, NULL, SAMPLE_RATE}, {"filter-center",1,NULL,FILTER_CENTER}, {"filter-bandwidth", 1, NULL, FILTER}, {"control-stdin", 0, NULL, CONTROL},
         {"ip", 1, NULL, IP}, {"port", 1, NULL, PORT}, {"skip", 1, NULL, SKIP},
@@ -105,6 +109,7 @@ int main(int argc, char **argv) {
     int c;
     while ((c = getopt_long(argc, argv, "h", opts, NULL)) != -1) {
         switch (c) {
+        case DIGINICAM: diginicam=optarg; break;
         case SAMPLE_RATE: sample_rate = number(optarg, 1, 100000000, 1); break;
         case MOON: if (!moon_tracker_parse(&moon,optarg)) return 2; break;
         case FILTER_CENTER: filter_center = number(optarg,-50000000,50000000,1); break;
@@ -205,6 +210,7 @@ int main(int argc, char **argv) {
         g_free(packet); g_free(output); close(sock); return 1;
     }
     float *moon_iq=moon.tx ? g_new(float,bufsize) : NULL;
+    diginicam_tap_start(&tap,diginicam,sample_rate,u8);
     capture.rate = sample_rate;
     while (!stopping) {
         if (control_stdin) {
@@ -254,6 +260,7 @@ int main(int argc, char **argv) {
                 output[i + 1] = signed_value >> 8;
             }
         }
+        diginicam_tap_feed(&tap,output,out_n);
         iq_monitor_feed(output, out_n/(u8 ? 2 : 4), u8, sample_rate);
         if (moon.tx) {
             size_t count=n/4;
@@ -287,6 +294,7 @@ int main(int argc, char **argv) {
                     (unsigned long long)packets, (unsigned long long)dropped,
                     (unsigned long long)input_bytes, (unsigned long long)output_bytes);
     }
+    diginicam_tap_stop(&tap,FALSE);
     g_free(moon_iq);
     iq_record_stop(&capture);
     if (record && fclose(record)) { perror("close recording"); result = 1; }

@@ -463,6 +463,14 @@ static gboolean pzn_dual(const App *a) {
     return a->standard==STANDARD_DIGINICAM && a->pzn_count==2;
 }
 
+static gboolean pzn_parallel(const App *a) {
+    return a->config && a->standard>=0 && a->standard<4 && !hardware_ts_source(a) &&
+           g_key_file_get_boolean(a->config,"diginicam","start_with_dvb",NULL);
+}
+
+static int pzn_first_shift(App *a) {
+    return g_key_file_get_integer(a->config,"diginicam","tune_shift_hz",NULL);
+}
 /* The optional common IQ filter is centered on RX 1. */
 static double pzn_filter_width(App *a) {
     return pzn_bandwidth(a)+(pzn_dual(a) ? 2*fabs(a->pzn_shift2-receiver_offset(a)) : 0);
@@ -792,7 +800,7 @@ static void build_iq_stages(App *a) {
         g_free(path); g_free(resolved); g_free(input_format);
     } else if (!a->source) {
     s = new_stage(a, "linrad");
-    options(a, s, "linrad", "args", "--ip --port --skip --u8 --help -h --sample-rate --filter-bandwidth --control-stdin --moon-track");
+    options(a, s, "linrad", "args", "--ip --port --skip --u8 --help -h --sample-rate --filter-bandwidth --control-stdin --moon-track --diginicam");
     add(s, "--ip"); add(s, ip);
     add_number(s, "--port", integer_setting(a, "linrad", "port", 1, 65535));
     add_number(s, "--skip", integer_setting(a, "linrad", "header_bytes", 0, 65534));
@@ -850,6 +858,13 @@ static void build_iq_stages(App *a) {
             char *value = setting(a, section, a->source == SOURCE_AFEDRI ? net_keys[i] : keys[i]);
             add(s, a->source == SOURCE_AFEDRI ? net_flags[i] : flags[i]); add(s, value); g_free(value);
         }
+    }
+    if (pzn_parallel(a)) {
+        GString *settings=g_string_new(pzn_labels[a->pzn_selection]);
+        g_string_append_printf(settings,",%d",pzn_first_shift(a));
+        if (a->pzn_count==2) g_string_append_printf(settings,",%d",a->pzn_shift2);
+        add(s,"--diginicam");
+        g_ptr_array_add(s->args,g_string_free(settings,FALSE));
     }
     int shift=moon_enabled(a) ? 0 : (int)receiver_offset(a);
     if (shift) add_number(s,"--filter-center",shift);
@@ -993,6 +1008,20 @@ static void build_iq_stages(App *a) {
 }
 
 static const char *pipeline_problem(App *a) {
+    if (pzn_parallel(a)) {
+        const char *section=sources[a->source];
+        double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
+        double hz=g_key_file_get_double(a->config,section,"frequency",NULL);
+        if (!(rate>=NICAM_MIN_RATE && rate<=NICAM_MAX_RATE))
+            return "Simultaneous digiNICAM needs an IQ sample rate between 600 kS/s and 64 MS/s.";
+        int offsets[]={pzn_first_shift(a),a->pzn_shift2};
+        for (int i=0;i<(a->pzn_count==2 ? 2 : 1);i++) {
+            if (!rx_bandwidth_fits(section,rate,offsets[i],pzn_bandwidth(a)) ||
+                (hardware_source(a) && !rx_tuning_valid(section,hz,offsets[i])))
+                return i ? "Simultaneous digiNICAM RX 2 is outside the usable IQ band or tuner range." :
+                           "Simultaneous digiNICAM RX 1 is outside the usable IQ band or tuner range.";
+        }
+    }
     if (a->standard==STANDARD_DIGINICAM) {
         if (hardware_ts_source(a)) return "digiNICAM requires an IQ source.";
         const char *section=sources[a->source];
@@ -1983,7 +2012,13 @@ static void start_pipeline(App *a) {
             env=g_environ_setenv(env,"LINRAD_MT_TUNE_PIPE","1",TRUE);
         env = g_environ_unsetenv(env, "LINRAD_USB_TAP");
         env = g_environ_unsetenv(env,"LINRAD_RTP_OUT");
-        if (i==1 && (direct_audio(a) || a->standard==4) &&
+        gboolean parallel_source=i==0 && pzn_parallel(a);
+        if (parallel_source) {
+            char *self=g_file_read_link("/proc/self/exe",NULL);
+            if (self) env=g_environ_setenv(env,"LINRAD_DIGINICAM_PROGRAM",self,TRUE);
+            g_free(self);
+        }
+        if (((i==1 && (direct_audio(a) || a->standard==4)) || parallel_source) &&
             g_key_file_get_boolean(a->config,"renderer","rtp_enabled",NULL)) {
             char *host=setting(a,"renderer","rtp_host");
             char *endpoint=g_strdup_printf("%s:%d",host,integer_setting(a,"renderer","rtp_port",1,65535));
@@ -2122,7 +2157,9 @@ static void tuning_refresh(App *a) {
     gtk_widget_set_sensitive(a->step_box, (a->standard!=4 || dab_free_tuning(a)) && hardware_source(a));
     double rx_offset=receiver_offset(a);
     a->iq_view.receiver_offset=rx_offset;
-    a->iq_view.second_receiver=pzn_dual(a);
+    a->iq_view.parallel_first=pzn_parallel(a);
+    a->iq_view.parallel_offset=a->iq_view.parallel_first ? pzn_first_shift(a) : 0;
+    a->iq_view.second_receiver=pzn_dual(a) || (a->iq_view.parallel_first && a->pzn_count==2);
     a->iq_view.second_offset=a->pzn_shift2;
     g_signal_handlers_block_by_func(a->receiver_offset_box, tuning_changed, a);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),isfinite(rx_offset) ? rx_offset/1000.0 : 0);
@@ -2285,7 +2322,8 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
         status(a,"MT Express requires 144–2450 MHz in whole kHz"); return FALSE;
     }
     if (!mt && (!rx_tuning_valid(section,next,receiver_offset(a)) ||
-                (pzn_dual(a) && !rx_tuning_valid(section,next,a->pzn_shift2)))) {
+                (pzn_parallel(a) && !rx_tuning_valid(section,next,pzn_first_shift(a))) ||
+                ((pzn_dual(a) || (pzn_parallel(a) && a->pzn_count==2)) && !rx_tuning_valid(section,next,a->pzn_shift2)))) {
         status(a, "SDR/IF tuning limit reached (converter LO does not extend the hardware range)"); return FALSE;
     }
     if (a->running) {
@@ -6070,6 +6108,12 @@ static void pzn_changed(GtkComboBox *box,gpointer data) {
     refresh_preview(a);
 }
 
+static void pzn_parallel_toggled(GtkToggleButton *button,gpointer data) {
+    App *a=data;
+    g_key_file_set_boolean(a->config,"diginicam","start_with_dvb",gtk_toggle_button_get_active(button));
+    refresh_preview(a);
+}
+
 static void pzn_receivers_changed(GtkSpinButton *spin_box,gpointer data) {
     App *a=data;
     if (a->running || a->stopping) return;
@@ -6194,6 +6238,12 @@ static void create_mode_renderer(App *a) {
     gtk_widget_show_all(a->pzn_shift2_row);
     gtk_widget_set_no_show_all(a->pzn_shift2_row,TRUE);
     gtk_widget_set_visible(a->pzn_shift2_row,a->pzn_count==2);
+    GtkWidget *parallel=gtk_check_button_new_with_label("Start simultaan met DVB");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(parallel),
+        g_key_file_get_boolean(a->config,"diginicam","start_with_dvb",NULL));
+    gtk_widget_set_tooltip_text(parallel,"Start the configured digiNICAM receivers alongside DVB-S/S2/T/T2 on the same IQ input.");
+    gtk_grid_attach(GTK_GRID(a->pzn_controls),parallel,0,3,2,1);
+    g_signal_connect(parallel,"toggled",G_CALLBACK(pzn_parallel_toggled),a);
     g_signal_connect(a->pzn_count_box,"value-changed",G_CALLBACK(pzn_receivers_changed),a);
     g_signal_connect(a->pzn_shift2_box,"value-changed",G_CALLBACK(pzn_receivers_changed),a);
     g_object_bind_property(a->controls,"sensitive",a->pzn_controls,"sensitive",G_BINDING_SYNC_CREATE);
@@ -7042,6 +7092,7 @@ static void preset_apply(App *a,int index) {
     if (!g_key_file_has_group(saved,"moon"))
         g_key_file_remove_group(a->config,"moon",NULL);
     if (!g_key_file_has_group(saved,"diginicam")) {
+        g_key_file_remove_key(a->config,"diginicam","start_with_dvb",NULL);
         g_key_file_remove_key(a->config,"diginicam","rx_count",NULL);
         g_key_file_remove_key(a->config,"diginicam","tune_shift_2_hz",NULL);
     }

@@ -22,6 +22,7 @@
 #include "tune_control.h"
 #include "iq_bandfilter.h"
 #include "iq_monitor.h"
+#include "diginicam_tap.h"
 #include "iq_record.h"
 #include "sdr_rx_status.h"
 #include <fcntl.h>
@@ -131,6 +132,8 @@ int main(int argc, char **argv) {
     double bandwidth = 0, receiver_offset = 0, filter_center = 0, channel_bandwidth = 0;
     const char *ip = "192.168.0.118", *bind_ip = "0.0.0.0";
     double port = 50005;
+    const char *diginicam=NULL;
+    DigiNicamTap tap={0};
     int control_stdin = 0, dab_lo=0, hackrf_amp=-1;
     unsigned pluto_buffer_samples=65536;
     double dab_if=0;
@@ -183,6 +186,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(key, "--format")) format = v;
         else if (!strcmp(key, "--receiver-offset")) receiver_offset = number(v);
         else if (!strcmp(key, "--channel-bandwidth")) channel_bandwidth = number(v);
+        else if (!strcmp(key,"--diginicam")) diginicam=v;
         else if (!strcmp(key, "--filter-center")) filter_center = number(v);
         else if (!strcmp(key, "--filter-bandwidth")) bandwidth = number(v);
         else if (!strcmp(key, "--sample-rate")) rate = number(v);
@@ -462,6 +466,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[SDR] Independent IQ writer: %.0f ms buffer, %.1f MiB\n",
             slots * (double)block_samples / rate * 1000, slots * (double)block_samples * (u8 ? 2 : 4) / 1048576);
     fprintf(stderr,"[SDR] IQ writer: interruptible backpressure wait\n");
+    diginicam_tap_start(&tap,diginicam,rate,u8);
     spectrum_async = iq_monitor_start_async();
     fprintf(stderr, "[SDR] Spectrum processing: %s\n", spectrum_async>0 ? "asynchronous snapshots" :
             spectrum_async<0 ? "synchronous (worker unavailable)" : "synchronous or disabled");
@@ -666,6 +671,7 @@ int main(int argc, char **argv) {
             else iq_cs16_to_u8(iq, packed, got);
         }
         unsigned char *out = u8 ? packed : (unsigned char *)iq;
+        diginicam_tap_feed(&tap,out,got*(u8 ? 2 : 4));
         double monitor_start = monotonic_seconds();
         iq_monitor_feed(out, got, u8, rate);
         rx_timing.status.monitor_max_ms=fmax(rx_timing.status.monitor_max_ms,
@@ -708,6 +714,7 @@ int main(int argc, char **argv) {
     }
     result = 0;
 done:
+    diginicam_tap_stop(&tap,FALSE);
     iq_monitor_stop_async();
     free(shifted);
     pluto_source_close(pluto_rx);

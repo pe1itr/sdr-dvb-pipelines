@@ -3448,6 +3448,22 @@ static gboolean exercise_diginicam(gpointer data) {
     decoder_tick(a);
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[2])),==,"—");
     a->running=FALSE;
+    GtkWidget *parallel=gtk_grid_get_child_at(GTK_GRID(a->pzn_controls),0,3);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(parallel),TRUE);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_count_box),2);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->pzn_shift2_box),75);
+    select_standard(a->standard_box,0);
+    g_assert_null(pipeline_problem(a));
+    char *command=describe(a);
+    g_assert_nonnull(strstr(command,"'--diginicam' 'Auto,-50000,75000'"));
+    g_assert_true(a->iq_view.parallel_first);
+    g_free(command);
+    select_standard(a->standard_box,STANDARD_DIGINICAM);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(parallel),FALSE);
+    select_standard(a->standard_box,0);
+    command=describe(a);
+    g_assert_null(strstr(command,"--diginicam"));
+    g_free(command);
     gtk_main_quit();
     return G_SOURCE_REMOVE;
 }

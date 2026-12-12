@@ -65,7 +65,8 @@ def main():
         "ldpc_tool": ["third_party/ldpc/ldpc_tool.cc", "third_party/ldpc/tables_handler.cc"],
     }
     for program in ("iq_file_to_stdout", "linrad_udp_to_stdout", "sdr_to_stdout"):
-        programs[program] += moon_sources
+        programs[program] += moon_sources + ["src/diginicam_tap.c"]
+    programs["iq_file_to_stdout"].append("src/iq_output.c")
     dab_sources = [f"components/dab/src/{name}.cpp" for name in
                    "libdxdabsdr dab_detector decoder_backend candidate_fic fic_identity_accumulator channel_filter mot_slideshow dynamic_label dx_msc dx_pad dab_plus_radio".split()]
     dab_sources.append("src/rtp_audio.c")

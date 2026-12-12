@@ -4,6 +4,7 @@
 #include <glib/gstdio.h>
 #include "iq_bandfilter.h"
 #include "iq_monitor.h"
+#include "diginicam_tap.h"
 #include "iq_shift.h"
 #include "tune_control.h"
 #include <fcntl.h>
@@ -78,6 +79,8 @@ int main(int argc, char **argv) {
 #endif
     char *path=NULL, *format=NULL;
     gint64 start_at=0;
+    char *diginicam=NULL;
+    DigiNicamTap tap={0};
     int header=0; Replay r={0};
     double offset=0, filter_center=0;
     char *moon_spec=NULL; MoonTracker moon={0};
@@ -87,6 +90,7 @@ int main(int argc, char **argv) {
         {"sample-rate",0,0,G_OPTION_ARG_INT,&r.rate,"Samples per second","HZ"},
         {"input-format",0,0,G_OPTION_ARG_STRING,&format,"s16, u8 or cf32 (little-endian IQ)","FORMAT"},
         {"header-bytes",0,0,G_OPTION_ARG_INT,&header,"Bytes to skip at the start","N"},
+        {"diginicam",0,0,G_OPTION_ARG_STRING,&diginicam,"Parallel digiNICAM submode and offsets","MODE,HZ[,HZ]"},
         {"moon-track",0,0,G_OPTION_ARG_STRING,&moon_spec,"EME RX grid,DX grid,TX Hz,IQ center Hz,width Hz","SPEC"},
         {"receiver-offset",0,0,G_OPTION_ARG_DOUBLE,&offset,"Channel offset from recording center","HZ"},
         {"filter-center",0,0,G_OPTION_ARG_DOUBLE,&filter_center,"IQ filter center offset","HZ"},
@@ -143,6 +147,7 @@ int main(int argc, char **argv) {
         if (!wait_until(&r,start_at,TRUE)) { result=1; }
         else if (!stopping) fprintf(stderr,"[iq-file] Scheduled playback started\n");
     }
+    if (!result && !stopping) diginicam_tap_start(&tap,diginicam,r.rate,u8);
     gint64 start=g_get_monotonic_time(), epoch=start;
     fprintf(stderr,"[iq-file] %s: %s, %d samples/s, %.3f s, realtime\n",path,format,r.rate,(double)samples/r.rate);
     while (!result && !stopping && sent<samples) {
@@ -161,6 +166,7 @@ int main(int argc, char **argv) {
             out=converted;
         }
         if (!controls(&r)) { result=1; break; }
+        diginicam_tap_feed(&tap,out,count*(u8 ? 2 : 4));
         iq_monitor_feed(out,count,u8,r.rate);
         double utc=capture_us/1e6+(double)sent/r.rate;
         if (moon.tx && (!moon_tracker_update(&moon,&r.shift,r.rate,utc) ||
@@ -190,6 +196,8 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr,"[iq-file] %s: %" G_GUINT64_FORMAT " samples, %.3f s elapsed\n",
         stopping ? "stopped" : result ? "error" : "end of file",sent,(g_get_monotonic_time()-start)/1e6);
+    diginicam_tap_stop(&tap,!stopping && !result);
+    g_free(diginicam);
     iq_bandfilter_destroy(r.filter); fclose(file);
     g_free(path); g_free(format); g_option_context_free(options); return result;
 invalid:
