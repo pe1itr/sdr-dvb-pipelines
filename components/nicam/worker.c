@@ -1,6 +1,7 @@
 #include "worker.h"
 #include "../diginicam/pzn.h"
 #include "../../src/rtp_audio.h"
+#include "../../src/iq_shift.h"
 #include "../../src/decoder_monitor.h"
 #include "../uecp/output.h"
 #include "../fmatv/analog/nicam_core/core.h"
@@ -22,6 +23,7 @@ typedef struct {
     RtpAudio *rtp;
     SRC_STATE *converter;
     double ratio;
+    IQShift shift;
     gboolean u8, failed, muted;
     const char *mute_path;
     gint64 next_check;
@@ -35,25 +37,31 @@ typedef struct {
     char sent[65];
 } Receiver;
 
-static long read_float(void *opaque, float **samples)
+static long read_float_block(Receiver *r, size_t count)
 {
-    Receiver *r=opaque;
     size_t width=r->u8 ? 2 : 4;
-    size_t bytes=fread(r->raw.bytes,1,BLOCK*width,stdin);
+    size_t bytes=fread(r->raw.bytes,1,count*width,stdin);
     if (ferror(stdin) || bytes%width) r->failed=TRUE;
     size_t frames=bytes/width;
     if (r->u8) {
         for (size_t i=0;i<2*frames;i++)
             r->input[i]=(r->raw.bytes[i]-127.5f)/127.5f;
     } else src_short_to_float_array(r->raw.shorts,r->input,2*frames);
-    *samples=r->input;
+    if (r->shift.offset) iq_shift_process(&r->shift,r->input,frames);
     return frames;
+}
+
+static long read_float(void *opaque, float **samples)
+{
+    Receiver *r=opaque;
+    *samples=r->input;
+    return read_float_block(r,BLOCK);
 }
 
 static int read_iq(void *opaque, void *dest, size_t bytes)
 {
     Receiver *r=opaque;
-    if (r->ratio==1.0) {
+    if (r->ratio==1.0 && !r->shift.offset) {
         size_t requested=r->u8 ? bytes/2 : bytes;
         size_t got=fread(dest,1,requested,stdin);
         size_t width=r->u8 ? 2 : 4;
@@ -68,12 +76,12 @@ static int read_iq(void *opaque, void *dest, size_t bytes)
     size_t used=0;
     while (used<bytes && !r->failed) {
         long want=MIN((bytes-used)/4,BLOCK);
-        long frames=src_callback_read(r->converter,r->ratio,want,r->output);
+        long frames=r->converter ? src_callback_read(r->converter,r->ratio,want,r->output) : read_float_block(r,want);
         if (!frames) {
-            if (src_error(r->converter)) r->failed=TRUE;
+            if (r->converter && src_error(r->converter)) r->failed=TRUE;
             break;
         }
-        src_float_to_short_array(r->output,(int16_t *)dest+used/2,2*frames);
+        src_float_to_short_array(r->converter ? r->output : r->input,(int16_t *)dest+used/2,2*frames);
         used+=4*frames;
     }
     return used;
@@ -202,7 +210,7 @@ int nicam_worker(int argc, char **argv)
 {
     gboolean digi=!strcmp(argv[0],"--decoder-worker=diginicam");
     int mode=0;
-    if (argc!=(digi ? 4 : 3)) return 2;
+    if (digi ? (argc!=4 && argc!=5) : argc!=3) return 2;
     if (digi) {
         while (mode<PZN_MODES && strcmp(argv[3],pzn_labels[mode])) mode++;
         if (mode==PZN_MODES) return 2;
@@ -220,6 +228,11 @@ int nicam_worker(int argc, char **argv)
     int core_rate=digi && rate%500==0 && rate<=2400000 ? rate : CORE_RATE;
     Receiver r={.ratio=(double)core_rate/rate,.u8=!strcmp(argv[2],"u8"),
                 .mute_path=g_getenv("LINRAD_NICAM_MUTE")};
+    if (digi && argc==5) {
+        gint64 offset;
+        if (!g_ascii_string_to_signed(argv[4],10,-50000000,50000000,&offset,NULL) ||
+            iq_shift_init(&r.shift,rate,offset)) return 2;
+    }
     SDL_SetMainReady();
     SDL_AudioSpec spec={.freq=32000,.format=AUDIO_S16SYS,.channels=2,.samples=512};
     if (SDL_InitSubSystem(SDL_INIT_AUDIO)==0)

@@ -3406,6 +3406,9 @@ static gboolean exercise_diginicam(gpointer data) {
     g_assert_true(gtk_widget_get_mapped(submode));
     g_assert_false(gtk_widget_get_visible(a->video_frame));
     g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"diginicam");
+    g_assert_true(gtk_widget_get_visible(a->shift_row));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),-50);
+    g_assert_cmpfloat(receiver_offset(a),==,-50000);
     GtkComboBox *box=GTK_COMBO_BOX(submode);
     g_assert_cmpint(gtk_tree_model_iter_n_children(gtk_combo_box_get_model(box),NULL),==,PZN_MODES);
     for (int i=0;i<PZN_MODES;i++) {
@@ -3414,6 +3417,8 @@ static gboolean exercise_diginicam(gpointer data) {
         char *command=describe(a);
         g_assert_nonnull(strstr(command,"--decoder-worker=diginicam"));
         g_assert_nonnull(strstr(command,pzn_labels[i]));
+        g_assert_nonnull(strstr(command,"'--filter-center' '-50000'"));
+        g_assert_cmpstr(g_ptr_array_index(a->stages[1].args,5),==,"-50000");
         g_free(command);
     }
     gtk_combo_box_set_active(box,0);

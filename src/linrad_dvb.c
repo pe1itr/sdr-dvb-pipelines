@@ -376,7 +376,7 @@ static void select_rtlsdr_serial(App *a, const char *serial) {
 /* Converter LO changes RF labels; receiver offset selects a channel inside
  * the raw SDR band. Keep these independent, including raw recording metadata. */
 static const char *shift_section(App *a) {
-    static const char *sections[]={"dvbs","dvbs2","dvbt"};
+    static const char *sections[]={"dvbs","dvbs2","dvbt",[STANDARD_DIGINICAM]="diginicam"};
     return (unsigned)a->standard<G_N_ELEMENTS(sections) && !hardware_ts_source(a) ? sections[a->standard] : NULL;
 }
 static double receiver_offset(App *a) {
@@ -653,11 +653,11 @@ static const char *receiver_offset_problem(App *a) {
     if (!rx_bandwidth_fits(section,rate,offset,width) ||
         (a->standard==2 && offset && 2*fabs(offset)+width>rate*.95)) {
         g_snprintf(a->receiver_offset_error,sizeof(a->receiver_offset_error),
-            "Receiver offset + DVB bandwidth does not fit %s. Required: %.9g Hz; usable: %.9g Hz; "
+            "Receiver offset + channel bandwidth does not fit %s. Required: %.9g Hz; usable: %.9g Hz; "
             "sample rate: %.9g samples/s; receiver offset: %+.9g Hz. "
             "%s Reduce symbol rate/bandwidth or offset, or increase sample rate.",
             source_labels[a->source],width+2*fabs(offset),rx_usable_bandwidth(section,rate),rate,offset,
-            a->standard >= 2 ? "DVB-T/T2 uses the selected channel bandwidth." : "DVB-S/S2 bandwidth = symbol rate x 1.35 (35% roll-off).");
+            a->standard==STANDARD_DIGINICAM ? "Bandwidth follows the digiNICAM submode." : a->standard >= 2 ? "DVB-T/T2 uses the selected channel bandwidth." : "DVB-S/S2 bandwidth = symbol rate x 1.35 (35% roll-off).");
         return a->receiver_offset_error;
     }
     width=g_key_file_get_double(a->config,sources[a->source],"filter_bandwidth",NULL);
@@ -866,6 +866,7 @@ static void build_iq_stages(App *a) {
         if (a->standard==STANDARD_DIGINICAM) {
             add(s,"--decoder-worker=diginicam"); add_number(s,NULL,sample_rate); add(s,format);
             add(s,pzn_labels[a->pzn_selection]);
+            if (shift) add_number(s,NULL,shift);
         } else if (a->standard==STANDARD_NICAM) {
             add(s,"--decoder-worker=nicam"); add_number(s,NULL,sample_rate); add(s,format);
         } else if (broadcast_radio(a)) {
@@ -6984,7 +6985,7 @@ static void preset_apply(App *a,int index) {
     /* Presets written before moon tracking selected the uncorrected channel. */
     if (!g_key_file_has_group(saved,"moon"))
         g_key_file_remove_group(a->config,"moon",NULL);
-    const char *shift_groups[]={"dvbs","dvbs2","dvbt"};
+    const char *shift_groups[]={"dvbs","dvbs2","dvbt","diginicam"};
     for (unsigned i=0;i<G_N_ELEMENTS(shift_groups);++i)
         g_key_file_remove_key(a->config,shift_groups[i],"tune_shift_hz",NULL);
     /* Keep global settings current; replace the receiver's saved groups. */

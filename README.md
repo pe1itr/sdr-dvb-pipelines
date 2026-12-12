@@ -343,14 +343,14 @@ reception for later replay; **P** captures the screen and **Log** records the
 identified station. Compare fresh error-counter increments, not just lifetime
 totals or the size of a constellation.
 
-For DVB-S, DVB-S2 and DVB-T, the frequency display and arrow keys tune the IQ
+For DVB-S, DVB-S2, DVB-T and digiNICAM, the frequency display and arrow keys tune the IQ
 center. Set **Mode → Tune shift (kHz)** while stopped to place the demodulator
 elsewhere in that spectrum. For example, an IQ center of 1285.000 MHz and a
 shift of +500 kHz put the demodulator at 1285.500 MHz. The vertical marker in
 the spectrum and waterfall shows the shift, and both BW filter edges follow it.
 The GUI rejects a shift that would put the channel or enabled BW filter outside
 the usable IQ band. Press **W** to save `tune_shift_hz` in the active mode's
-`[dvbs]`, `[dvbs2]` or `[dvbt]` INI section. DVB-T2 tunes at the IQ center.
+`[dvbs]`, `[dvbs2]`, `[dvbt]` or `[diginicam]` INI section. DVB-T2 tunes at the IQ center.
 
 ## Buttons and everyday controls
 
@@ -361,7 +361,7 @@ only where applicable; hover over a control for its tooltip.
 | Button or control | Function |
 | --- | --- |
 | **Input** | Select the SDR, Linrad UDP or an IQ file; configure sample rate, device arguments, gain-related options, tuning step and converter LO. Stop reception to change hardware settings. |
-| **Mode → Tune shift (kHz)** | DVB-S, DVB-S2 and DVB-T each remember a signed shift from the IQ center. The demodulator and IQ bandwidth filter follow the marker in the spectrum and waterfall. Change the shift while stopped. |
+| **Mode → Tune shift (kHz)** | DVB-S, DVB-S2, DVB-T and digiNICAM each remember a signed shift from the IQ center. The demodulator and IQ bandwidth filter follow the marker in the spectrum and waterfall. Change the shift while stopped. |
 | **Receive frequency (MHz)** | Click the displayed frequency to enter a receive frequency in MHz while reception continues; press Enter or Tune. Accepts a decimal point or comma and sets the IQ center including converter LO. Direct SDR input only. DAB switches to Free frequency for values outside the channel list. |
 | **Mode** | Select DVB-S/S2/T/T2, DAB, AM-ATV or FM-ATV. Set symbol rate/channel bandwidth, modulation, FEC and guard interval where applicable; choose DVB-S2 acquisition/CPU/GPU LDPC, DVB-T bonding, DVB-T2 PLP/GPU LDPC, or DAB channel/profile. |
 | **Output → Program Map Table (PMT)** | View the streams in each program. |

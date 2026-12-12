@@ -547,7 +547,7 @@ class PipelineTests(unittest.TestCase):
             p = subprocess.run([UI, '--config', str(path), '--print-pipeline', '--standard','DVB-S','--sr','125000'],
                                capture_output=True, text=True, timeout=3)
             self.assertEqual(p.returncode, 2)
-            self.assertIn('Receiver offset + DVB bandwidth', p.stderr)
+            self.assertIn('Receiver offset + channel bandwidth', p.stderr)
             cfg['fcdpp'].update(filter_enabled='true', filter_bandwidth='150000')
             self.write_config(cfg, path)
             p = subprocess.run([UI, '--config', str(path), '--print-pipeline'], capture_output=True, text=True, timeout=3)
