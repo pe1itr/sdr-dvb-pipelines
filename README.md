@@ -11,7 +11,7 @@ Both modes accept live IQ or a recording and display 4:3 video internally and on
 
 ### AVM reception
 
-Select **Mode → Video Modes → AVM** and choose **VU80, VU160, VU250, SH10, SH20 or SH40**. The number gives the occupied bandwidth in kHz. Supply tuned IQ from an SDR or a recording. Reference IQ rates are 1 MS/s for VU and 48, 96 and 192 kS/s for SH10, SH20 and SH40 respectively.
+Select **Mode → Video Modes → AVM** and choose **VU80, VU160, VU250, SH10, SH20 or SH40**. The number gives the occupied bandwidth in kHz. Set **Mode → Tune shift (kHz)** before starting reception to select a channel above (+) or below (−) the IQ center. For example, with SH10 at 48 kS/s, set the SDR center 12 kHz below the signal and enter **+12 kHz**. This places the SDR DC peak outside the 10 kHz channel. Reference IQ rates are 1 MS/s for VU and 48, 96 and 192 kS/s for SH10, SH20 and SH40 respectively.
 
 Service Info shows signal sync and fragment CRC activity, the received station ID (tentative or CRC-confirmed), text message, audio profile, video format, fragment and byte totals, and the last fragment’s frequency offset, BER, EVM and deep-fade percentage. The receiver plays WVT8 wavelet pictures and Opus or Codec2 3200 speech in the embedded player. Select an external player in Output if desired. The playback worker converts the pictures to MPEG-2 video, passes Opus through and converts Codec2 speech to Opus in a local MPEG transport stream. Audio-only and video-only transmissions also work.
 

@@ -392,7 +392,7 @@ static void select_rtlsdr_serial(App *a, const char *serial) {
 /* Converter LO changes RF labels; receiver offset selects a channel inside
  * the raw SDR band. Keep these independent, including raw recording metadata. */
 static const char *shift_section(App *a) {
-    static const char *sections[]={"dvbs","dvbs2","dvbt",[STANDARD_DIGINICAM]="diginicam"};
+    static const char *sections[]={"dvbs","dvbs2","dvbt",[STANDARD_DIGINICAM]="diginicam",[STANDARD_AVM]="avm"};
     return (unsigned)a->standard<G_N_ELEMENTS(sections) && !hardware_ts_source(a) ? sections[a->standard] : NULL;
 }
 static double receiver_offset(App *a) {
@@ -901,6 +901,7 @@ static void build_iq_stages(App *a) {
         add_number(s,NULL,sample_rate);
         add(s,format);
         add(s,avm_profiles[a->avm_profile]);
+        if (shift) add_number(s,"--offset-hz",shift);
         if (!avm_monitor_only(a)) add(s,"--playback-ts");
         g_free(format); g_free(ip);
         return;
@@ -7307,7 +7308,7 @@ static void preset_apply(App *a,int index) {
         g_key_file_remove_key(a->config,"diginicam","rx_count",NULL);
         g_key_file_remove_key(a->config,"diginicam","tune_shift_2_hz",NULL);
     }
-    const char *shift_groups[]={"dvbs","dvbs2","dvbt","diginicam"};
+    const char *shift_groups[]={"dvbs","dvbs2","dvbt","diginicam","avm"};
     for (unsigned i=0;i<G_N_ELEMENTS(shift_groups);++i)
         g_key_file_remove_key(a->config,shift_groups[i],"tune_shift_hz",NULL);
     /* Keep global settings current; replace the receiver's saved groups. */

@@ -1,7 +1,9 @@
 #include "avm_sh.h"
 #include "playback.h"
+#include "../../src/iq_shift.h"
 #include <exception>
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <chrono>
@@ -110,20 +112,56 @@ static void write_fragment(void *user, const unsigned char *data, size_t count) 
     }
 }
 
+// Mix before the modem resamples. Keep the oscillator phase across reads.
+static int push_shifted(avm_vu_session *rx, IQShift &shift, avm_vu_iq_format format,
+                        const unsigned char *raw, size_t count) {
+    size_t stride = format == AVM_VU_U8 ? 1 : format == AVM_VU_S16LE ? 2 : sizeof(float);
+    if (count % (2 * stride)) return -1;
+    float iq[4096];
+    while (count) {
+        size_t values = std::min(count / stride, sizeof(iq) / sizeof(*iq));
+        if (format == AVM_VU_CF32) std::memcpy(iq, raw, values * stride);
+        else if (format == AVM_VU_U8) {
+            for (size_t i = 0; i < values; ++i) iq[i] = (raw[i] - 127.5f) / 128.f;
+        } else {
+            for (size_t i = 0; i < values; ++i) {
+                int value = raw[2*i] | (raw[2*i+1] << 8);
+                iq[i] = (value >= 32768 ? value - 65536 : value) / 32768.f;
+            }
+        }
+        iq_shift_process(&shift, iq, values / 2);
+        if (avm_vu_push(rx, iq, values * sizeof(float))) return -1;
+        raw += values * stride;
+        count -= values * stride;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    bool play=argc==5 && std::strcmp(argv[4],"--playback-ts")==0;
+    bool play=argc>4 && std::strcmp(argv[argc-1],"--playback-ts")==0;
     if (play) --argc;
+    int offset = 0;
+    if (argc == 6 && std::strcmp(argv[4], "--offset-hz") == 0) {
+        const char *end = argv[5] + std::strlen(argv[5]);
+        auto result = std::from_chars(argv[5], end, offset);
+        if (result.ec == std::errc{} && result.ptr == end) argc -= 2;
+    }
     unsigned rate = 0, width = 0;
     bool sh = argc == 4 && std::strncmp(argv[3], "SH", 2) == 0;
     if (argc != 4 || !parse_unsigned(argv[1], rate) || (!sh && std::strncmp(argv[3], "VU", 2) != 0) || !parse_unsigned(argv[3] + 2, width) ||
         (std::strcmp(argv[2], "u8") && std::strcmp(argv[2], "s16") && std::strcmp(argv[2], "cf32"))) {
-        std::fprintf(stderr, "Usage: avm_worker RATE_HZ u8|s16|cf32 VU80|VU160|VU250|SH10|SH20|SH40 [--playback-ts]\n");
+        std::fprintf(stderr, "Usage: avm_worker RATE_HZ u8|s16|cf32 VU80|VU160|VU250|SH10|SH20|SH40 [--offset-hz HZ] [--playback-ts]\n");
         return 2;
     }
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    IQShift shift{};
+    if (offset && (!iq_shift_fits(rate, offset, width * 1000.0) || iq_shift_init(&shift, rate, offset))) {
+        std::fprintf(stderr, "AVM channel and offset exceed the usable IQ bandwidth\n");
+        return 2;
+    }
     AvmPlayback playback;
     Output output;
     if (play) output.playback=&playback;
@@ -147,7 +185,8 @@ int main(int argc, char **argv) {
     bool ok = true;
     while (!output.failed) {
         size_t count = std::fread(raw, 1, sizeof(raw), stdin);
-        if (std::ferror(stdin) || avm_vu_rx_push_iq(rx, format, raw, count)) {
+        if (std::ferror(stdin) || (offset ? push_shifted(rx, shift, format, raw, count) :
+                                           avm_vu_rx_push_iq(rx, format, raw, count))) {
             std::fprintf(stderr, "Unreadable or incomplete IQ sample\n");
             ok = false;
             break;

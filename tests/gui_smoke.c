@@ -3546,6 +3546,13 @@ static gboolean exercise_avm(gpointer data) {
         g_assert_cmpint(a->stage_count,==,2);
         g_assert_cmpstr(a->stages[1].args->pdata[3],==,avm_profiles[i]);
     }
+    g_assert_true(gtk_widget_get_mapped(a->receiver_offset_box));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),-12);
+    g_assert_cmpfloat(receiver_offset(a),==,-12000);
+    char *command=describe(a);
+    g_assert_nonnull(strstr(command,"'--filter-center' '-12000'"));
+    g_assert_nonnull(strstr(command,"'--offset-hz' '-12000'"));
+    g_free(command);
     const char *report="[avm] station=PE1ITR (CRC OK)\n[avm] message=test\n"
         "Fragment seq=33: OK  CFO=-2.5Hz  BER=0.0010  EVM=1.2%  DeepFade=0.00%  Time=0.04s\n";
     record_log(a,report,strlen(report));
