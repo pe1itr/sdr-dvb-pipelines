@@ -1,6 +1,6 @@
 # Linrad DVB
 
-Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital television (DVB-S/S2, narrowband DVB-T and 8 MHz DVB-T2), and DAB/DAB+ radio. The GTK interface puts the spectrum, waterfall and received picture side by side for tuning and weak-signal DX.
+Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital television (DVB-S/S2, narrowband DVB-T and 8 MHz DVB-T2), and audio from digital radio, broadcast FM and stereo links. The GTK interface puts the spectrum, waterfall and received picture side by side for tuning and weak-signal DX.
 
 | Analog TV mode | What to tune | Picture and sound |
 | --- | --- | --- |
@@ -8,16 +8,6 @@ Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital t
 | [FM-ATV reception](#fm-atv-reception) | Wideband FM television carrier | PAL video with three FM detectors, FM sound-carrier indicators and frame-lock monitoring of the 6.552 MHz NICAM sound subcarrier. The integrated FM-ATV mode provides video playback only. |
 
 Both modes accept live IQ or a recording and display 4:3 video internally and on HDMI. Above 10 MS/s, **Frame stacking** averages the last six fields for weak-signal viewing.
-
-**PE1PZN** developed the PzN digital audio modes and deserves full credit for them. I fully support his work and added digiNICAM reception to Linrad DVB so I could tune in to stations using these modes myself. [PE1PZN’s guide to the PzN modes](https://pe1pzn.nl/nicam7020/)
-
-**Audio Modes → digiNICAM** receives a PzN stereo link. Choose **Auto**, or select QPSK at 80, 112, 192 or 256 kbit/s per channel, or DX (4GFSK) at 80, 112 or 192. Tune an IQ input to the carrier. For a detected QPSK signal the constellation shows measured, carrier-corrected symbols before the symbol decision. For DX (4GFSK) the same plot shows trellis soft bits, MSB horizontally and LSB vertically. Positive values favor 1 and negative values favor 0. Service info shows the selected and detected submode, frame sync, audio CRC, the station ID once all eight character positions have been received, the frame counter and the two received header data bytes in hexadecimal. Playback uses the local audio device and supports the same mute and RTP/Opus output as NICAM-728. The native decoder uses 32 kHz stereo internally.
-
-With reception stopped, set **Mode → Aantal RX** to **2** to receive two digiNICAM carriers from one IQ input. **Tune shift (kHz)** and **Tune shift 2 (kHz)** are both relative to the SDR center. Both receivers use the selected submode. In **Auto**, each detects its own submode. Both stereo signals play through the same local and RTP/Opus audio mix. Service Info and the constellation show RX 1. RX 2 has its own spectrum marker and decoder log. In standalone digiNICAM mode, an enabled IQ filter must pass both carriers.
-
-Enable **Start simultaan met DVB** in the digiNICAM Mode settings to start the configured audio receivers whenever DVB-S, DVB-S2, DVB-T or DVB-T2 starts on an IQ source. Their offsets stay relative to the raw IQ center. The audio branch receives the samples before DVB filtering and Doppler correction. The DVB decoder and player keep their own settings. Inputs that provide only a transport stream run DVB alone. Press **W** to save the preference.
-
-**Audio → NICAM-728** receives a direct stereo audio link between transmitter and receiver. Tune to the frequency of the transmitted NICAM signal. If the receiver input carries a 6.552 MHz NICAM subcarrier from an already demodulated television signal, tune the audio receiver to **6.552 MHz**.
 
 Linrad DVB is developed by **Rob Hardenberg / PE1ITR**. His work includes
 the application and user interface, direct SDR control, the DVB-T receiver,
@@ -85,6 +75,7 @@ development are maintained together here.
 
 - [Purpose](#purpose)
 - [Features](#features)
+  - [Audio Modes](#audio-modes)
 - [AM-ATV reception](#am-atv-reception)
 - [FM-ATV reception](#fm-atv-reception)
 - [Weak-signal and DX reception](#weak-signal-and-dx-reception)
@@ -135,9 +126,7 @@ BATC Knucker (ARM Linux) -> DVB-T transport stream -> television, recording or n
 - Receive IQ from Linrad over UDP, a supported SDR, or a recorded IQ file.
 - Live spectrum, waterfall, constellation and decoder status, with an adjustable
   IQ bandpass filter, receiver/converter offsets and PNG screenshots.
-- DAB Band III or free-frequency tuning, clickable DAB+ stations, dynamic text,
-  MOT slideshow, ensemble/country information and confirmed TII logging.
-- Normal, weak-signal/DX and aircraft-scatter DAB profiles; optional B210 fixed-IF mixer support.
+- [Audio Modes](#audio-modes) for DAB/DAB+, WBFM-CCIR, WBFM-OIRT, NICAM-728 and digiNICAM reception.
 - Built-in DVB decoders, with parallel CPU LDPC for DVB-S2 and DVB-T2,
   optional experimental GPU LDPC for DVB-T2, and Linux GPU LDPC for PI6EHV DVB-S2.
 - Experimental DVB-T bonding: detect two related 40 kHz channels in one IQ input
@@ -151,6 +140,34 @@ BATC Knucker (ARM Linux) -> DVB-T transport stream -> television, recording or n
   decoder settings and DAB TII, with selected/all ADIF export as reception (SWL) records.
 - My Station callsign/locator settings and a Maidenhead distance/bearing calculator.
 - Headless operation and command-line pipeline inspection for automated receiver setups.
+
+### Audio Modes
+
+#### DAB/DAB+
+
+Tune to a Band III channel or enter a frequency, then choose a DAB+ station from the ensemble. The receiver shows dynamic text, MOT slideshow images and ensemble and country information, and can log confirmed transmitter IDs (TII). DAB+ audio playback requires FAAD2. Legacy DAB services using MP2 are listed without audio playback. Normal, weak-signal/DX and aircraft-scatter profiles are available, along with an optional fixed-IF mixer for the B210. [DAB reception](#dab-reception)
+
+#### WBFM-CCIR
+
+Select WBFM-CCIR for broadcast FM stereo with a 19 kHz pilot tone. When the station transmits RDS, Service Info shows the programme identification code (PI), station name (PS) and RadioText.
+
+#### WBFM-OIRT
+
+Select WBFM-OIRT for FM stations using polar stereo with a 31.25 kHz subcarrier. This mode also displays PI, PS and RadioText when the station transmits RDS.
+
+#### NICAM-728
+
+NICAM-728 receives a direct stereo audio link between transmitter and receiver. Tune to the frequency of the transmitted NICAM signal. If the receiver input carries a 6.552 MHz NICAM subcarrier from an already demodulated television signal, tune the audio receiver to **6.552 MHz**.
+
+#### digiNICAM
+
+**PE1PZN** developed the PzN digital audio modes and deserves full credit for them. I fully support his work and added digiNICAM reception to Linrad DVB so I could tune in to stations using these modes myself. [PE1PZN’s guide to the PzN modes](https://pe1pzn.nl/nicam7020/)
+
+**Audio Modes → digiNICAM** receives a PzN stereo link. Choose **Auto**, or select QPSK at 80, 112, 192 or 256 kbit/s per channel, or DX (4GFSK) at 80, 112 or 192. Tune an IQ input to the carrier. For a detected QPSK signal the constellation shows measured, carrier-corrected symbols before the symbol decision. For DX (4GFSK) the same plot shows trellis soft bits, MSB horizontally and LSB vertically. Positive values favor 1 and negative values favor 0. Service info shows the selected and detected submode, frame sync, audio CRC, the station ID once all eight character positions have been received, the frame counter and the two received header data bytes in hexadecimal. Playback uses the local audio device and supports the same mute and RTP/Opus output as NICAM-728. The native decoder uses 32 kHz stereo internally.
+
+With reception stopped, set **Mode → Aantal RX** to **2** to receive two digiNICAM carriers from one IQ input. **Tune shift (kHz)** and **Tune shift 2 (kHz)** are both relative to the SDR center. Both receivers use the selected submode. In **Auto**, each detects its own submode. Both stereo signals play through the same local and RTP/Opus audio mix. Service Info and the constellation show RX 1. RX 2 has its own spectrum marker and decoder log. In standalone digiNICAM mode, an enabled IQ filter must pass both carriers.
+
+Enable **Start simultaan met DVB** in the digiNICAM Mode settings to start the configured audio receivers whenever DVB-S, DVB-S2, DVB-T or DVB-T2 starts on an IQ source. Their offsets stay relative to the raw IQ center. The audio branch receives the samples before DVB filtering and Doppler correction. The DVB decoder and player keep their own settings. Inputs that provide only a transport stream run DVB alone. Press **W** to save the preference.
 
 ## Weak-signal and DX reception
 
