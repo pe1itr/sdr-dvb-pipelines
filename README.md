@@ -681,8 +681,19 @@ calculation uses locator centres and a spherical Earth, so distances are approxi
 Locators of 2, 4, 6 or 8 characters are accepted, including lowercase input.
 
 Open **Log → RX log** in the top menu to view and sort saved receptions, including
-while the receiver is stopped. Double-click a row or choose **Edit selected** to
-correct reception data and complete the optional ATV points/direction fields.
+while the receiver is stopped. Choose **Add Manual** next to **Edit selected** to add
+a reception by hand. The current UTC time, frequency, mode, symbol rate or bandwidth, and configured FEC
+are prefilled and editable. Use
+**His Callsign**, **His Locator**, **His report**, **His serial**, **My report** and **My serial**
+for contest exchanges. In Add Manual, the middle column holds the other station’s
+details, ATV contestcode and direction. The right column holds your station’s
+details. My serial can be left empty. Once you enter a serial, the next manual
+entry on that amateur band takes the highest serial logged in the preceding
+30 hours plus one, preserving leading zeros. The entry’s UTC timestamp sets the
+window, so a new weekend can start at 001. Band limits follow the ADIF Band Enumeration. Double-click a row or choose **Edit selected** to
+correct reception data, ATV points and direction. Enter the four digits received
+during the contest in **ATV contestcode**, or leave it empty. Leading zeros are
+preserved in the log and in the ADIF `SRX_STRING` field.
 Edits replace that record atomically and reject stale edits if it changed on disk.
 Select rows with Ctrl/Shift and use **Export
 selected ADIF**, or **Export all ADIF** to save the entire list as an `.adi` file.

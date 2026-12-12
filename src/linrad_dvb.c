@@ -2697,7 +2697,8 @@ typedef struct {
     App *app;
     GtkWidget *service, *provider, *frequency, *points, *direction, *error;
     GtkWidget *fields[LOG_COLUMNS];
-    char *path, **original;
+    char *path, **original, *suggested_serial;
+    GPtrArray *serial_history;
     const char *mode;
     char symbol_rate[32], bandwidth[32], fec[32];
     int edit_index; /* original file position, independent of table sorting */
@@ -2737,7 +2738,7 @@ static void dab_log_reception(const DabReception *entry,gpointer data) {
     char *stamp=g_date_time_format(when,"%Y-%m-%dT%H:%M:%SZ");
     char hz[G_ASCII_DTOSTR_BUF_SIZE];g_ascii_formatd(hz,sizeof(hz),"%.0f",entry->frequency);
     char *row[LOG_COLUMNS+1]={stamp,hz,(char *)entry->ensemble,"","DAB",(char *)entry->tii,
-        (char *)sources[a->source],"","1536000","auto","","","","","","",NULL};
+        (char *)sources[a->source],"","1536000","auto","","","","","","","",NULL};
     show_reception_editor(a,row,-1);g_free(stamp);g_date_time_unref(when);
 }
 
@@ -2746,7 +2747,30 @@ static void logbook_refresh(App *a);
 static void reception_entry_free(gpointer data) {
     ReceptionEntry *entry=data;
     entry->app->reception_dialog=NULL;
-    g_strfreev(entry->original); g_free(entry->path); g_free(entry);
+    g_clear_pointer(&entry->serial_history,g_ptr_array_unref);
+    g_strfreev(entry->original); g_free(entry->suggested_serial); g_free(entry->path); g_free(entry);
+}
+
+static gboolean prepare_manual_reports(ReceptionEntry *entry, char **row, GError **error) {
+    if (strcmp(row[LOG_SOURCE],"manual")) return TRUE;
+    const int fields[]={LOG_HIS_REPORT,LOG_MY_REPORT};
+    for (unsigned i=0;i<G_N_ELEMENTS(fields);++i) {
+        int field=fields[i];
+        if (entry->edit_index>=0 && !strcmp(row[field],entry->original[field])) continue;
+        char *value=g_strstrip(row[field]);
+        if (g_ascii_toupper(*value)=='B') ++value;
+        if (!*value) {
+            row[field][0]=0;
+        } else if (value[0]>='0' && value[0]<='5' && !value[1]) {
+            char *report=g_strdup_printf("B%c",value[0]);
+            g_free(row[field]); row[field]=report;
+        } else {
+            g_set_error(error,G_FILE_ERROR,G_FILE_ERROR_INVAL,"Enter B0 to B5 for %s or leave it empty.",
+                field==LOG_HIS_REPORT ? "His report" : "My report");
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 static void reception_response(GtkDialog *dialog, gint response, gpointer data) {
@@ -2784,12 +2808,11 @@ static void reception_response(GtkDialog *dialog, gint response, gpointer data) 
         gboolean saved=FALSE;
         if (!valid) g_set_error_literal(&error,G_FILE_ERROR,G_FILE_ERROR_INVAL,
             "Enter an ISO timestamp with timezone, a positive frequency and a digital mode. SR/BW must be positive whole numbers or empty.");
-        else if (entry->edit_index>=0)
-            saved=reception_log_replace(entry->path,entry->edit_index,entry->original,row,&error);
-        else saved=reception_log_append(entry->path,row[LOG_TIME],g_ascii_strtod(row[LOG_FREQUENCY],NULL),
-            row[LOG_SERVICE],row[LOG_PROVIDER],row[LOG_MODE],row[LOG_TII],row[LOG_SOURCE],
-            row[LOG_SYMBOL_RATE],row[LOG_BANDWIDTH],row[LOG_FEC],row[LOG_ATV_POINTS],row[LOG_ATV_DIRECTION],
-            row[LOG_MY_CALLSIGN],row[LOG_MY_LOCATOR],row[LOG_RDS_PI],row[LOG_RDS_PS],&error);
+        else if (prepare_manual_reports(entry,row,&error)) {
+            if (entry->edit_index>=0)
+                saved=reception_log_replace(entry->path,entry->edit_index,entry->original,row,&error);
+            else saved=reception_log_append(entry->path,row,&error);
+        }
         for (int j=0;j<LOG_COLUMNS;++j) g_free(row[j]);
         if (!saved) {
             gtk_label_set_text(GTK_LABEL(entry->error),error->message);
@@ -2803,10 +2826,54 @@ static void reception_response(GtkDialog *dialog, gint response, gpointer data) 
     gtk_widget_destroy(GTK_WIDGET(dialog));
 }
 
+static void update_atv_code_sum(GtkEntry *field, GtkLabel *label) {
+    const char *code=gtk_entry_get_text(field);
+    char text[16]="";
+    if (reception_atv_code_complete(code)) {
+        int sum=0;
+        for (const char *p=code;*p;++p) sum+=*p-'0';
+        g_snprintf(text,sizeof(text),"Som: %d",sum);
+    }
+    gtk_label_set_text(label,text);
+}
+
+static const int reception_field_order[]={
+    LOG_TIME, LOG_FREQUENCY, LOG_SERVICE, LOG_PROVIDER, LOG_MODE, LOG_TII, LOG_SOURCE,
+    LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_ATV_POINTS, LOG_ATV_DIRECTION, LOG_ATV_RX_CODE,
+    LOG_HIS_CALLSIGN, LOG_HIS_LOCATOR, LOG_HIS_REPORT, LOG_HIS_SERIAL, LOG_MY_REPORT, LOG_MY_SERIAL,
+    LOG_RDS_PI, LOG_RDS_PS, LOG_MY_CALLSIGN, LOG_MY_LOCATOR
+};
+G_STATIC_ASSERT(G_N_ELEMENTS(reception_field_order)==LOG_COLUMNS);
+
+static const int manual_field_order[]={
+    LOG_TIME, LOG_FREQUENCY, LOG_SERVICE, LOG_PROVIDER, LOG_MODE, LOG_TII, LOG_SOURCE,
+    LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_RDS_PI, LOG_RDS_PS,
+    LOG_HIS_CALLSIGN, LOG_HIS_LOCATOR, LOG_HIS_REPORT, LOG_HIS_SERIAL, LOG_ATV_RX_CODE, LOG_ATV_DIRECTION,
+    LOG_ATV_POINTS,
+    LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_MY_REPORT, LOG_MY_SERIAL
+};
+G_STATIC_ASSERT(G_N_ELEMENTS(manual_field_order)==LOG_COLUMNS);
+
+static void update_manual_serial(GtkWidget *widget, ReceptionEntry *entry) {
+    (void)widget;
+    int band=reception_band(gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency))*1e6);
+    GDateTime *time=g_date_time_new_from_iso8601(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_TIME])),NULL);
+    GtkEntry *field=GTK_ENTRY(entry->fields[LOG_MY_SERIAL]);
+    const char *current=gtk_entry_get_text(field);
+    gboolean suggest=!*current || !g_strcmp0(current,entry->suggested_serial);
+    g_free(entry->suggested_serial);
+    entry->suggested_serial=entry->serial_history ? reception_next_serial(entry->serial_history,band,time) : NULL;
+    if (time) g_date_time_unref(time);
+    gtk_entry_set_placeholder_text(field,band>=0 ? "001" : NULL);
+    if (suggest) gtk_entry_set_text(field,entry->suggested_serial ? entry->suggested_serial : "");
+}
+
 static void show_reception_editor(App *a, char **row, int edit_index) {
     if (a->reception_dialog) { gtk_window_present(GTK_WINDOW(a->reception_dialog)); return; }
     ReceptionEntry *entry=g_new0(ReceptionEntry,1);
-    entry->app=a; entry->original=g_strdupv(row); entry->edit_index=edit_index;
+    entry->app=a; entry->edit_index=edit_index;
+    entry->original=g_new0(char *,LOG_COLUMNS+1);
+    for (int i=0;i<LOG_COLUMNS;++i) entry->original[i]=g_strdup(row[i] ? row[i] : "");
     if (edit_index<0) {
         const char *keys[]={"my_callsign","my_locator"};
         for (unsigned i=0;i<G_N_ELEMENTS(keys);++i) {
@@ -2816,6 +2883,7 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
         }
     }
     row=entry->original;
+    gboolean manual=!strcmp(row[LOG_SOURCE],"manual");
     entry->mode=entry->original[LOG_MODE]; entry->path=reception_log_path(a);
     g_strlcpy(entry->symbol_rate,row[LOG_SYMBOL_RATE],sizeof(entry->symbol_rate));
     g_strlcpy(entry->bandwidth,row[LOG_BANDWIDTH],sizeof(entry->bandwidth));
@@ -2828,10 +2896,22 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     GtkWidget *grid=gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid),6); gtk_grid_set_column_spacing(GTK_GRID(grid),12);
     gtk_container_set_border_width(GTK_CONTAINER(grid),12);
-    gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),grid);
+    GtkWidget *scroll=gtk_scrolled_window_new(NULL,NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),manual ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
+    gtk_widget_set_vexpand(scroll,TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(dialog),manual ? 1100 : 560,620);
+    gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),scroll);
+    gtk_container_add(GTK_CONTAINER(scroll),grid);
     const char *labels[]={"Time (UTC)","Frequency (MHz)","Service name","Provider name","Mode","TII","Source",
-        "Symbol rate (baud)","Bandwidth (Hz)","FEC","ATV points (optional)","ATV direction (optional)","My Callsign","My Locator","RDS PI","RDS PS"};
-    for (int i=0;i<LOG_COLUMNS;++i) {
+        "Symbol rate (baud)","Bandwidth (Hz)","FEC","ATV points (optional)","ATV direction (optional)","My Callsign","My Locator","RDS PI","RDS PS","ATV contestcode",
+        "His Callsign","His report","His serial","My report","My serial","His Locator"};
+    int column=0, line=0;
+    for (int position=0;position<LOG_COLUMNS;++position,++line) {
+        int i=manual ? manual_field_order[position] : reception_field_order[position];
+        if (manual && (i==LOG_HIS_CALLSIGN || i==LOG_MY_CALLSIGN)) {
+            column+=3;
+            line=0;
+        }
         GtkWidget *field;
         if (i==LOG_FREQUENCY) {
             field=gtk_spin_button_new_with_range(0,1000000,.000001);
@@ -2845,38 +2925,91 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
             gtk_combo_box_set_active(GTK_COMBO_BOX(field),!strcmp(row[i],"ONE-WAY") ? 1 : !strcmp(row[i],"TWO-WAY") ? 2 : 0);
         } else {
             field=gtk_entry_new(); gtk_entry_set_text(GTK_ENTRY(field),row[i]);
+            if (manual && (i==LOG_HIS_REPORT || i==LOG_MY_REPORT)) {
+                if (edit_index<0) gtk_entry_set_text(GTK_ENTRY(field),"B");
+                gtk_widget_set_tooltip_text(field,"ATV report: B0 to B5");
+            }
+            if (manual && column>0) gtk_entry_set_width_chars(GTK_ENTRY(field),10);
+            if (i==LOG_ATV_RX_CODE) {
+                gtk_entry_set_input_purpose(GTK_ENTRY(field),GTK_INPUT_PURPOSE_DIGITS);
+                gtk_entry_set_placeholder_text(GTK_ENTRY(field),"4 digits (optional)");
+                GtkWidget *sum=gtk_label_new(NULL);
+                gtk_label_set_width_chars(GTK_LABEL(sum),7);
+                gtk_label_set_xalign(GTK_LABEL(sum),0);
+                gtk_grid_attach(GTK_GRID(grid),sum,column+2,line,1,1);
+                g_signal_connect_object(field,"changed",G_CALLBACK(update_atv_code_sum),sum,0);
+                update_atv_code_sum(GTK_ENTRY(field),GTK_LABEL(sum));
+            }
             if (i==LOG_SOURCE) gtk_editable_set_editable(GTK_EDITABLE(field),FALSE);
         }
         entry->fields[i]=field;
         GtkWidget *label=gtk_label_new(labels[i]);
         gtk_widget_set_halign(label,GTK_ALIGN_START);
-        gtk_grid_attach(GTK_GRID(grid),label,0,i,1,1);
-        gtk_widget_set_hexpand(field,TRUE); gtk_grid_attach(GTK_GRID(grid),field,1,i,1,1);
+        gtk_grid_attach(GTK_GRID(grid),label,column,line,1,1);
+        gtk_widget_set_hexpand(field,TRUE); gtk_grid_attach(GTK_GRID(grid),field,column+1,line,1,1);
     }
     entry->service=entry->fields[LOG_SERVICE]; entry->provider=entry->fields[LOG_PROVIDER];
     entry->frequency=entry->fields[LOG_FREQUENCY]; entry->points=entry->fields[LOG_ATV_POINTS];
     entry->direction=entry->fields[LOG_ATV_DIRECTION];
+    if (manual && edit_index<0) {
+        entry->serial_history=reception_log_read(entry->path,NULL);
+        update_manual_serial(entry->frequency,entry);
+        g_signal_connect(entry->fields[LOG_TIME],"changed",G_CALLBACK(update_manual_serial),entry);
+        g_signal_connect(entry->frequency,"value-changed",G_CALLBACK(update_manual_serial),entry);
+    }
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->points),"Leave empty for ordinary reception");
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->fields[LOG_TII]),"DAB only, when known");
-    const char *hint=!strcmp(row[LOG_SOURCE],"file") ? "IQ replay: time is the logging time, not the original reception time." :
+    const char *hint=!strcmp(row[LOG_SOURCE],"manual") ? "Adjust the UTC time and tuning settings as needed." :
+        !strcmp(row[LOG_SOURCE],"file") ? "IQ replay: time is the logging time, not the original reception time." :
         g_str_has_prefix(row[LOG_MODE],"WBFM") ? "PI and PS are captured when you click Log. Dots mark missing PS characters." :
         !strcmp(row[LOG_SOURCE],"linrad") ? "Check the frequency against Linrad. Service and provider together identify the station." :
         "Service and provider together identify the station. Complete missing names before saving.";
     GtkWidget *help=gtk_label_new(hint);
     gtk_label_set_line_wrap(GTK_LABEL(help),TRUE); gtk_label_set_max_width_chars(GTK_LABEL(help),70);
-    gtk_grid_attach(GTK_GRID(grid),help,0,LOG_COLUMNS,2,1);
+    gtk_grid_attach(GTK_GRID(grid),help,0,LOG_COLUMNS,manual ? 8 : 2,1);
     entry->error=gtk_label_new("");
     gtk_label_set_line_wrap(GTK_LABEL(entry->error),TRUE); gtk_label_set_max_width_chars(GTK_LABEL(entry->error),70);
-    gtk_grid_attach(GTK_GRID(grid),entry->error,0,LOG_COLUMNS+1,2,1);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),entry->error,FALSE,FALSE,0);
     g_signal_connect(dialog,"response",G_CALLBACK(reception_response),entry);
     gtk_widget_show_all(dialog);
+}
+
+static void new_reception_editor(App *a, gboolean manual, char *service, char *provider, char *pi, char *ps) {
+    char rate[32], frequency[G_ASCII_DTOSTR_BUF_SIZE];
+    double hz=a->standard==4 ? dab_frequency(a) : moon_center(a)+effective_offset(a);
+    g_ascii_formatd(frequency,sizeof(frequency),"%.0f",hz);
+    g_snprintf(rate,sizeof(rate),"%d",a->sr);
+    const char *fec=(a->standard>=3 || hardware_ts_source(a)) ? "auto" : fecs[a->fec];
+    char *rtl_code=NULL;
+    if (manual && a->source==SOURCE_RTL_DVBT) {
+        rtl_code=g_key_file_get_string(a->config,"rtl_dvbt","code-rate",NULL);
+        if (rtl_code) fec=rtl_code;
+    } else if (manual && a->source==SOURCE_MT_EXPRESS) {
+        const char *code=(a->standard ? mt_s2_codes : mt_s1_codes)[mt_code_index(a)];
+        const char *rate_part=strchr(code,' ');
+        if (rate_part) fec=rate_part+1;
+    } else if (!manual && a->decoder_view.status_time &&
+        g_get_monotonic_time()-a->decoder_view.status_time<2*G_USEC_PER_SEC &&
+        (a->decoder_view.status.locks & (DECODER_FEC | DECODER_TS)) && a->decoder_view.status.fec[0])
+        fec=a->decoder_view.status.fec;
+    GDateTime *now=g_date_time_new_now_utc();
+    char *timestamp=g_date_time_format(now,"%Y-%m-%dT%H:%M:%S.%fZ");
+    char *row[LOG_COLUMNS+1]={
+        [LOG_TIME]=timestamp, [LOG_FREQUENCY]=frequency, [LOG_MODE]=(char *)standards[a->standard],
+        [LOG_SOURCE]=manual ? "manual" : (char *)sources[a->source],
+        [LOG_SERVICE]=service, [LOG_PROVIDER]=provider, [LOG_RDS_PI]=pi, [LOG_RDS_PS]=ps,
+        [LOG_FEC]=(char *)fec, [LOG_SYMBOL_RATE]=a->standard<2 ? rate : "",
+        [LOG_BANDWIDTH]=a->standard>=2 ? rate : ""
+    };
+    show_reception_editor(a,row,-1);
+    g_free(timestamp); g_date_time_unref(now); g_free(rtl_code);
 }
 
 static void show_reception_log(GtkWidget *widget, gpointer data) {
     (void)widget; App *a=data;
     if (a->reception_dialog) { gtk_window_present(GTK_WINDOW(a->reception_dialog)); return; }
     if (!a->running || a->stopping) return;
-    char service[128]="", provider[128]="", rate[32], frequency[G_ASCII_DTOSTR_BUF_SIZE];
+    char service[128]="", provider[128]="";
     /* Capture the selected service, tuning and decoder parameters at the click. */
     if (a->scatter_backend) {
         TsInfoSnapshot snapshot={0};
@@ -2908,21 +3041,7 @@ static void show_reception_log(GtkWidget *widget, gpointer data) {
             *out=0;
         }
     }
-    const char *source=sources[a->source];
-    double hz=g_key_file_get_double(a->config,source,"frequency",NULL)+effective_offset(a);
-    if (hardware_source(a)) hz+=g_key_file_get_double(a->config,source,"lo_offset",NULL);
-    if (a->standard==4) hz=dab_frequency(a);
-    g_ascii_formatd(frequency,sizeof(frequency),"%.0f",hz); g_snprintf(rate,sizeof(rate),"%d",a->sr);
-    const char *fec=(a->standard>=3 || hardware_ts_source(a)) ? "auto" : fecs[a->fec];
-    if (a->decoder_view.status_time && g_get_monotonic_time()-a->decoder_view.status_time<2*G_USEC_PER_SEC &&
-        (a->decoder_view.status.locks & (DECODER_FEC | DECODER_TS)) && a->decoder_view.status.fec[0])
-        fec=a->decoder_view.status.fec;
-    GDateTime *now=g_date_time_new_now_utc();
-    char *timestamp=g_date_time_format(now,"%Y-%m-%dT%H:%M:%S.%fZ");
-    char *row[LOG_COLUMNS+1]={timestamp,frequency,service,provider,(char *)standards[a->standard],"",(char *)source,
-        a->standard<2 ? rate : "",a->standard>=2 ? rate : "",(char *)fec,"","","","",pi,ps,NULL};
-    show_reception_editor(a,row,-1);
-    g_free(timestamp); g_date_time_unref(now);
+    new_reception_editor(a,FALSE,service,provider,pi,ps);
 }
 
 static void logbook_refresh(App *a) {
@@ -2996,6 +3115,10 @@ static void logbook_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewC
 
 static void logbook_response(GtkDialog *dialog, gint response, gpointer data) {
     App *a=data;
+    if (response==5) {
+        new_reception_editor(a,TRUE,NULL,NULL,NULL,NULL);
+        return;
+    }
     if (response==4) { logbook_edit(a); return; }
     if (response==3) { logbook_refresh(a); return; }
     if (response!=1 && response!=2) { gtk_widget_hide(GTK_WIDGET(dialog)); return; }
@@ -3034,7 +3157,7 @@ static void show_logbook(GtkWidget *widget, gpointer data) {
     (void)widget; App *a=data;
     if (!a->logbook_dialog) {
         a->logbook_dialog=gtk_dialog_new_with_buttons("RX log",GTK_WINDOW(a->window),
-            GTK_DIALOG_DESTROY_WITH_PARENT,"Edit selected",4,"Refresh",3,"Export selected ADIF",1,
+            GTK_DIALOG_DESTROY_WITH_PARENT,"Add Manual",5,"Edit selected",4,"Refresh",3,"Export selected ADIF",1,
             "Export all ADIF",2,"Close",GTK_RESPONSE_CLOSE,NULL);
         gtk_window_set_default_size(GTK_WINDOW(a->logbook_dialog),900,450);
         GtkWidget *box=gtk_dialog_get_content_area(GTK_DIALOG(a->logbook_dialog));
@@ -3047,8 +3170,10 @@ static void show_logbook(GtkWidget *widget, gpointer data) {
         a->logbook_view=gtk_tree_view_new_with_model(GTK_TREE_MODEL(a->logbook_store));
         g_object_unref(a->logbook_store); /* owned by the view */
         const char *columns[]={"Time (UTC)","Frequency (Hz)","Service name","Provider name","Mode","TII","Source",
-            "SR (baud)","BW (Hz)","FEC","ATV points","ATV direction","My Callsign","My Locator","RDS PI","RDS PS"};
-        for (int i=0;i<LOG_COLUMNS;++i) {
+            "SR (baud)","BW (Hz)","FEC","ATV points","ATV direction","My Callsign","My Locator","RDS PI","RDS PS","ATV contestcode",
+        "His Callsign","His report","His serial","My report","My serial","His Locator"};
+        for (int position=0;position<LOG_COLUMNS;++position) {
+            int i=reception_field_order[position];
             GtkCellRenderer *cell=gtk_cell_renderer_text_new();
             GtkTreeViewColumn *column=gtk_tree_view_column_new_with_attributes(columns[i],cell,"text",i,NULL);
             gtk_tree_view_column_set_resizable(column,TRUE);

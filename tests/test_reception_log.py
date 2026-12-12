@@ -11,7 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ["timestamp_utc", "frequency_hz", "service_name", "provider_name", "mode", "tii", "source",
-          "symbol_rate_baud", "bandwidth_hz", "fec", "atv_points", "atv_direction", "my_callsign", "my_locator", "rds_pi", "rds_ps"]
+          "symbol_rate_baud", "bandwidth_hz", "fec", "atv_points", "atv_direction", "my_callsign", "my_locator", "rds_pi", "rds_ps", "atv_rx_code",
+          "his_callsign", "his_report", "his_serial", "my_report", "my_serial", "his_locator"]
 
 
 def read_adif(path):
@@ -118,6 +119,39 @@ class ReceptionLogTests(unittest.TestCase):
         self.assertIn("SR (baud): 125000; BW (Hz): ; FEC: 1/2", row["COMMENT"])
         self.assertNotIn("APP_LINRADDVB_SYMBOL_RATE_BAUD", row)
 
+    def test_atv_code_requires_four_ascii_digits(self):
+        reception = ["2026-11-06T12:00:00Z", "437000000", "S", "P", "DVB-S"] + [""] * 11
+        for code in ["0000", "0123", "123", "00001", "12X4", "１２３４"]:
+            with self.subTest(code=code):
+                self.write([reception + [code]])
+                valid = code in ("0000", "0123")
+                self.run_export(valid)
+                if valid:
+                    self.assertEqual(read_adif(self.out)[0]["SRX_STRING"], code)
+
+    def test_manual_serial_per_band_and_rolling_30_hours(self):
+        def append(time, hz, serial, ok=True):
+            incoming = Path(self.tmp.name, "incoming.csv")
+            with incoming.open("w", newline="") as f:
+                writer = csv.DictWriter(f, HEADER)
+                writer.writeheader()
+                writer.writerow(dict(timestamp_utc=time, frequency_hz=hz, source="manual",
+                                     mode="DVB-S", his_serial="999", my_serial=serial, his_locator="JO21AA"))
+            before = self.log.read_bytes() if self.log.exists() else None
+            result = subprocess.run([self.probe, "--append-row", self.log, incoming], capture_output=True)
+            self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+            if not ok:
+                self.assertEqual(before, self.log.read_bytes())
+
+        append("2026-01-03T22:00:00Z", 432000000, "001")
+        append("2026-01-04T00:00:00Z", 1296000000, "001")
+        append("2026-01-04T01:00:00Z", 437000000, "001", False)
+        append("2026-01-04T01:00:00Z", 437000000, "003", False)
+        append("2026-01-04T01:00:00Z", 437000000, "002")
+        append("2026-01-05T06:59:59Z", 436000000, "001", False)
+        append("2026-01-05T07:00:00Z", 436000000, "001")
+        append("2026-01-10T12:00:00Z", 437000000, "001")
+
     def test_station_append_and_export(self):
         for call, locator in [("PE1ITR/P", "JO21QK"), ("PA0NEW", "JO22AA12"), ("", "")]:
             subprocess.run([self.probe, "--append", self.log, call, locator], check=True)
@@ -137,7 +171,7 @@ class ReceptionLogTests(unittest.TestCase):
                     "DVB-S", "", "b210", "125000", "", "1/2", "", ""]
         with self.log.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(HEADER[:-4])
+            writer.writerow(HEADER[:12])
             writer.writerow(original)
         before = self.log.read_bytes()
         self.run_export()
@@ -147,15 +181,27 @@ class ReceptionLogTests(unittest.TestCase):
         with self.log.open(newline="", encoding="utf-8") as f:
             header, old, new = list(csv.reader(f))
         self.assertEqual(header, HEADER)
-        self.assertEqual(old, original + [""] * 4)
+        self.assertEqual(old, original + [""] * (len(HEADER) - len(original)))
         self.assertEqual(new[12:14], ["PE1ITR", "JO21QK"])
         self.run_export()
         self.assertEqual(len(read_adif(self.out)), 2)
 
+    def test_upgrade_preserves_existing_contestcode(self):
+        original = ["2026-11-06T12:00:00Z", "437000000", "S", "P", "DVB-S"] + [""] * 11 + ["0042"]
+        with self.log.open("w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(HEADER[:17])
+            writer.writerow(original)
+        subprocess.run([self.probe, "--append", self.log, "", ""], check=True)
+        with self.log.open(newline="") as f:
+            header, old, new = csv.reader(f)
+        self.assertEqual(header, HEADER)
+        self.assertEqual(old, original + [""] * 6)
+
     def test_previous_header_and_wbfm_export(self):
         with self.log.open("w", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(HEADER[:-2])
+            writer.writerow(HEADER[:14])
             writer.writerow(["2026-11-06T12:00:00Z", "88600000", "", "", "WBFM"] +
                             [""] * 7 + ["PE1ITR", "JO21QK"])
         self.run_export()
@@ -211,7 +257,8 @@ class ReceptionLogTests(unittest.TestCase):
             writer = csv.writer(f)
             writer.writerow(HEADER)
             writer.writerow(rows[1][:2] + ['Updated, "TV" é', "Provider\nTwo"] + rows[1][4:] +
-                            ["", "8000000", "2/3", "321", "ONE-WAY", "PE1ITR", "JO21QK", "", ""])
+                            ["", "8000000", "2/3", "321", "ONE-WAY", "PE1ITR", "JO21QK", "", "", "0042",
+                             "PA0ABC/P", "B4", "007", "B5", "001", "JO21AA"])
         failed = subprocess.run([self.probe, "--stale-edit", self.log, "1", replacement], capture_output=True)
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(self.log.read_bytes(), original)
@@ -223,7 +270,13 @@ class ReceptionLogTests(unittest.TestCase):
         self.assertEqual(edited[1]["service_name"], 'Updated, "TV" é')
         self.assertEqual(edited[1]["provider_name"], "Provider\nTwo")
         self.assertEqual(edited[1]["atv_points"], "321")
+        self.assertEqual(edited[1]["atv_rx_code"], "0042")
         self.run_export()
+        contest = read_adif(self.out)[1]
+        self.assertEqual(contest["GRIDSQUARE"], "JO21AA")
+        self.assertEqual([contest[k] for k in ("CALL", "RST_RCVD", "SRX", "RST_SENT", "STX")],
+                         ["PA0ABC/P", "B4", "007", "B5", "001"])
+        self.assertEqual(contest["SRX_STRING"], "0042")
         self.assertEqual(read_adif(self.out)[1]["APP_VERON_ATV_POINTS"], "321")
         self.assertEqual(read_adif(self.out)[1]["STATION_CALLSIGN"], "PE1ITR")
 

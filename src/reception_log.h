@@ -10,12 +10,25 @@
 #include "maidenhead.h"
 
 enum { LOG_TIME, LOG_FREQUENCY, LOG_SERVICE, LOG_PROVIDER, LOG_MODE, LOG_TII, LOG_SOURCE,
-       LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_ATV_POINTS, LOG_ATV_DIRECTION, LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_RDS_PI, LOG_RDS_PS, LOG_COLUMNS };
+       LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_ATV_POINTS, LOG_ATV_DIRECTION, LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_RDS_PI, LOG_RDS_PS, LOG_ATV_RX_CODE,
+       LOG_HIS_CALLSIGN, LOG_HIS_REPORT, LOG_HIS_SERIAL, LOG_MY_REPORT, LOG_MY_SERIAL, LOG_HIS_LOCATOR, LOG_COLUMNS };
 static const char reception_log_legacy_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction\r\n";
 static const char reception_log_station_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator\r\n";
-static const char reception_log_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator,rds_pi,rds_ps\r\n";
+static const char reception_log_rds_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator,rds_pi,rds_ps\r\n";
+static const char reception_log_code_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator,rds_pi,rds_ps,atv_rx_code\r\n";
+static const char reception_log_exchange_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator,rds_pi,rds_ps,atv_rx_code,his_callsign,his_report,his_serial,my_report,my_serial\r\n";
+static const char reception_log_header[]="timestamp_utc,frequency_hz,service_name,provider_name,mode,tii,source,symbol_rate_baud,bandwidth_hz,fec,atv_points,atv_direction,my_callsign,my_locator,rds_pi,rds_ps,atv_rx_code,his_callsign,his_report,his_serial,my_report,my_serial,his_locator\r\n";
 
-static gboolean reception_atv_valid(const char *points, const char *direction, GError **error) {
+static gboolean reception_atv_code_complete(const char *code) {
+    return strlen(code)==4 && strspn(code,"0123456789")==4;
+}
+
+static gboolean reception_atv_valid(const char *points, const char *direction, const char *code, GError **error) {
+    if (*code && !reception_atv_code_complete(code)) {
+        g_set_error_literal(error,G_FILE_ERROR,G_FILE_ERROR_INVAL,
+            "Enter exactly four digits for the received ATV code, or leave it empty.");
+        return FALSE;
+    }
     gboolean valid=!*direction || !strcmp(direction,"ONE-WAY") || !strcmp(direction,"TWO-WAY");
     if (*points) {
         gboolean decimal=FALSE;
@@ -57,10 +70,19 @@ static GPtrArray *reception_log_load(const char *path, char **etag, GError **err
         g_propagate_error(error,read_error); g_ptr_array_unref(rows); return NULL;
     }
     if (!size) { g_free(contents); return rows; }
-    gboolean legacy=g_str_has_prefix(contents,reception_log_legacy_header);
-    gboolean station=g_str_has_prefix(contents,reception_log_station_header);
-    const char *header=legacy ? reception_log_legacy_header : station ? reception_log_station_header : reception_log_header;
-    unsigned columns=legacy ? LOG_MY_CALLSIGN : station ? LOG_RDS_PI : LOG_COLUMNS;
+    const char *header=reception_log_header;
+    unsigned columns=LOG_COLUMNS;
+    if (g_str_has_prefix(contents,reception_log_legacy_header)) {
+        header=reception_log_legacy_header; columns=LOG_MY_CALLSIGN;
+    } else if (g_str_has_prefix(contents,reception_log_station_header)) {
+        header=reception_log_station_header; columns=LOG_RDS_PI;
+    } else if (g_str_has_prefix(contents,reception_log_rds_header)) {
+        header=reception_log_rds_header; columns=LOG_ATV_RX_CODE;
+    } else if (g_str_has_prefix(contents,reception_log_code_header)) {
+        header=reception_log_code_header; columns=LOG_HIS_CALLSIGN;
+    } else if (g_str_has_prefix(contents,reception_log_exchange_header)) {
+        header=reception_log_exchange_header; columns=LOG_HIS_LOCATOR;
+    }
     if (strlen(contents)!=size || !g_utf8_validate(contents,size,NULL) ||
         !g_str_has_prefix(contents,header)) goto invalid;
     const char *p=contents+strlen(header);
@@ -132,21 +154,113 @@ static gboolean reception_station_valid(const char *callsign, const char *locato
     return valid;
 }
 
-static gboolean reception_log_append(const char *path, const char *timestamp,
-        double frequency, const char *service, const char *provider,
-        const char *mode, const char *tii, const char *source,
-        const char *symbol_rate, const char *bandwidth, const char *fec,
-        const char *points, const char *direction, const char *callsign, const char *locator,
-        const char *pi, const char *ps, GError **error) {
-    if (!reception_atv_valid(points,direction,error) || !reception_station_valid(callsign,locator,error)) return FALSE;
+static gboolean reception_row_valid(char **row, GError **error) {
+    if (*row[LOG_HIS_LOCATOR] && !maidenhead_center(row[LOG_HIS_LOCATOR],NULL,NULL)) {
+        g_set_error_literal(error,G_FILE_ERROR,G_FILE_ERROR_INVAL,"Enter a valid Maidenhead locator for His Locator, or leave it empty.");
+        return FALSE;
+    }
+    const char *serials[]={row[LOG_HIS_SERIAL],row[LOG_MY_SERIAL]};
+    for (unsigned i=0;i<G_N_ELEMENTS(serials);++i) {
+        if (serials[i][strspn(serials[i],"0123456789")]) {
+            g_set_error_literal(error,G_FILE_ERROR,G_FILE_ERROR_INVAL,"Serial numbers must contain digits or be empty.");
+            return FALSE;
+        }
+    }
+    return reception_atv_valid(row[LOG_ATV_POINTS],row[LOG_ATV_DIRECTION],row[LOG_ATV_RX_CODE],error) &&
+        reception_station_valid(row[LOG_MY_CALLSIGN],row[LOG_MY_LOCATOR],error);
+}
+
+/* Inclusive frequency limits from the ADIF Band Enumeration, in MHz. */
+static int reception_band(double hz) {
+    static const double bands[][2]={
+        {.1357,.1378},{.472,.479},{.501,.504},{1.8,2},{3.5,4},{5.06,5.45},
+        {7,7.3},{10.1,10.15},{14,14.35},{18.068,18.168},{21,21.45},{24.89,24.99},
+        {28,29.7},{40,45},{50,54},{54.000001,69.9},{70,71},{144,148},{222,225},
+        {420,450},{902,928},{1240,1300},{2300,2450},{3300,3500},{5650,5925},
+        {10000,10500},{24000,24250},{47000,47200},{75500,81000},{119980,123000},
+        {134000,149000},{241000,250000},{300000,7500000}
+    };
+    double mhz=hz/1e6;
+    for (unsigned i=0;i<G_N_ELEMENTS(bands);++i)
+        if (mhz>=bands[i][0] && mhz<=bands[i][1]) return i;
+    return -1;
+}
+
+static int serial_compare(const char *a, const char *b) {
+    a+=strspn(a,"0"); b+=strspn(b,"0");
+    if (strlen(a)!=strlen(b)) return strlen(a)>strlen(b) ? 1 : -1;
+    return strcmp(a,b);
+}
+
+static gboolean reception_in_serial_window(const char *timestamp, GDateTime *reference, gboolean either_side) {
+    GDateTime *logged=g_date_time_new_from_iso8601(timestamp,NULL);
+    if (!logged || !reference) {
+        if (logged) g_date_time_unref(logged);
+        return FALSE;
+    }
+    GTimeSpan age=g_date_time_difference(reference,logged);
+    g_date_time_unref(logged);
+    const GTimeSpan window=30*G_TIME_SPAN_HOUR;
+    return age<window && (either_side ? age>-window : age>=0);
+}
+
+/* Increment as decimal text to preserve padding and avoid integer overflow. */
+static char *reception_next_serial(GPtrArray *rows, int band, GDateTime *reference) {
+    const char *highest=NULL;
+    if (band<0 || !reference) return NULL;
+    for (unsigned i=0;i<rows->len;++i) {
+        char **row=g_ptr_array_index(rows,i);
+        const char *serial=row[LOG_MY_SERIAL];
+        if (!*serial || serial[strspn(serial,"0123456789")] ||
+            reception_band(g_ascii_strtod(row[LOG_FREQUENCY],NULL))!=band ||
+            !reception_in_serial_window(row[LOG_TIME],reference,FALSE)) continue;
+        if (!highest || serial_compare(serial,highest)>0) highest=serial;
+    }
+    if (!highest) return NULL;
+    char *next=g_strdup(highest);
+    for (size_t i=strlen(next);i>0;--i) {
+        if (next[i-1]<'9') { ++next[i-1]; return next; }
+        next[i-1]='0';
+    }
+    char *grown=g_strconcat("1",next,NULL);
+    g_free(next); return grown;
+}
+
+static gboolean reception_serial_available(GPtrArray *rows, char **row, int skip, GError **error) {
+    if (strcmp(row[LOG_SOURCE],"manual") || !*row[LOG_MY_SERIAL]) return TRUE;
+    int band=reception_band(g_ascii_strtod(row[LOG_FREQUENCY],NULL));
+    if (band<0) return TRUE;
+    GDateTime *reference=g_date_time_new_from_iso8601(row[LOG_TIME],NULL);
+    char *next=skip<0 ? reception_next_serial(rows,band,reference) : NULL;
+    gboolean ok=TRUE;
+    if (next && serial_compare(row[LOG_MY_SERIAL],next)!=0) {
+        g_set_error(error,G_FILE_ERROR,G_FILE_ERROR_INVAL,"The next My serial on this band is %s.",next);
+        ok=FALSE;
+    }
+    for (unsigned i=0;ok && i<rows->len;++i) {
+        char **other=g_ptr_array_index(rows,i);
+        if ((int)i!=skip && *other[LOG_MY_SERIAL] &&
+            !serial_compare(other[LOG_MY_SERIAL],row[LOG_MY_SERIAL]) &&
+            reception_band(g_ascii_strtod(other[LOG_FREQUENCY],NULL))==band &&
+            reception_in_serial_window(other[LOG_TIME],reference,TRUE)) {
+            g_set_error_literal(error,G_FILE_ERROR,G_FILE_ERROR_INVAL,"My serial is already used on this band within 30 hours.");
+            ok=FALSE;
+        }
+    }
+    g_free(next);
+    if (reference) g_date_time_unref(reference);
+    return ok;
+}
+
+static gboolean reception_log_append(const char *path, char **row, GError **error) {
+    if (!reception_row_valid(row,error)) return FALSE;
     char *etag=NULL;
     GPtrArray *rows=reception_log_load(path,&etag,error);
     if (!rows) { g_free(etag); return FALSE; }
-    char hz[G_ASCII_DTOSTR_BUF_SIZE];
-    g_ascii_formatd(hz,sizeof(hz),"%.0f",frequency);
-    const char *row[]={timestamp,hz,service,provider,mode,tii,source,symbol_rate,bandwidth,fec,
-        points,direction,callsign,locator,pi,ps,NULL};
-    g_ptr_array_add(rows,g_strdupv((char **)row));
+    if (!reception_serial_available(rows,row,-1,error)) {
+        g_free(etag); g_ptr_array_unref(rows); return FALSE;
+    }
+    g_ptr_array_add(rows,g_strdupv(row));
     gboolean ok=reception_log_write(path,rows,etag,error);
     g_ptr_array_unref(rows); g_free(etag);
     return ok;
@@ -154,8 +268,7 @@ static gboolean reception_log_append(const char *path, const char *timestamp,
 
 static gboolean reception_log_replace(const char *path, unsigned index, char **original,
         char **replacement, GError **error) {
-    if (!reception_atv_valid(replacement[LOG_ATV_POINTS],replacement[LOG_ATV_DIRECTION],error) ||
-        !reception_station_valid(replacement[LOG_MY_CALLSIGN],replacement[LOG_MY_LOCATOR],error)) return FALSE;
+    if (!reception_row_valid(replacement,error)) return FALSE;
     char *etag=NULL;
     GPtrArray *rows=reception_log_load(path,&etag,error);
     if (!rows) { g_free(etag); return FALSE; }
@@ -168,6 +281,12 @@ static gboolean reception_log_replace(const char *path, unsigned index, char **o
         g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_WRONG_ETAG,
             "This reception has changed on disk. Cancel, refresh the logbook and reopen the entry.");
         g_ptr_array_unref(rows); g_free(etag); return FALSE;
+    }
+    if ((strcmp(original[LOG_MY_SERIAL],replacement[LOG_MY_SERIAL]) ||
+         strcmp(original[LOG_TIME],replacement[LOG_TIME]) ||
+         strcmp(original[LOG_FREQUENCY],replacement[LOG_FREQUENCY])) &&
+        !reception_serial_available(rows,replacement,index,error)) {
+        g_free(etag); g_ptr_array_unref(rows); return FALSE;
     }
     g_strfreev(g_ptr_array_index(rows,index));
     g_ptr_array_index(rows,index)=g_strdupv(replacement);
@@ -200,8 +319,7 @@ static char *reception_log_adif(GPtrArray *rows, GError **error) {
     GString *out=g_string_new("Linrad DVB reception log\r\n<ADIF_VER:5>3.1.8<PROGRAMID:9>LINRADDVB\r\n<EOH>\r\n");
     for (unsigned i=0;i<rows->len;++i) {
         char **row=g_ptr_array_index(rows,i), *end=NULL;
-        if (!reception_atv_valid(row[LOG_ATV_POINTS],row[LOG_ATV_DIRECTION],error) ||
-            !reception_station_valid(row[LOG_MY_CALLSIGN],row[LOG_MY_LOCATOR],error)) {
+        if (!reception_row_valid(row,error)) {
             g_string_free(out,TRUE); return NULL;
         }
         GDateTime *time=g_date_time_new_from_iso8601(row[LOG_TIME],NULL);
@@ -221,6 +339,12 @@ static char *reception_log_adif(GPtrArray *rows, GError **error) {
         reception_adif_field(out,"FREQ",mhz);
         reception_adif_field(out,"FREQ_RX",mhz);
         reception_adif_field(out,"SWL","Y");
+        reception_adif_field(out,"GRIDSQUARE",row[LOG_HIS_LOCATOR]);
+        reception_adif_field(out,"CALL",row[LOG_HIS_CALLSIGN]);
+        reception_adif_field(out,"RST_RCVD",row[LOG_HIS_REPORT]);
+        reception_adif_field(out,"SRX",row[LOG_HIS_SERIAL]);
+        reception_adif_field(out,"RST_SENT",row[LOG_MY_REPORT]);
+        reception_adif_field(out,"STX",row[LOG_MY_SERIAL]);
         reception_adif_field(out,"STATION_CALLSIGN",row[LOG_MY_CALLSIGN]);
         reception_adif_field(out,"MY_GRIDSQUARE",row[LOG_MY_LOCATOR]);
         /* The exact digital standard is retained separately. Never invent
@@ -234,6 +358,7 @@ static char *reception_log_adif(GPtrArray *rows, GError **error) {
         reception_adif_app(out,"RDS_PS",row[LOG_RDS_PS]);
         reception_adif_field(out,"APP_VERON_ATV_POINTS",row[LOG_ATV_POINTS]);
         reception_adif_field(out,"APP_VERON_ATV_DIRECTION",row[LOG_ATV_DIRECTION]);
+        reception_adif_field(out,"SRX_STRING",row[LOG_ATV_RX_CODE]);
         char *comment=g_strdup_printf("Service: %s; Provider: %s; Mode: %s; TII: %s; Source: %s; SR (baud): %s; BW (Hz): %s; FEC: %s",
             row[LOG_SERVICE],row[LOG_PROVIDER],row[LOG_MODE],row[LOG_TII],row[LOG_SOURCE],
             row[LOG_SYMBOL_RATE],row[LOG_BANDWIDTH],row[LOG_FEC]);

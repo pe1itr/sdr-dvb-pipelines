@@ -1685,6 +1685,22 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
     gtk_entry_set_text(GTK_ENTRY(entry->service),"Test, \"TV\" é");
     gtk_entry_set_text(GTK_ENTRY(entry->provider),"Provider, one");
+    GtkEntry *code=GTK_ENTRY(entry->fields[LOG_ATV_RX_CODE]);
+    GtkGrid *grid=GTK_GRID(gtk_widget_get_parent(GTK_WIDGET(code)));
+    GtkLabel *sum=GTK_LABEL(gtk_grid_get_child_at(grid,2,LOG_ATV_DIRECTION+1));
+    g_assert_cmpstr(gtk_label_get_text(sum),==,"");
+    gtk_entry_set_text(code,"0000");
+    g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 0");
+    gtk_entry_set_text(code,"9999");
+    g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 36");
+    gtk_entry_set_text(code,"999");
+    g_assert_cmpstr(gtk_label_get_text(sum),==,"");
+    gtk_entry_set_text(code,"12X4");
+    g_assert_cmpstr(gtk_label_get_text(sum),==,"");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
+    g_assert_nonnull(test.reception_dialog);
+    gtk_entry_set_text(code,"0042");
+    g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 6");
     gtk_entry_set_text(GTK_ENTRY(entry->points),"1234");
     gtk_combo_box_set_active(GTK_COMBO_BOX(entry->direction),1);
     /* Later settings must not change the captured station, frequency or mode. */
@@ -1695,8 +1711,8 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
     g_assert_null(test.reception_dialog);
     GError *error=NULL;
-    g_assert_true(reception_log_append(path,"2026-11-06T12:34:56.000000Z",227360000,
-        "DAB service","Provider\nTwo","DAB+","12:03; 21:07","rtlsdr","","1536000","","","","","","","",&error));
+    g_assert_true(reception_log_append(path,(char *[]){"2026-11-06T12:34:56.000000Z","227360000",
+        "DAB service","Provider\nTwo","DAB+","12:03; 21:07","rtlsdr","","1536000","","","","","","","","","","","","","","",NULL},&error));
     g_assert_no_error(error);
 
     show_logbook(NULL,&test);
@@ -1712,6 +1728,10 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_nonnull(test.reception_dialog);
     entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
     g_assert_cmpint(entry->edit_index,==,0);
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_ATV_RX_CODE])),==,"0042");
+    grid=GTK_GRID(gtk_widget_get_parent(entry->fields[LOG_ATV_RX_CODE]));
+    sum=GTK_LABEL(gtk_grid_get_child_at(grid,2,LOG_ATV_DIRECTION+1));
+    g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 6");
     gtk_entry_set_text(GTK_ENTRY(entry->points),"4321");
     gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_FEC]),"2/3");
     gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
@@ -1732,6 +1752,91 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_false(reception_log_export(path,path,all,&error));
     g_assert_error(error,G_FILE_ERROR,G_FILE_ERROR_INVAL); g_clear_error(&error);
     g_ptr_array_unref(selected); g_ptr_array_unref(all);
+    /* Manual entry from an empty log works with the receiver stopped. */
+    test.running=FALSE;
+    g_key_file_set_string(test.config,"logging","file","manual.csv");
+    logbook_refresh(&test);
+    GtkWidget *manual=gtk_dialog_get_widget_for_response(GTK_DIALOG(test.logbook_dialog),5);
+    g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(manual)),==,"Add Manual");
+    test.standard=3; test.sr=8000000;
+    gtk_button_clicked(GTK_BUTTON(manual));
+    entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_SYMBOL_RATE])),==,"");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_BANDWIDTH])),==,"8000000");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_FEC])),==,"auto");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_CANCEL);
+    test.standard=1; test.fec=2; test.sr=333000;
+    g_key_file_set_double(test.config,"b210","frequency",28000000);
+    g_key_file_set_double(test.config,"dvbs2","tune_shift_hz",125000);
+    gtk_button_clicked(GTK_BUTTON(manual));
+    entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
+    g_assert_cmpfloat_with_epsilon(gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency)),436.125,.000001);
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_MODE])),==,"DVB-S2");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_SYMBOL_RATE])),==,"333000");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_FEC])),==,"3/4");
+    grid=GTK_GRID(gtk_widget_get_parent(entry->frequency));
+    g_assert_true(gtk_grid_get_child_at(grid,4,4)==entry->fields[LOG_ATV_RX_CODE]);
+    g_assert_true(gtk_grid_get_child_at(grid,7,0)==entry->fields[LOG_MY_CALLSIGN]);
+    g_assert_true(gtk_grid_get_child_at(grid,7,1)==entry->fields[LOG_MY_LOCATOR]);
+    g_assert_true(gtk_grid_get_child_at(grid,4,1)==entry->fields[LOG_HIS_LOCATOR]);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_HIS_LOCATOR]),"JO21AA");
+    const char *initial=gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_TIME]));
+    GDateTime *prefilled=g_date_time_new_from_iso8601(initial,NULL);
+    g_assert_nonnull(prefilled);
+    g_assert_cmpint(g_date_time_get_utc_offset(prefilled),==,0);
+    g_assert_cmpint(llabs(g_get_real_time()/G_USEC_PER_SEC-g_date_time_to_unix(prefilled)),<=,5);
+    g_date_time_unref(prefilled);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-03T04:05:06Z");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(entry->frequency),437.0);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_MODE]),"DVB-S");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_HIS_REPORT])),==,"B");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_MY_REPORT])),==,"B");
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_MY_REPORT]),"B6");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(entry->error)),"My report"));
+    const char *exchange[]={"PA0ABC/P","B0","007","B5","001"};
+    for (unsigned i=0;i<G_N_ELEMENTS(exchange);++i)
+        gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_HIS_CALLSIGN+i]),exchange[i]);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_HIS_REPORT]),"0");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
+    g_assert_null(test.reception_dialog);
+    all=logbook_rows(&test,FALSE);
+    g_assert_cmpuint(all->len,==,1);
+    char **manual_row=g_ptr_array_index(all,0);
+    g_assert_cmpstr(manual_row[LOG_TIME],==,"2026-01-03T04:05:06.000000Z");
+    g_assert_cmpstr(manual_row[LOG_SOURCE],==,"manual");
+    for (unsigned i=0;i<G_N_ELEMENTS(exchange);++i)
+        g_assert_cmpstr(manual_row[LOG_HIS_CALLSIGN+i],==,exchange[i]);
+    g_ptr_array_unref(all);
+    gtk_button_clicked(GTK_BUTTON(manual));
+    entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
+    GtkEntry *serial=GTK_ENTRY(entry->fields[LOG_MY_SERIAL]);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-10T04:05:06Z");
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"");
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-04T10:05:06Z");
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"");
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-04T10:05:05Z");
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"002");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(entry->frequency),1296.0);
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(entry->frequency),432.0);
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"002");
+    gtk_entry_set_text(serial,"001");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(entry->error)),"002"));
+    gtk_entry_set_text(serial,"002");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
+    g_assert_null(test.reception_dialog);
+    all=logbook_rows(&test,FALSE);
+    for (unsigned i=0;i<all->len;++i) {
+        char **saved=g_ptr_array_index(all,i);
+        if (!strcmp(saved[LOG_MY_SERIAL],"002")) {
+            g_assert_cmpstr(saved[LOG_HIS_REPORT],==,"");
+            g_assert_cmpstr(saved[LOG_MY_REPORT],==,"");
+        }
+    }
+    g_ptr_array_unref(all);
+    test.running=TRUE;
     gtk_widget_destroy(test.logbook_dialog);
     test.logbook_dialog=test.logbook_view=test.logbook_message=NULL; test.logbook_store=NULL;
 
@@ -1746,7 +1851,8 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
 
     char *invalid=g_build_filename(a->directory,"unrelated.csv",NULL);
     g_assert_true(g_file_set_contents(invalid,"unrelated data\n",-1,NULL));
-    g_assert_false(reception_log_append(invalid,"time",1,"s","p","DVB-T","","file","","8000000","auto","","","","","","",&error));
+    g_assert_false(reception_log_append(invalid,(char *[]){"time","1",
+        "s","p","DVB-T","","file","","8000000","auto","","","","","","","","","","","","","",NULL},&error));
     g_assert_error(error,G_FILE_ERROR,G_FILE_ERROR_INVAL); g_clear_error(&error);
     char *contents=NULL;
     g_assert_true(g_file_get_contents(invalid,&contents,NULL,NULL));
