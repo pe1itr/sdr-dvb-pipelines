@@ -3543,7 +3543,7 @@ static gboolean exercise_avm(gpointer data) {
     AvmSpectrum *waterfall=&a->iq_view.avm;
     gtk_combo_box_set_active(GTK_COMBO_BOX(submode),3);
     g_assert_true(gtk_widget_get_mapped(waterfall->area));
-    g_assert_cmpint(waterfall->brightness,==,iq_view_saved_level(a->config,"avm_brightness_db",12,-24,24));
+    g_assert_cmpint(waterfall->brightness,==,iq_view_saved_level(a->config,"avm_brightness_db",-12,-24,24));
     avm_waterfall_set_level(waterfall,-24);
     g_assert_false(gtk_widget_get_sensitive(waterfall->darker));
     gtk_button_clicked(GTK_BUTTON(waterfall->brighter));

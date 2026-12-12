@@ -7126,7 +7126,7 @@ static void gui(App *a, gboolean start_usb) {
     gtk_box_pack_start(GTK_BOX(video_column),meter,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(receiver_row),video_column,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(receiver_row),avm_spectrum_create(&a->iq_view.avm,
-        iq_view_saved_level(a->config,"avm_brightness_db",12,-24,24)),FALSE,FALSE,0);
+        iq_view_saved_level(a->config,"avm_brightness_db",-12,-24,24)),FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(receiver_row), scatter_view_create(&a->scatter_view), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row), program_view_create(&a->programs, select_program, a), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row),a->dab.stations_frame,FALSE,FALSE,0);
@@ -7355,7 +7355,7 @@ static void preset_apply(App *a,int index) {
     g_signal_handlers_block_by_func(a->scatter_box,scatter_changed,a);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->scatter_box),a->scatter);
     g_signal_handlers_unblock_by_func(a->scatter_box,scatter_changed,a);
-    avm_waterfall_set_level(&a->iq_view.avm,iq_view_saved_level(a->config,"avm_brightness_db",12,-24,24));
+    avm_waterfall_set_level(&a->iq_view.avm,iq_view_saved_level(a->config,"avm_brightness_db",-12,-24,24));
     a->iq_view.floor=iq_view_saved_level(a->config,"floor_dbfs_hz",-160,-200,-10);
     a->iq_view.span=iq_view_saved_level(a->config,"range_db",100,10,160);
     a->iq_view.meter.reference=signal_meter_setting(a->config,"meter_reference_dbfs",-50,-200,20);
