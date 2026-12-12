@@ -9,6 +9,14 @@ Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital t
 
 Both modes accept live IQ or a recording and display 4:3 video internally and on HDMI. Above 10 MS/s, **Frame stacking** averages the last six fields for weak-signal viewing.
 
+### AVM reception
+
+Select **Mode → Video Modes → AVM** and choose **VU80, VU160, VU250, SH10, SH20 or SH40**. The number gives the occupied bandwidth in kHz. Supply tuned IQ from an SDR or a recording. Reference IQ rates are 1 MS/s for VU and 48, 96 and 192 kS/s for SH10, SH20 and SH40 respectively.
+
+Service Info shows signal sync and fragment CRC activity, the received station ID (tentative or CRC-confirmed), text message, audio profile, video format, fragment and byte totals, and the last fragment’s frequency offset, BER, EVM and deep-fade percentage. The receiver plays WVT8 wavelet pictures and Opus or Codec2 3200 speech in the embedded player. Select an external player in Output if desired. The playback worker converts the pictures to MPEG-2 video, passes Opus through and converts Codec2 speech to Opus in a local MPEG transport stream. Audio-only and video-only transmissions also work.
+
+The build uses the sibling `../avm-component` checkout and AVM 1.1.9 (`c917d54`) in `~/repoc/avm`. Set `AVM_COMPONENT_DIR` and `AVM_SOURCE_DIR` to use other locations. Playback requires the FFmpeg development libraries (libavcodec, libavformat and libavutil), libopus development files and libcodec2. With both sources present, `make` builds `avm_worker` alongside the receiver. For an existing worker elsewhere, set `avm` in the INI's `[paths]` section. For headless service monitoring use `--standard AVM --avm-submode SH10 --renderer embedded --run`. Choose `--renderer mpegts` to save a playable stream to a new file at the configured output path. To extract raw fragments directly, run `build/avm_worker 48000 s16 SH10 < input.iq > fragments.bin`.
+
 Linrad DVB is developed by **Rob Hardenberg / PE1ITR**. His work includes
 the application and user interface, direct SDR control, the DVB-T receiver,
 the DAB/DAB+ receiver developed from his dab-monitor project, TSscatterFix,

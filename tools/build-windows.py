@@ -25,6 +25,16 @@ def main():
     sdk = args.sdk.resolve()
     build = args.build_dir.resolve()
     build.mkdir(parents=True, exist_ok=True)
+    avm_component = Path(os.environ.get("AVM_COMPONENT_DIR", ROOT.parent / "avm-component")).resolve()
+    avm_source = Path(os.environ.get("AVM_SOURCE_DIR", Path.home() / "repoc/avm")).resolve()
+    if (avm_component / "avm_sh.h").is_file() and (avm_source / "avm/c++/rx_engine.cpp").is_file():
+        subprocess.run(["cmake", "-S", "components/avm", "-B", str(build / "avm"),
+                        "-DCMAKE_SYSTEM_NAME=Windows", "-DCMAKE_BUILD_TYPE=Release",
+                        "-DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc",
+                        "-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++", "-DCMAKE_EXE_LINKER_FLAGS=-static",
+                        f"-DAVM_WINDOWS_SDK={sdk}", f"-DAVM_COMPONENT_DIR={avm_component}", f"-DAVM_SOURCE_DIR={avm_source}",
+                        f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY={build}"], check=True)
+        subprocess.run(["cmake", "--build", str(build / "avm"), "--parallel", str(args.j)], check=True)
     subprocess.run(["bash", str(ROOT / "tools/build-info.sh"),
                     str(build / "generated/linrad_build_info.h")], check=True)
     subprocess.run(["python3", "tools/build-api-docs.py", str(build / "generated/api_docs.h")], check=True)

@@ -39,6 +39,17 @@ JSON_LIBS := $(shell pkg-config --libs json-c)
 
 include components/dab/component.mk
 
+AVM_COMPONENT_DIR ?= $(abspath ../avm-component)
+AVM_SOURCE_DIR ?= $(HOME)/repoc/avm
+ifneq ($(wildcard $(AVM_COMPONENT_DIR)/avm_sh.h),)
+ifneq ($(wildcard $(AVM_SOURCE_DIR)/avm/c++/rx_engine.cpp),)
+$(BUILD_DIR)/linrad_dvb: $(BUILD_DIR)/avm_worker
+endif
+endif
+$(BUILD_DIR)/avm_worker: components/avm/CMakeLists.txt components/avm/worker.cpp components/avm/playback.cpp components/avm/playback.h $(wildcard $(AVM_COMPONENT_DIR)/*.cpp $(AVM_COMPONENT_DIR)/*.h $(AVM_COMPONENT_DIR)/CMakeLists.txt $(AVM_SOURCE_DIR)/avm/c++/*.cpp $(AVM_SOURCE_DIR)/avm/c++/*.h) | $(BUILD_DIR)
+	cmake -S components/avm -B $(BUILD_DIR)/avm -DAVM_COMPONENT_DIR="$(abspath $(AVM_COMPONENT_DIR))" -DAVM_SOURCE_DIR="$(abspath $(AVM_SOURCE_DIR))" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$(CXX)" -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$(abspath $(BUILD_DIR))"
+	+cmake --build $(BUILD_DIR)/avm --target avm_worker
+
 # Pinned LeanDVB C++ backend; all GUI code remains compiled as C.
 LEAN_DIR := third_party/leansdr
 LEAN_FLAGS := -I$(LEAN_DIR)/src -Isrc -DLEANSDR_EXTENSIONS -DVERSION=\"linrad-leansdr-84c59e1\" -Wno-sign-compare -Wno-unused-variable -Wno-unused-parameter -Wno-missing-field-initializers
@@ -142,7 +153,7 @@ $(BUILD_DIR)/linrad_dvb: $(BUILD_DIR)/rtl_dvbt_rx
 $(BUILD_DIR)/rtl_dvbt_rx: components/tsscatterfix/src/continuity.c components/tsscatterfix/src/ts_packet.c components/tsscatterfix/src/continuity.h components/tsscatterfix/src/ts_packet.h components/rtl_dvbt/receiver.c components/rtl_dvbt/frontend.c components/rtl_dvbt/frontend.h components/rtl_dvbt/options.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GLIB_CFLAGS) $(filter %.c,$^) -o $@ $(LDFLAGS) $(GLIB_LIBS)
 endif
-GUI_HEADERS += src/signal_meter.h components/mt_express/scan.h
+GUI_HEADERS += components/avm/service.h src/signal_meter.h components/mt_express/scan.h
 GUI_HEADERS += $(wildcard components/diginicam/*.h) components/nicam/worker.h src/wbfm.h components/oirt/stereo.h src/wbfm_splatter.h src/rx_limits.h components/rds/rds.h
 GTK_LIBS += $(shell pkg-config --libs opus)
 GTK_CFLAGS += $(shell pkg-config --cflags opus)

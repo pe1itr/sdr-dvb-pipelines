@@ -50,6 +50,7 @@
 #include "reception_log.h"
 #include "dab_view.h"
 #include "fmatv_view.h"
+#include "../components/avm/service.h"
 #include "../components/amatv/amatv.h"
 #include "status_http.h"
 #include "sdr_rx_status.h"
@@ -186,6 +187,9 @@ typedef struct {
     DecoderView decoder_view;
     VideoView video_view;
     FmatvService analog_service;
+    AvmService avm_service;
+    GtkWidget *avm_controls;
+    int avm_profile;
     GtkWidget *hdmi_menu, *hdmi_menu_label, *hdmi_power, *hdmi_programs, *hdmi_preset_rows[PRESET_COUNT];
     gint64 hdmi_menu_refresh;
     ScatterView scatter_view;
@@ -197,12 +201,14 @@ typedef struct {
     GtkWidget *pcm_udp_enabled, *pcm_udp_host, *pcm_udp_port;
 } App;
 
-enum { STANDARD_FMATV = 5, STANDARD_WBFM, STANDARD_AMATV, STANDARD_WBFM_OIRT, STANDARD_NICAM, STANDARD_DIGINICAM };
+enum { STANDARD_FMATV = 5, STANDARD_WBFM, STANDARD_AMATV, STANDARD_WBFM_OIRT, STANDARD_NICAM, STANDARD_DIGINICAM, STANDARD_AVM };
+static const char *avm_profiles[]={"VU80","VU160","VU250","SH10","SH20","SH40"};
+static const int avm_bandwidth[]={80000,160000,250000,10000,20000,40000};
 static gboolean broadcast_radio(const App *a) { return a->standard==STANDARD_WBFM || a->standard==STANDARD_WBFM_OIRT; }
 static gboolean direct_audio(const App *a) { return broadcast_radio(a) || a->standard==STANDARD_NICAM || a->standard==STANDARD_DIGINICAM; }
 static gboolean analog_tv(const App *a) { return a->standard==STANDARD_FMATV || a->standard==STANDARD_AMATV; }
 static const char *fmatv_detector_names[]={"FM0","FM1","FM2"};
-static const char *standards[] = {"DVB-S", "DVB-S2", "DVB-T", "DVB-T2", "DAB", [STANDARD_FMATV] = FMATV_NAME, [STANDARD_WBFM] = "WBFM-CCIR", [STANDARD_WBFM_OIRT] = "WBFM-OIRT", [STANDARD_AMATV] = "AM-ATV", [STANDARD_NICAM] = "NICAM-728", [STANDARD_DIGINICAM] = "digiNICAM"};
+static const char *standards[] = {"DVB-S", "DVB-S2", "DVB-T", "DVB-T2", "DAB", [STANDARD_FMATV] = FMATV_NAME, [STANDARD_WBFM] = "WBFM-CCIR", [STANDARD_WBFM_OIRT] = "WBFM-OIRT", [STANDARD_AMATV] = "AM-ATV", [STANDARD_NICAM] = "NICAM-728", [STANDARD_DIGINICAM] = "digiNICAM", [STANDARD_AVM] = "AVM"};
 static const int deemphasis_values[]={0,50,75};
 
 static void select_standard(GtkWidget *box,int standard) {
@@ -291,9 +297,17 @@ static const char *file_formats[] = {"s16", "u8", "cf32"};
 static gboolean hardware_source(App *a) { return a->source>0 && a->source<SOURCE_FILE; }
 enum { RENDER_CVLC, RENDER_VLC, RENDER_FFPLAY, RENDER_CUSTOM, RENDER_FILE, RENDER_EMBEDDED, RENDER_UDP, RENDER_SRT };
 static const char *renderers[] = {"cvlc", "vlc", "ffplay", "custom", "mpegts", "embedded", "udp", "srt"};
-static gboolean internal_player(App *a) { return a->standard < 4 && (a->renderer == RENDER_EMBEDDED || a->renderer == RENDER_UDP); }
+/* AVM's playback worker supplies a local transport stream. Keep a headless
+ * embedded session available for service monitoring without a display. */
+static gboolean avm_monitor_only(const App *a) {
+    return a->standard==STANDARD_AVM && a->headless && a->renderer==RENDER_EMBEDDED;
+}
+static gboolean ts_playback(const App *a) {
+    return a->standard<4 || (a->standard==STANDARD_AVM && !avm_monitor_only(a));
+}
+static gboolean internal_player(App *a) { return ts_playback(a) && (a->renderer == RENDER_EMBEDDED || a->renderer == RENDER_UDP); }
 static gboolean udp_output(App *a) {
-    return a->standard < 4 && (a->renderer == RENDER_UDP || (a->renderer == RENDER_EMBEDDED &&
+    return ts_playback(a) && (a->renderer == RENDER_UDP || (a->renderer == RENDER_EMBEDDED &&
         g_key_file_get_boolean(a->config, "renderer", "udp_enabled", NULL)));
 }
 static const char *ffplay_args = "-hide_banner -loglevel warning -autoexit -f mpegts";
@@ -475,7 +489,7 @@ static int pzn_first_shift(App *a) {
 static double pzn_filter_width(App *a) {
     return pzn_bandwidth(a)+(pzn_dual(a) ? 2*fabs(a->pzn_shift2-receiver_offset(a)) : 0);
 }
-static double channel_bandwidth(App *a) { return a->standard==STANDARD_DIGINICAM ? pzn_bandwidth(a) : a->standard==STANDARD_NICAM ? NICAM_BANDWIDTH : broadcast_radio(a) ? WBFM_BANDWIDTH : analog_tv(a) ? fmatv_bandwidth(a) : a->standard == 4 ? 1536000 : a->standard >= 2 ? a->sr : a->sr*1.35; }
+static double channel_bandwidth(App *a) { return a->standard==STANDARD_AVM ? avm_bandwidth[a->avm_profile] : a->standard==STANDARD_DIGINICAM ? pzn_bandwidth(a) : a->standard==STANDARD_NICAM ? NICAM_BANDWIDTH : broadcast_radio(a) ? WBFM_BANDWIDTH : analog_tv(a) ? fmatv_bandwidth(a) : a->standard == 4 ? 1536000 : a->standard >= 2 ? a->sr : a->sr*1.35; }
 static gboolean bonding_enabled(App *a) {
     return a->standard==2 && !g_key_file_get_boolean(a->config,"dvbt","disable_bonding",NULL);
 }
@@ -675,7 +689,7 @@ static const char *receiver_offset_problem(App *a) {
             "sample rate: %.9g samples/s; receiver offset: %+.9g Hz. "
             "%s Reduce symbol rate/bandwidth or offset, or increase sample rate.",
             source_labels[a->source],width+2*fabs(offset),rx_usable_bandwidth(section,rate),rate,offset,
-            a->standard==STANDARD_DIGINICAM ? "Bandwidth follows the digiNICAM submode." : a->standard >= 2 ? "DVB-T/T2 uses the selected channel bandwidth." : "DVB-S/S2 bandwidth = symbol rate x 1.35 (35% roll-off).");
+            a->standard==STANDARD_AVM ? "Bandwidth follows the AVM submode." : a->standard==STANDARD_DIGINICAM ? "Bandwidth follows the digiNICAM submode." : a->standard >= 2 ? "DVB-T/T2 uses the selected channel bandwidth." : "DVB-S/S2 bandwidth = symbol rate x 1.35 (35% roll-off).");
         return a->receiver_offset_error;
     }
     width=g_key_file_get_double(a->config,sources[a->source],"filter_bandwidth",NULL);
@@ -882,6 +896,15 @@ static void build_iq_stages(App *a) {
             fatal("IQ filter width must be between max(10, sample-rate/256) and 0.95*sample-rate");
         add_number(s, "--filter-bandwidth", width);
     }
+    if (a->standard==STANDARD_AVM) {
+        s=new_stage(a,"avm");
+        add_number(s,NULL,sample_rate);
+        add(s,format);
+        add(s,avm_profiles[a->avm_profile]);
+        if (!avm_monitor_only(a)) add(s,"--playback-ts");
+        g_free(format); g_free(ip);
+        return;
+    }
     if (analog_tv(a) || direct_audio(a)) {
         s=&a->stages[a->stage_count++];
         s->args=g_ptr_array_new_with_free_func(g_free);
@@ -1008,6 +1031,18 @@ static void build_iq_stages(App *a) {
 }
 
 static const char *pipeline_problem(App *a) {
+    if (a->standard==STANDARD_AVM) {
+        if (hardware_ts_source(a)) return "AVM requires a tuned IQ source.";
+        const char *section=sources[a->source];
+        int rate=g_key_file_get_integer(a->config,section,"sample_rate",NULL);
+        int width=avm_bandwidth[a->avm_profile];
+        if (rate<width) return "AVM IQ sample rate is below the selected bandwidth.";
+        int modem_rate=avm_profiles[a->avm_profile][0]=='S' ? width*16/5 : width*2;
+        if (rate==modem_rate) return "Select an IQ sample rate different from the AVM internal modem rate.";
+        if (g_key_file_get_boolean(a->config,section,"filter_enabled",NULL) &&
+            g_key_file_get_integer(a->config,section,"filter_bandwidth",NULL)<width)
+            return "Widen or disable the IQ filter for this AVM submode.";
+    }
     if (pzn_parallel(a)) {
         const char *section=sources[a->source];
         double rate=g_key_file_get_double(a->config,section,"sample_rate",NULL);
@@ -1131,7 +1166,7 @@ static void build_pipeline(App *a) {
             g_free(dir);
         }
     } else build_iq_stages(a);
-    if (a->standard>=4) {
+    if (!ts_playback(a)) {
         for (int i=0;i<a->stage_count;++i) g_ptr_array_add(a->stages[i].args,NULL);
         return;
     }
@@ -1207,7 +1242,7 @@ static char *describe(App *a) {
             g_free(host);
         }
     }
-    if (a->standard < 4 && a->renderer == RENDER_FILE) {
+    if (ts_playback(a) && a->renderer == RENDER_FILE) {
         char *path = setting(a, "renderer", "output_file");
         char *resolved = g_canonicalize_filename(path, a->directory), *quoted = g_shell_quote(resolved);
         g_string_append_printf(text, "\n  > %s  (new MPEG-TS file)", quoted);
@@ -1315,6 +1350,7 @@ static void record_log(App *a, const char *text, size_t length) {
         if (text[i] == '\n') {
             a->record_log_line[a->record_log_used] = 0;
             const char *line = a->record_log_line;
+            if (a->standard==STANDARD_AVM) avm_service_line(&a->avm_service,line);
             const char *clock_prefix="[B210 Kintex-7] Clock reference selected: ";
             if (g_str_has_prefix(line,clock_prefix)) {
                 g_strchomp(a->record_log_line);
@@ -1511,6 +1547,8 @@ static void scatter_refresh(App *a) {
     if (a->scatter_view.frame) gtk_widget_set_visible(a->scatter_view.frame, use_scatter(a));
     gboolean fmatv = analog_tv(a);
     gboolean radio=direct_audio(a);
+    gboolean avm=a->standard==STANDARD_AVM;
+    if (a->avm_controls) gtk_widget_set_visible(a->avm_controls,avm);
     if (a->wbfm_meter_height)
         gtk_size_group_set_mode(a->wbfm_meter_height,radio ? GTK_SIZE_GROUP_VERTICAL : GTK_SIZE_GROUP_NONE);
     if (a->wbfm_splatter_button) {
@@ -1538,7 +1576,7 @@ static void scatter_refresh(App *a) {
     for (unsigned i=0;i<G_N_ELEMENTS(a->wbfm_mpx_captions);i++)
         if (a->wbfm_mpx_captions[i])
             gtk_widget_set_visible(a->wbfm_mpx_captions[i],a->standard==STANDARD_WBFM);
-    if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),(!radio || a->standard==STANDARD_DIGINICAM) && a->source!=SOURCE_RTL_DVBT);
+    if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),!avm && (!radio || a->standard==STANDARD_DIGINICAM) && a->source!=SOURCE_RTL_DVBT);
     if (a->iq_view.area) {
         gboolean ts_only=a->source==SOURCE_RTL_DVBT;
         a->iq_view.ts_only=ts_only;
@@ -1547,7 +1585,7 @@ static void scatter_refresh(App *a) {
         gtk_widget_set_visible(a->iq_view.span_controls,!ts_only);
     }
     if (a->analog_service.stack)
-        gtk_stack_set_visible_child_name(GTK_STACK(a->analog_service.stack),a->standard==STANDARD_DIGINICAM ? "diginicam" : a->standard==STANDARD_NICAM ? "nicam" : radio ? "wbfm" : fmatv ? "fmatv" : "digital");
+        gtk_stack_set_visible_child_name(GTK_STACK(a->analog_service.stack),avm ? "avm" : a->standard==STANDARD_DIGINICAM ? "diginicam" : a->standard==STANDARD_NICAM ? "nicam" : radio ? "wbfm" : fmatv ? "fmatv" : "digital");
     if (a->framestack_box) {
         gboolean available=framestack_available(a);
         if (!available) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->framestack_box),FALSE);
@@ -1565,11 +1603,11 @@ static void scatter_refresh(App *a) {
     if (a->controls && a->constellation_box) {
         int rows[] = {1, 2, 4}; /* rate, FEC, constellation */
         for (unsigned i = 0; i < G_N_ELEMENTS(rows); ++i) {
-            gtk_widget_set_visible(gtk_grid_get_child_at(GTK_GRID(a->controls),0,rows[i]), !fmatv && !radio && (rows[i]==1 || a->source!=SOURCE_RTL_DVBT));
+            gtk_widget_set_visible(gtk_grid_get_child_at(GTK_GRID(a->controls),0,rows[i]), !avm && !fmatv && !radio && (rows[i]==1 || a->source!=SOURCE_RTL_DVBT));
         }
-        gtk_widget_set_visible(a->sr_box, !radio && !fmatv && (!hardware_ts_source(a) || a->source==SOURCE_RTL_DVBT));
-        gtk_widget_set_visible(a->fec_box, !radio && !fmatv && a->source!=SOURCE_RTL_DVBT);
-        gtk_widget_set_visible(a->constellation_box, !radio && !fmatv && a->source!=SOURCE_RTL_DVBT);
+        gtk_widget_set_visible(a->sr_box, !avm && !radio && !fmatv && (!hardware_ts_source(a) || a->source==SOURCE_RTL_DVBT));
+        gtk_widget_set_visible(a->fec_box, !avm && !radio && !fmatv && a->source!=SOURCE_RTL_DVBT);
+        gtk_widget_set_visible(a->constellation_box, !avm && !radio && !fmatv && a->source!=SOURCE_RTL_DVBT);
     }
     if (a->programs.frame) gtk_widget_set_visible(a->programs.frame, a->standard<4 && !use_scatter(a));
     if (a->dab.info) {
@@ -1578,10 +1616,10 @@ static void scatter_refresh(App *a) {
         gtk_widget_set_visible(a->dab.image_frame,dab);
         gtk_widget_set_visible(a->dab.stations_frame,dab);gtk_widget_set_visible(a->video_frame,!dab && !radio);
         gtk_widget_set_visible(a->dab.tii_button,dab);
-        gtk_widget_set_visible(a->scatter_box,!dab && !fmatv && !radio);
+        gtk_widget_set_visible(a->scatter_box,!avm && !dab && !fmatv && !radio);
         for (unsigned i=0;i<G_N_ELEMENTS(a->information.buttons);++i) {
-            gtk_widget_set_visible(a->information.buttons[i],!dab && !fmatv && !radio);
-            if (dab || fmatv || radio) gtk_widget_hide(a->information.dialogs[i]);
+            gtk_widget_set_visible(a->information.buttons[i],!avm && !dab && !fmatv && !radio);
+            if (avm || dab || fmatv || radio) gtk_widget_hide(a->information.dialogs[i]);
         }
         gtk_widget_set_visible(a->dab_previous,dab);gtk_widget_set_visible(a->dab_next,dab);
         gtk_widget_set_sensitive(a->dab_previous,!a->stopping && hardware_source(a) && (dab_free_tuning(a) || dab_channel(a)>0));
@@ -1798,6 +1836,7 @@ static void start_pipeline(App *a) {
     if (problem) { a->exit_code=1; status(a,problem); return; }
     a->record_log_used = 0;
     a->iq_view.internal_reference=FALSE;
+    avm_service_reset(&a->avm_service);
     a->pzn_time=0;
     a->afedri_receiving = FALSE;
     a->bond_detected=a->bond_active=a->bond_pair=FALSE;
@@ -1861,7 +1900,7 @@ static void start_pipeline(App *a) {
     }
     int dab_pipe[2]={-1,-1};
     int pipes[2][2]={{-1,-1},{-1,-1}}, scatter_pipe[2] = {-1, -1}, log_pipe[2] = {-1, -1}, tune_pipe[2] = {-1, -1}, made = 0, nullfd = -1, output_fd = -1;
-    if (a->standard < 4 && a->renderer == RENDER_FILE) {
+    if (ts_playback(a) && a->renderer == RENDER_FILE) {
         char *path = setting(a, "renderer", "output_file");
         char *resolved = g_canonicalize_filename(path, a->directory);
         output_fd = open(resolved, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
@@ -1876,7 +1915,7 @@ static void start_pipeline(App *a) {
         if (!g_unix_open_pipe(tune_pipe, FD_CLOEXEC, NULL)) goto pipe_error;
         if (!g_unix_set_fd_nonblocking(tune_pipe[1], TRUE, NULL)) goto pipe_error;
     }
-    for (; made < (a->standard == 4 || direct_audio(a) || (a->standard < 4 && a->renderer == RENDER_FILE) ? 1 : 2); ++made)
+    for (; made < (avm_monitor_only(a) || a->standard == 4 || direct_audio(a) || (ts_playback(a) && a->renderer == RENDER_FILE) ? 1 : 2); ++made)
         if (!(hardware_ts_source(a) && made==0) && !g_unix_open_pipe(pipes[made], FD_CLOEXEC, NULL)) goto pipe_error;
     if (!g_unix_open_pipe(scatter_pipe, FD_CLOEXEC, NULL)) goto pipe_error;
     nullfd = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -1993,7 +2032,9 @@ static void start_pipeline(App *a) {
         int in = i == 0 ? nullfd : pipes[i - 1][0];
         if (i == 0 && tune_pipe[0] >= 0) in = tune_pipe[0];
         int out = i == 1 && a->standard==4 ? nullfd : i == 1 && output_fd >= 0 ? output_fd : i < 2 ? pipes[i][1] : nullfd;
-        if (i == 1) out = direct_audio(a) ? nullfd : analog_tv(a) ? pipes[1][1] : a->standard==4 ? dab_pipe[1] : scatter_pipe[1];
+        if (i == 1 && a->standard==STANDARD_AVM)
+            out = avm_monitor_only(a) ? nullfd : output_fd>=0 ? output_fd : pipes[1][1];
+        else if (i == 1) out = direct_audio(a) ? nullfd : analog_tv(a) ? pipes[1][1] : a->standard==4 ? dab_pipe[1] : scatter_pipe[1];
         if (hardware_ts_source(a)) {
             in = i == 0 ? (tune_pipe[0]>=0 ? tune_pipe[0] : nullfd) : pipes[1][0];
             out = i == 0 ? scatter_pipe[1] : nullfd;
@@ -2118,7 +2159,7 @@ pipe_error:
 
 static void refresh_summaries(App *a) {
     if (!a->mode_summary) return;
-    char *text = a->standard==STANDARD_DIGINICAM ? g_strdup_printf("digiNICAM · %s",pzn_labels[a->pzn_selection]) : a->standard==STANDARD_NICAM ? g_strdup("NICAM-728 · DQPSK · 364 ksym/s") : broadcast_radio(a) ? g_strdup_printf("%s · FM broadcast radio",standards[a->standard]) : analog_tv(a) ? g_strdup(standards[a->standard]) : a->source==SOURCE_MT_EXPRESS ? g_strdup_printf("%s · %d sym/s · %s",standards[a->standard],a->sr,
+    char *text = a->standard==STANDARD_AVM ? g_strdup_printf("AVM · %s · QPSK · LDPC",avm_profiles[a->avm_profile]) : a->standard==STANDARD_DIGINICAM ? g_strdup_printf("digiNICAM · %s",pzn_labels[a->pzn_selection]) : a->standard==STANDARD_NICAM ? g_strdup("NICAM-728 · DQPSK · 364 ksym/s") : broadcast_radio(a) ? g_strdup_printf("%s · FM broadcast radio",standards[a->standard]) : analog_tv(a) ? g_strdup(standards[a->standard]) : a->source==SOURCE_MT_EXPRESS ? g_strdup_printf("%s · %d sym/s · %s",standards[a->standard],a->sr,
         (a->standard ? mt_s2_codes : mt_s1_codes)[mt_code_index(a)]) :
         g_strdup_printf("%s · %s %d%s · FEC %s",
         standards[a->standard], a->standard >= 2 ? "BW" : "Symb/s", a->sr,
@@ -2538,6 +2579,9 @@ static void filter_apply(App *a, int width, gboolean enabled) {
     if (enabled && analog_tv(a) && width<FMATV_MIN_BANDWIDTH_HZ) {
         status(a,"Analog TV needs at least 250 kHz of IQ bandwidth.");filter_refresh(a);return;
     }
+    if (enabled && a->standard==STANDARD_AVM && width<avm_bandwidth[a->avm_profile]) {
+        status(a,"Widen or disable the IQ filter for this AVM submode."); filter_refresh(a); return;
+    }
     if (enabled && a->standard==STANDARD_DIGINICAM && width<pzn_filter_width(a)) {
         status(a,pzn_dual(a) ? "Widen or disable the IQ filter to pass both digiNICAM receivers." : "Widen the IQ filter for the selected digiNICAM submode."); filter_refresh(a); return;
     }
@@ -2581,6 +2625,7 @@ static int mode_filter_minimum(const App *a) {
     switch (a->standard) {
     case 3: return 8000000;
     case 4: return 1536000;
+    case STANDARD_AVM: return avm_bandwidth[a->avm_profile];
     case STANDARD_DIGINICAM: return pzn_bandwidth(a);
     case STANDARD_NICAM: return NICAM_BANDWIDTH;
     case STANDARD_WBFM: case STANDARD_WBFM_OIRT: return WBFM_MIN_FILTER_HZ;
@@ -2631,6 +2676,8 @@ static void collect_settings(App *a, gboolean commit_fields) {
         g_key_file_set_double(a->config, "display", "range_db", a->iq_view.span);
         signal_meter_save(&a->iq_view.meter,a->config);
     }
+    if (a->standard==STANDARD_AVM)
+        g_key_file_set_string(a->config,"avm","submode",avm_profiles[a->avm_profile]);
     g_key_file_set_string(a->config, "session", "source", sources[a->source]);
     g_key_file_set_string(a->config, "session", "standard", standards[a->standard]);
     g_key_file_set_integer(a->config, "session", "sr", a->sr);
@@ -3636,7 +3683,7 @@ static void selection_changed(GtkWidget *widget, gpointer data) {
     if (hardware_ts_source(a)) return;
     char *sr = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(a->sr_box));
     if (!sr) return;
-    a->sr = atoi(sr);
+    a->sr = a->standard==STANDARD_AVM ? avm_bandwidth[a->avm_profile] : atoi(sr);
     g_free(sr);
     const char *fec_id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(a->fec_box));
     if (!fec_id) return;
@@ -3678,7 +3725,7 @@ static void knucker_bandwidth_changed(GtkWidget *widget, gpointer data) {
 }
 
 static void populate_rates(App *a) {
-    if (direct_audio(a)) { a->sr=channel_bandwidth(a); return; }
+    if (a->standard==STANDARD_AVM || direct_audio(a)) { a->sr=channel_bandwidth(a); return; }
     if (analog_tv(a)) return;
     gtk_widget_set_visible(a->sr_box,!hardware_ts_source(a) || a->source==SOURCE_RTL_DVBT);
     if (a->knucker_bw_row) gtk_widget_set_visible(a->knucker_bw_row,knucker_source(a));
@@ -4104,6 +4151,19 @@ static gboolean decoder_tick(gpointer data) {
     App *a=data;
     if (a->scatter_backend) dsmcc_messages_expire(&a->messages);
     update_hdmi_menu(a);
+    if (a->standard==STANDARD_AVM) {
+        gboolean receiving=a->running && !a->stopping;
+        avm_service_tick(&a->avm_service,receiving);
+        gint64 cutoff=g_get_monotonic_time()-3*G_USEC_PER_SEC;
+        video_view_hdmi_update(&a->video_view,receiving && a->avm_service.acquired>cutoff,
+                               receiving && a->avm_service.valid>cutoff);
+        if (receiving && a->video_view.active && video_view_failed(&a->video_view) && !a->replay_eof) {
+            a->exit_code=1;
+            status(a,"AVM player output failed");
+            stop_pipeline(a);
+        }
+        return G_SOURCE_CONTINUE;
+    }
     if (a->standard==STANDARD_DIGINICAM && a->pzn_service) {
         gboolean fresh=a->running && !a->stopping && a->pzn_time &&
                        g_get_monotonic_time()-a->pzn_time<2*G_USEC_PER_SEC;
@@ -4434,17 +4494,19 @@ static void source_defaults(App *a) {
     const char *dv[]={"12C","normal","true","default","false","false","53000000","RX1","TRX1","false","227360000"};
     for (unsigned i=0;i<G_N_ELEMENTS(dk);++i)
         if (!g_key_file_has_key(a->config,"dab",dk[i],NULL)) g_key_file_set_string(a->config,"dab",dk[i],dv[i]);
-    if (!g_key_file_has_key(a->config,"paths","dab",NULL)) {
+    const char *worker_keys[]={"avm","dab"};
+    for (unsigned i=0;i<G_N_ELEMENTS(worker_keys);++i) {
+        if (g_key_file_has_key(a->config,"paths",worker_keys[i],NULL)) continue;
         char *exe=g_file_read_link("/proc/self/exe",NULL);
         char *dir=exe ? g_path_get_dirname(exe) : g_strdup("build");
-        char *worker=g_build_filename(dir,
+        char *name=g_strconcat(worker_keys[i],"_worker",
 #ifdef _WIN32
-            "dab_worker.exe",
-#else
-            "dab_worker",
+            ".exe",
 #endif
             NULL);
-        g_key_file_set_string(a->config,"paths","dab",worker);g_free(worker);g_free(dir);g_free(exe);
+        char *worker=g_build_filename(dir,name,NULL);
+        g_key_file_set_string(a->config,"paths",worker_keys[i],worker);
+        g_free(name); g_free(worker); g_free(dir); g_free(exe);
     }
     if (!g_key_file_has_key(a->config,"dvbt2","plp",NULL))
         g_key_file_set_integer(a->config,"dvbt2","plp",-1);
@@ -4863,7 +4925,7 @@ static void populate_help(GtkWidget *box) {
         "the selected preset. Changing settings clears that selection. W still saves the regular INI.",NULL);
     about_label(box,"Receiver controls","about-heading");
     about_label(box,"Power: start / stop reception. Input: Linrad, SDR hardware or IQ-file playback. "
-        "Mode: select DVB, AM-ATV or FM-ATV television, or DAB, WBFM-CCIR, WBFM-OIRT, NICAM-728 or digiNICAM radio. WBFM de-emphasis can be set to 50 µs, 75 µs or off. "
+        "Mode: select AVM, DVB, AM-ATV or FM-ATV television, or DAB, WBFM-CCIR, WBFM-OIRT, NICAM-728 or digiNICAM radio. WBFM de-emphasis can be set to 50 µs, 75 µs or off. "
         "For DVB-S2, choose Soft-decision LDPC or Bit-flipping, 1–8 LDPC workers, "
         "and automatic acquisition/processing based on symbol rate: up to 333 ksym/s, "
         "continuous search and low latency; above that, normal search and throughput. "
@@ -6094,7 +6156,7 @@ static gboolean apply_renderer(App *a) {
         g_key_file_set_string(a->config, "paths", "custom_renderer", program);
         g_key_file_set_string(a->config, "renderer", "args", args);
     }
-    if (a->standard < 4 && a->renderer == RENDER_FILE) g_key_file_set_string(a->config, "renderer", "output_file", file);
+    if (ts_playback(a) && a->renderer == RENDER_FILE) g_key_file_set_string(a->config, "renderer", "output_file", file);
     gtk_label_set_text(GTK_LABEL(a->renderer_error), "");
     refresh_preview(a); return TRUE;
 }
@@ -6229,6 +6291,17 @@ static void wbfm_detector_changed(GtkComboBox *box,gpointer data) {
     }
 }
 
+static void avm_changed(GtkComboBox *box,gpointer data) {
+    App *a=data;
+    int index=gtk_combo_box_get_active(box);
+    if ((unsigned)index>=G_N_ELEMENTS(avm_profiles) || index==a->avm_profile) return;
+    a->avm_profile=index;
+    a->sr=avm_bandwidth[index];
+    g_key_file_set_string(a->config,"avm","submode",avm_profiles[index]);
+    avm_service_reset(&a->avm_service);
+    refresh_preview(a);
+}
+
 static void pzn_changed(GtkComboBox *box,gpointer data) {
     App *a=data;
     int mode=gtk_combo_box_get_active(box);
@@ -6340,7 +6413,7 @@ static void create_mode_renderer(App *a) {
     a->standard_box = combo(a->controls,"Mode",0,NULL,0,-1);
     GtkComboBoxText *modes=GTK_COMBO_BOX_TEXT(a->standard_box);
     gtk_combo_box_text_append(modes,NULL,"Video Modes");
-    const int video_modes[]={0,1,2,3,STANDARD_FMATV,STANDARD_AMATV};
+    const int video_modes[]={0,1,2,3,STANDARD_FMATV,STANDARD_AMATV,STANDARD_AVM};
     for (unsigned i=0;i<G_N_ELEMENTS(video_modes);++i) {
         const char *name=standards[video_modes[i]];
         gtk_combo_box_text_append(modes,name,name);
@@ -6351,6 +6424,16 @@ static void create_mode_renderer(App *a) {
     gtk_combo_box_text_append(modes,standards[STANDARD_WBFM_OIRT],standards[STANDARD_WBFM_OIRT]);
     gtk_combo_box_text_append(modes,standards[STANDARD_NICAM],standards[STANDARD_NICAM]);
     gtk_combo_box_text_append(modes,standards[STANDARD_DIGINICAM],standards[STANDARD_DIGINICAM]);
+    a->avm_controls=gtk_grid_new();
+    gtk_container_set_border_width(GTK_CONTAINER(a->avm_controls),12);
+    gtk_grid_set_column_spacing(GTK_GRID(a->avm_controls),12);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->mode_dialog))),
+                       a->avm_controls,FALSE,FALSE,0);
+    GtkWidget *avm_box=combo(a->avm_controls,"AVM submode (kHz)",0,avm_profiles,G_N_ELEMENTS(avm_profiles),a->avm_profile);
+    g_signal_connect(avm_box,"changed",G_CALLBACK(avm_changed),a);
+    g_object_bind_property(a->controls,"sensitive",a->avm_controls,"sensitive",G_BINDING_SYNC_CREATE);
+    gtk_widget_show_all(a->avm_controls);
+    gtk_widget_set_no_show_all(a->avm_controls,TRUE);
     a->pzn_controls=gtk_grid_new();
     gtk_container_set_border_width(GTK_CONTAINER(a->pzn_controls),12);
     gtk_grid_set_column_spacing(GTK_GRID(a->pzn_controls),12);
@@ -6980,6 +7063,7 @@ static void gui(App *a, gboolean start_usb) {
         gtk_grid_attach(GTK_GRID(radio),value,1,6+i,1,1);
     }
     gtk_stack_add_named(GTK_STACK(a->analog_service.stack),radio,"wbfm");
+    gtk_stack_add_named(GTK_STACK(a->analog_service.stack),avm_service_create(&a->avm_service),"avm");
     a->pzn_service=gtk_grid_new();
     GtkGrid *pzn_grid=GTK_GRID(a->pzn_service);
     gtk_widget_set_valign(a->pzn_service,GTK_ALIGN_START);
@@ -7080,6 +7164,9 @@ static void gui(App *a, gboolean start_usb) {
 }
 
 static void load_session(App *a) {
+    char *avm=g_key_file_get_string(a->config,"avm","submode",NULL);
+    a->avm_profile=avm ? choice(avm,avm_profiles,G_N_ELEMENTS(avm_profiles),"AVM submode") : 0;
+    g_free(avm);
     char *submode=g_key_file_get_string(a->config,"diginicam","submode",NULL);
     a->pzn_count=g_key_file_get_integer(a->config,"diginicam","rx_count",NULL)==2 ? 2 : 1;
     a->pzn_shift2=g_key_file_get_integer(a->config,"diginicam","tune_shift_2_hz",NULL);
@@ -7112,6 +7199,7 @@ static void load_session(App *a) {
         g_key_file_remove_key(a->config,sources[i],"receiver_offset",NULL);
     a->sr = a->source==SOURCE_MT_EXPRESS ? mt_setting(a,"symbol_rate") : g_key_file_has_key(a->config, "session", "sr", NULL) ?
         integer_setting(a, "session", "sr", 1, 100000000) : (a->standard == 4 ? 1536000 : a->standard == 3 ? 8000000 : a->standard == 2 ? 150000 : 125000);
+    if (a->standard==STANDARD_AVM) a->sr=avm_bandwidth[a->avm_profile];
     if (a->standard >= 3) { a->fec=0; a->gi=3; a->constellation=0; }
     if (g_key_file_has_key(a->config, "session", "scatterfix", NULL)) {
         GError *error = NULL;
@@ -7747,6 +7835,7 @@ static char *network_status(gpointer data) {
     BOOL(root,"running",a->running);NUM(root,"exit_code",a->exit_code);
     STR(root,"message",a->status_message ? a->status_message : "Ready");
     STR(root,"standard",standards[a->standard]);
+    if (a->standard==STANDARD_AVM) STR(root,"submode",avm_profiles[a->avm_profile]);
     STR(root,"source",sources[a->source]);
     NUM(root,"rate",a->sr);
     if (a->config && !hardware_ts_source(a) && (a->standard==1 || a->standard==3))
@@ -8003,6 +8092,7 @@ int main(int argc, char **argv) {
         return dvbt2_backend_main(argc-1, argv+1);
     App a = {.standard = 0, .sr = 125000, .tune_fd = -1};
     char *source = NULL, *constellation = NULL, *renderer = NULL, *srt_url = NULL, *rtlsdr_serial = NULL;
+    char *avm_submode=NULL;
     char *config = NULL, *standard = NULL, *fec = NULL, *gi = NULL, *iq_file = NULL;
     gboolean start_usb = FALSE;
     gboolean print = FALSE, run = FALSE, scatter = FALSE, no_scatter = FALSE, version = FALSE;
@@ -8031,8 +8121,9 @@ int main(int argc, char **argv) {
 #endif
           , "SOURCE"},
         {"config", 'c', 0, G_OPTION_ARG_FILENAME, &config, "Custom configuration file", "FILE"},
-        {"standard", 0, 0, G_OPTION_ARG_STRING, &standard, "DVB-S, DVB-S2, DVB-T, DVB-T2, AM-ATV, FM-ATV, DAB, WBFM-CCIR, WBFM-OIRT, NICAM-728 or digiNICAM", "MODE"},
+        {"standard", 0, 0, G_OPTION_ARG_STRING, &standard, "AVM, DVB-S, DVB-S2, DVB-T, DVB-T2, AM-ATV, FM-ATV, DAB, WBFM-CCIR, WBFM-OIRT, NICAM-728 or digiNICAM", "MODE"},
         {"sr", 0, 0, G_OPTION_ARG_INT, &sr, "Symbol rate (25000, 30000, 33000, 35000, 66000, 125000, 250000, 333000, 500000, 1000000, 1500000, 2000000, 4000000, 5000000; DVB-T BW: 35000, 40000, 150000, 250000, 333000, 500000, 1000000, 2000000; DVB-T2 BW: 8000000)", "RATE"},
+        {"avm-submode",0,0,G_OPTION_ARG_STRING,&avm_submode,"AVM profile (VU80, VU160, VU250, SH10, SH20, SH40)","PROFILE"},
         {"plp", 0, 0, G_OPTION_ARG_INT, &plp, "DVB-T2 PLP ID (-1 = automatic, 0..255 = explicit)", "ID"},
         {"fec", 0, 0, G_OPTION_ARG_STRING, &fec, "FEC supported by the standard/constellation (e.g. 3/4)", "FEC"},
         {"gi", 0, 0, G_OPTION_ARG_STRING, &gi, "DVB-T: 1/32, 1/16, 1/8 or auto", "GI"},
@@ -8144,6 +8235,12 @@ int main(int argc, char **argv) {
             a.sr = a.standard == 4 ? 1536000 : a.standard == 3 ? 8000000 : a.standard == 2 ? 150000 : 125000;
         }
     }
+    if (avm_submode) {
+        if (a.standard!=STANDARD_AVM) fatal("--avm-submode requires AVM");
+        a.avm_profile=choice(avm_submode,avm_profiles,G_N_ELEMENTS(avm_profiles),"AVM submode");
+        g_key_file_set_string(a.config,"avm","submode",avm_profiles[a.avm_profile]);
+        g_free(avm_submode);
+    }
     if (constellation) {
         a.constellation = choice(constellation, constellations, 2, "constellation");
         if (!fec && !valid_fec(&a, a.fec)) a.fec = a.constellation ? 1 : 0;
@@ -8166,8 +8263,8 @@ int main(int argc, char **argv) {
     gboolean valid = FALSE;
     for (int i = 0; i < (a.standard >= 3 ? 1 : a.standard == 2 ? (int)G_N_ELEMENTS(terrestrial_rates) : (int)G_N_ELEMENTS(sat_rates)); ++i)
         if (a.sr == rates[i]) valid = TRUE;
-    if (direct_audio(&a)) a.sr=channel_bandwidth(&a);
-    if (!valid && !direct_audio(&a) && !analog_tv(&a) && !hardware_ts_source(&a) && !(a.standard < 3 && a.source==SOURCE_FILE && a.sr>0 && a.sr<=100000000)) fatal("Invalid SR %d for %s", a.sr, standards[a.standard]);
+    if (a.standard==STANDARD_AVM || direct_audio(&a)) a.sr=channel_bandwidth(&a);
+    if (!valid && a.standard!=STANDARD_AVM && !direct_audio(&a) && !analog_tv(&a) && !hardware_ts_source(&a) && !(a.standard < 3 && a.source==SOURCE_FILE && a.sr>0 && a.sr<=100000000)) fatal("Invalid SR %d for %s", a.sr, standards[a.standard]);
     if (terrestrial_ts_source(&a)) g_key_file_set_integer(a.config,sources[a.source],"bandwidth",a.sr);
     if (scatter && no_scatter) fatal("Choose either --scatterfix or --no-scatterfix");
     if (scatter) a.scatter = TRUE;

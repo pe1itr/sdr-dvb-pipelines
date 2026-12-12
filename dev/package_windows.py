@@ -62,6 +62,19 @@ def main():
     binaries = [copy(sdk / "bin/libLimeSuite.dll", "libLimeSuite.dll")]
     for name in ["linrad_dvb", "linrad_udp_to_stdout", "iq_file_to_stdout", "sdr_to_stdout", "ldpc_tool", "dab_worker"]:
         binaries.append(copy(build / f"{name}.exe", f"{name}.exe"))
+    if (build / "avm_worker.exe").is_file():
+        binaries.append(copy(build / "avm_worker.exe", "avm_worker.exe"))
+        copy(sdk / "share/licenses/codec2/COPYING", "licenses/codec2-COPYING.txt")
+        cache = (build / "avm/CMakeCache.txt").read_text().splitlines()
+        for key, folder, patterns in [
+            ("AVM_SOURCE_DIR", "avm", ["LICENSE", "VERSION", "avm/c++/*.cpp", "avm/c++/*.h"]),
+            ("AVM_COMPONENT_DIR", "avm-component", ["CMakeLists.txt", "*.cpp", "*.h", "PLAN.md", "tests/*"]),
+        ]:
+            root = Path(next(line.split("=", 1)[1] for line in cache if line.startswith(key + ":PATH=")))
+            for pattern in patterns:
+                for source in root.glob(pattern):
+                    if source.is_file():
+                        copy(source, Path("source") / folder / source.relative_to(root))
     for name in ["gspawn-win64-helper.exe", "gspawn-win64-helper-console.exe", "ffmpeg.exe", "ffplay.exe"]:
         binaries.append(copy(sdk / "bin" / name, name))
     # Qt is only needed for VLC's standalone UI. The application embeds libVLC

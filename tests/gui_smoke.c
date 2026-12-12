@@ -3504,6 +3504,65 @@ static gboolean exercise_amatv(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+/* A paced IQ file with real WVT8/Opus or WVT8/Codec2 records exercises the
+ * render path, including the TS demux inside the embedded VLC instance. */
+static gboolean exercise_avm_playback(gpointer data) {
+    App *a=data;
+    static gboolean started, rendered;
+    static gint64 deadline;
+    if (!started) {
+        started=TRUE;
+        g_assert_cmpint(a->standard,==,STANDARD_AVM);
+        g_assert_true(gtk_widget_get_visible(a->video_frame));
+        start_pipeline(a);
+        g_assert_true(a->running);
+        deadline=g_get_monotonic_time()+20*G_USEC_PER_SEC;
+    }
+    VideoView *v=&a->video_view;
+    g_mutex_lock(&v->mutex);
+    gboolean picture=v->ready && v->frame_time>0;
+    g_mutex_unlock(&v->mutex);
+    if (picture && v->player && libvlc_audio_get_track(v->player)>0) rendered=TRUE;
+    if (!a->running || g_get_monotonic_time()>deadline) {
+        g_assert_true(rendered);
+        g_assert_false(a->running);
+        gtk_main_quit();
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean exercise_avm(gpointer data) {
+    App *a=data;
+    select_standard(a->standard_box,STANDARD_AVM);
+    show_mode(NULL,a);
+    GtkWidget *submode=gtk_grid_get_child_at(GTK_GRID(a->avm_controls),1,0);
+    g_assert_true(gtk_widget_get_mapped(submode));
+    g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"avm");
+    for (unsigned i=0;i<G_N_ELEMENTS(avm_profiles);++i) {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(submode),i);
+        g_assert_cmpint(a->sr,==,avm_bandwidth[i]);
+        g_assert_null(pipeline_problem(a));
+        g_assert_cmpint(a->stage_count,==,2);
+        g_assert_cmpstr(a->stages[1].args->pdata[3],==,avm_profiles[i]);
+    }
+    const char *report="[avm] station=PE1ITR (CRC OK)\n[avm] message=test\n"
+        "Fragment seq=33: OK  CFO=-2.5Hz  BER=0.0010  EVM=1.2%  DeepFade=0.00%  Time=0.04s\n";
+    record_log(a,report,strlen(report));
+    AvmService *service=&a->avm_service;
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_STATION])),==,"PE1ITR (CRC OK)");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_MESSAGE])),==,"test");
+    avm_service_tick(service,TRUE);
+    g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(service->lamps[1])),"#39b54a"));
+    service->valid-=4*G_USEC_PER_SEC;
+    avm_service_tick(service,TRUE);
+    g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(service->lamps[1])),"#888888"));
+    select_standard(a->standard_box,0);
+    g_assert_false(gtk_widget_get_visible(a->avm_controls));
+    gtk_main_quit();
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean exercise_diginicam(gpointer data) {
     App *a=data;
     select_standard(a->standard_box,STANDARD_DIGINICAM);
@@ -3671,6 +3730,8 @@ int main(int argc, char **argv) {
     gboolean amatv_test=argc==3 && !strcmp(argv[1],"--test-amatv");
     gboolean detector_test=argc==3 && !strcmp(argv[1],"--test-fmatv-detector");
     gboolean splatter_test=argc==3 && !strcmp(argv[1],"--test-splatter");
+    gboolean playback_test=argc==3 && !strcmp(argv[1],"--test-avm-playback");
+    gboolean avm_test=argc==3 && !strcmp(argv[1],"--test-avm");
     gboolean pzn_test=argc==3 && !strcmp(argv[1],"--test-diginicam");
     gboolean meter_test=argc==3 && !strcmp(argv[1],"--test-wbfm-meter");
     gboolean fmatv_test=argc==3 && !strcmp(argv[1],"--test-fmatv");
@@ -3678,15 +3739,17 @@ int main(int argc, char **argv) {
     gboolean moon_test=argc==3 && !strcmp(argv[1],"--test-moon");
     gboolean network_test=argc==3 && !strcmp(argv[1],"--test-network-info");
     gboolean pluto_test=argc==3 && !strcmp(argv[1],"--test-pluto-buffer");
-    if (pzn_test || pluto_test || amatv_test || detector_test || splatter_test || meter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
+    if (playback_test || avm_test || pzn_test || pluto_test || amatv_test || detector_test || splatter_test || meter_test || fmatv_test || preset_test || moon_test || network_test) {--argc;++argv;}
     g_assert_cmpint(argc, ==, 2);
     App a = {.sr = 125000, .tune_fd = -1};
     a.config = g_key_file_new();
     a.config_path = g_canonicalize_filename(argv[1], NULL);
     a.directory = g_path_get_dirname(a.config_path);
     g_assert_true(g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL));
+    if (playback_test) { source_defaults(&a); load_session(&a); a.renderer=RENDER_EMBEDDED; }
+    if (avm_test) a.renderer=RENDER_EMBEDDED;
     signal(SIGPIPE, SIG_IGN);
-    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, pzn_test ? exercise_diginicam : pluto_test ? exercise_pluto_buffer : amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : meter_test ? exercise_wbfm_meter_height : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
+    g_timeout_add(fmatv_test || amatv_test ? 50 : 150, playback_test ? exercise_avm_playback : avm_test ? exercise_avm : pzn_test ? exercise_diginicam : pluto_test ? exercise_pluto_buffer : amatv_test ? exercise_amatv : detector_test ? exercise_fmatv_detector : splatter_test ? exercise_splatter_button : meter_test ? exercise_wbfm_meter_height : fmatv_test ? exercise_fmatv : network_test ? exercise_network_info : moon_test ? exercise_moon : preset_test ? exercise_presets : exercise, &a);
     gui(&a,FALSE);
     g_assert_false(a.running);
     g_assert_cmpint(a.exit_code, ==, 0);
