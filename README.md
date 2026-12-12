@@ -157,7 +157,7 @@ Select WBFM-OIRT for FM stations using polar stereo with a 31.25 kHz subcarrier.
 
 #### NICAM-728
 
-NICAM-728 receives a direct stereo audio link between transmitter and receiver. Tune to the frequency of the transmitted NICAM signal. If the receiver input carries a 6.552 MHz NICAM subcarrier from an already demodulated television signal, tune the audio receiver to **6.552 MHz**.
+The NICAM-728 mode is designed for direct stereo audio links. Tune the receiver to the link’s RF carrier frequency. The decoder is also compatible with the **6.552 MHz NICAM subcarrier** in a demodulated television signal. When using that signal as input, tune to **6.552 MHz**.
 
 #### digiNICAM
 
