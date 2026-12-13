@@ -1,23 +1,15 @@
 # Linrad DVB
 
-Linrad DVB receives **analog amateur television (AM-ATV and FM-ATV)**, digital television (DVB-S/S2, narrowband DVB-T and 8 MHz DVB-T2), and audio from digital radio, broadcast FM and stereo links. The GTK interface puts the spectrum, waterfall and received picture side by side for tuning and weak-signal DX.
+Linrad DVB receives amateur and broadcast television, digital radio, broadcast FM and stereo audio links. The GTK interface puts the spectrum, waterfall and received picture side by side for tuning and weak-signal DX.
 
-| Analog TV mode | What to tune | Picture and sound |
-| --- | --- | --- |
-| [AM-ATV reception](#am-atv-reception) | Video carrier of a vestigial-sideband AM signal (C3F) | PAL B/G or SECAM D/K, selectable Envelope, Synchronous or Hybrid detection, mono FM sound at +5.5, +6.0 or +6.5 MHz |
-| [FM-ATV reception](#fm-atv-reception) | Wideband FM television carrier | PAL video with three FM detectors, FM sound-carrier indicators and frame-lock monitoring of the 6.552 MHz NICAM sound subcarrier. The integrated FM-ATV mode provides video playback only. |
-
-Both modes accept live IQ or a recording and display 4:3 video internally and on HDMI. Above 10 MS/s, **Frame stacking** averages the last six fields for weak-signal viewing.
-
-### AVM reception
-
-Linrad DVB supports six AVM submodes under **Mode → Video Modes → AVM**. Choose **VU80, VU160, VU250, SH10, SH20 or SH40**. The number gives the occupied bandwidth in kHz. Credit for the AVM modem goes to **M0DTS**. [M0DTS’s AVM project on GitHub](https://github.com/m0dts/avm)
-
-Set **Mode → Tune shift (kHz)** before starting reception to select a channel above (+) or below (−) the IQ center. For example, with SH10 at 48 kS/s, set the SDR center 12 kHz below the signal and enter **+12 kHz**. This places the SDR DC peak outside the 10 kHz channel. The **AVM tuning waterfall** beside Received video shows the channel before decoder lock. New rows appear at the top. The two vertical lines mark the channel edges around the current tune shift. SH10, SH20 and SH40 display search spans of 80, 160 and 320 kHz respectively. To cover each full span at zero tune shift, use IQ rates of at least 96, 192 and 384 kS/s respectively and disable the IQ filter. VU80, VU160 and VU250 use the main waterfall alone. Only the captured IQ band contains measurements. The waterfall starts at +12 dB unless a level is saved. The **Brightness** arrows adjust it in 3 dB steps. Press **W** to save the level. Point at the middle of a station to read its offset and the corresponding **Tune shift** setting. Reference IQ rates are 1 MS/s for VU and 48, 96 and 192 kS/s for SH10, SH20 and SH40 respectively.
-
-Service Info shows signal sync and fragment CRC activity, the received station ID (tentative or CRC-confirmed), text message, audio profile, video format, fragment and byte totals, and a separate Last fragment section with sequence number, CRC status, frequency offset, BER, EVM, estimated MER in dB (from the reported EVM), and deep-fade percentage. The receiver plays WVT8 wavelet pictures and Opus or Codec2 3200 speech in the embedded player. Select an external player in Output if desired. The playback worker converts the pictures to MPEG-2 video, passes Opus through and converts Codec2 speech to Opus in a local MPEG transport stream. Audio-only and video-only transmissions also work.
-
-The build uses the sibling `../avm-component` checkout and AVM 1.1.9 (`c917d54`) in `~/repoc/avm`. Set `AVM_COMPONENT_DIR` and `AVM_SOURCE_DIR` to use other locations. Playback requires the FFmpeg development libraries (libavcodec, libavformat and libavutil), libopus development files and libcodec2. With both sources present, `make` builds `avm_worker` alongside the receiver. For an existing worker elsewhere, set `avm` in the INI's `[paths]` section. For headless service monitoring use `--standard AVM --avm-submode SH10 --renderer embedded --run`. Choose `--renderer mpegts` to save a playable stream to a new file at the configured output path. To extract raw fragments directly, run `build/avm_worker 48000 s16 SH10 < input.iq > fragments.bin`.
+- [Purpose](#purpose)
+- [Features](#features)
+  - [Video Modes](#video-modes)
+  - [Audio Modes](#audio-modes)
+- [Weak-signal and DX reception](#weak-signal-and-dx-reception)
+- [Buttons and everyday controls](#buttons-and-everyday-controls)
+- [Tested computers and practical limits](#tested-computers-and-practical-limits)
+- [Build and run](#build-and-run)
 
 Linrad DVB is developed by **Rob Hardenberg / PE1ITR**. His work includes
 the application and user interface, direct SDR control, the DVB-T receiver,
@@ -83,16 +75,6 @@ development are maintained together here.
 
 *DVB-T2 reception at 570 MHz. Screenshot from an actual receive session.*
 
-- [Purpose](#purpose)
-- [Features](#features)
-  - [Audio Modes](#audio-modes)
-- [AM-ATV reception](#am-atv-reception)
-- [FM-ATV reception](#fm-atv-reception)
-- [Weak-signal and DX reception](#weak-signal-and-dx-reception)
-- [Buttons and everyday controls](#buttons-and-everyday-controls)
-- [Tested computers and practical limits](#tested-computers-and-practical-limits)
-- [Build and run](#build-and-run)
-
 ## Purpose
 
 The main aim is to help amateur television DXers receive, identify and document
@@ -136,7 +118,6 @@ BATC Knucker (ARM Linux) -> DVB-T transport stream -> television, recording or n
 - Receive IQ from Linrad over UDP, a supported SDR, or a recorded IQ file.
 - Live spectrum, waterfall, constellation and decoder status, with an adjustable
   IQ bandpass filter, receiver/converter offsets and PNG screenshots.
-- [Audio Modes](#audio-modes) for DAB/DAB+, WBFM-CCIR, WBFM-OIRT, NICAM-728 and digiNICAM reception.
 - Built-in DVB decoders, with parallel CPU LDPC for DVB-S2 and DVB-T2,
   optional experimental GPU LDPC for DVB-T2, and Linux GPU LDPC for PI6EHV DVB-S2.
 - Experimental DVB-T bonding: detect two related 40 kHz channels in one IQ input
@@ -150,6 +131,56 @@ BATC Knucker (ARM Linux) -> DVB-T transport stream -> television, recording or n
   decoder settings and DAB TII, with selected/all ADIF export as reception (SWL) records.
 - My Station callsign/locator settings and a Maidenhead distance/bearing calculator.
 - Headless operation and command-line pipeline inspection for automated receiver setups.
+
+### Video Modes
+
+The **Mode** selector lists the following seven television modes. Both analog ATV modes accept live IQ or a recording.
+
+#### DVB-S
+
+Receive QPSK television by setting the symbol rate and FEC to match the transmitter. Continuous acquisition with Viterbi decoding is the default for signals that may appear only briefly. Recovered MPEG transport stream packets feed the player, recorder or network output.
+
+#### DVB-S2
+
+Select the transmitter's symbol rate, constellation and FEC. The decoder uses soft-decision LDPC by default. Up to 333 ksym/s it searches continuously and processes one frame at a time. At higher rates it can batch frames for throughput. [Acquisition and LDPC settings](#dvb-ss2-short-openings-and-low-symbol-rates)
+
+#### DVB-T
+
+The built-in receiver decodes 2K QPSK OFDM for narrowband amateur television, including 40 kHz channels, and also supports 1 and 2 MHz bandwidths. Local pilot correction helps with frequency-selective fading. Experimental bonding can combine two related 40 kHz channels from one IQ input. On Linux, an RTL2832 hardware frontend can receive 6, 7 or 8 MHz multiplexes. [Pilot correction](#dvb-t-local-pilot-correction) · [Channel bonding](#experimental-dvb-t-bonding) · [Hardware inputs](#hardware-inputs-and-receive-modes)
+
+#### DVB-T2
+
+DVB-T2 supports the implemented **8 MHz broadcast modes**, with 8–20 MS/s IQ
+input; 10 MS/s is a starting point. A B210-compatible receiver was also tested
+at 9,142,857 samples/s, close to the native 64/7 MHz DVB-T2 rate, while retaining
+8 MHz channel bandwidth. The device must actually support the selected rate.
+MISO, inter-frame time interleaving and type-2/sub-sliced PLPs are not supported. [DVB-T2 component](components/dvbt2/README.md)
+
+#### FM-ATV
+
+Tune the wideband FM carrier, select **Mode → FM-ATV** and start reception. Use 20 MS/s as a starting point for PAL colour. **FM0** is the default detector, **FM1** uses an eight-point FFT phase detector, and **FM2** combines FM1 with a search for repeating vertical sync pulses. The internal screen and selected HDMI output show the same 4:3 PAL picture. Under the internal picture, the UTC timestamp appears alongside the callsign and locator configured in **Log → My Station**.
+
+**Service info** shows the current FM detector, sync, colour burst and audio indicators, video SNR, line and raster frequencies, and a received-field counter. A grey lamp means the detector is inactive, blue means it is listening, and green means it has detected a signal. In FM-ATV mode the receiver extracts the **6.552 MHz NICAM sound subcarrier** from the demodulated television signal while you stay tuned to the wideband FM television carrier. Playback in FM-ATV mode is video only. The NICAM lamp turns green when the decoder receives valid frames. Changing **BW** during reception updates the detectors as the available bandwidth crosses their thresholds. The [FM-ATV component guide](components/fmatv/README.md) lists the sample-rate and bandwidth requirements for each indicator.
+
+Above 10 MS/s, **Frame stacking** averages the last six PAL fields. Service info shows progress from **0/6** to **6/6**. Receiver Control can toggle stacking and select **FM0** (default), **FM1** or **FM2** during reception.
+
+#### AM-ATV
+
+Tune to the **video carrier** of the vestigial-sideband AM signal (C3F) and select **Mode → AM-ATV**. Choose **PAL B/G** or **SECAM D/K** and set the mono FM sound carrier to **+5.5**, **+6.0** or **+6.5 MHz**. Start with 16 or 20 MS/s and leave **BW** off for colour and sound. The VSB channel filter is automatic. **BW** adds a narrower filter around the video carrier for DX. **Frame stacking** averages six consecutive fields on the internal 4:3 display and HDMI above 10 MS/s. The standalone worker and replay tests are described in the [AM-ATV component guide](components/amatv/README.md).
+
+Under **Mode → AM-ATV → Video detection**, **Envelope** (default) recovers the picture from the signal amplitude. **Synchronous** follows the phase of the video carrier and falls back to envelope detection while acquiring it. Choose **Hybrid** when Envelope holds a rolling picture steady but Synchronous reveals more detail. Hybrid always takes line and field timing from Envelope and uses synchronous video whenever the carrier is locked.
+
+On one 28.43-second off-air PAL recording at 12 MS/s, Envelope and Hybrid each held sync on 1,414 of 1,421 fields. Hybrid also confirmed PAL burst on 693 of those fields, compared with 516 for Envelope. Synchronous alone held sync on 20 fields. These figures describe one weak signal.
+
+#### AVM
+
+Linrad DVB supports six AVM submodes under **Mode → Video Modes → AVM**. Choose **VU80, VU160, VU250, SH10, SH20 or SH40**. The number gives the occupied bandwidth in kHz. Credit for the AVM modem goes to **M0DTS**. [M0DTS’s AVM project on GitHub](https://github.com/m0dts/avm)
+
+Set **Mode → Tune shift (kHz)** before starting reception to select a channel above (+) or below (−) the IQ center. For example, with SH10 at 48 kS/s, set the SDR center 12 kHz below the signal and enter **+12 kHz**. This places the SDR DC peak outside the 10 kHz channel. The **AVM tuning waterfall** beside Received video shows the channel before decoder lock. New rows appear at the top. The two vertical lines mark the channel edges around the current tune shift. SH10, SH20 and SH40 display search spans of 80, 160 and 320 kHz respectively. To cover each full span at zero tune shift, use IQ rates of at least 96, 192 and 384 kS/s respectively and disable the IQ filter. VU80, VU160 and VU250 use the main waterfall alone. Only the captured IQ band contains measurements. The waterfall starts at +12 dB unless a level is saved. The **Brightness** arrows adjust it in 3 dB steps. Press **W** to save the level. Point at the middle of a station to read its offset and the corresponding **Tune shift** setting. Reference IQ rates are 1 MS/s for VU and 48, 96 and 192 kS/s for SH10, SH20 and SH40 respectively.
+
+Service Info shows signal sync and fragment CRC activity, the received station ID (tentative or CRC-confirmed), text message, audio profile, video format, fragment and byte totals, and a separate Last fragment section with sequence number, CRC status, frequency offset, BER, EVM, estimated MER in dB (from the reported EVM), and deep-fade percentage. The receiver plays WVT8 wavelet pictures and Opus or Codec2 3200 speech in the embedded player. Select an external player in Output if desired. The playback worker converts the pictures to MPEG-2 video, passes Opus through and converts Codec2 speech to Opus in a local MPEG transport stream. Audio-only and video-only transmissions also work.
+
+The build uses the sibling `../avm-component` checkout and AVM 1.1.9 (`c917d54`) in `~/repoc/avm`. Set `AVM_COMPONENT_DIR` and `AVM_SOURCE_DIR` to use other locations. Playback requires the FFmpeg development libraries (libavcodec, libavformat and libavutil), libopus development files and libcodec2. With both sources present, `make` builds `avm_worker` alongside the receiver. For an existing worker elsewhere, set `avm` in the INI's `[paths]` section. For headless service monitoring use `--standard AVM --avm-submode SH10 --renderer embedded --run`. Choose `--renderer mpegts` to save a playable stream to a new file at the configured output path. To extract raw fragments directly, run `build/avm_worker 48000 s16 SH10 < input.iq > fragments.bin`.
 
 ### Audio Modes
 
@@ -310,7 +341,6 @@ first sample retained in that file.
 
 ### DVB-T local pilot correction
 
-The built-in DVB-T receiver also supports 1 MHz and 2 MHz channel bandwidths.
 During acquisition it aligns Viterbi output to the OFDM symbol phase and
 reduces wideband search work when timing correlation is weak.
 
@@ -541,14 +571,8 @@ live checks; that does not validate every listed radio/driver combination.
 Direct FUNcube Pro+, LimeSDR Mini and Pluto / PlutoSky RX1 are also implemented,
 with their hardware-specific validation limits listed in the Windows notes.
 
-DVB-T2 supports the implemented **8 MHz broadcast modes**, with 8–20 MS/s IQ
-input; 10 MS/s is a starting point. A B210-compatible receiver was also tested
-at 9,142,857 samples/s, close to the native 64/7 MHz DVB-T2 rate, while retaining
-8 MHz channel bandwidth. The device must actually support the selected rate.
-MISO, inter-frame time interleaving and type-2/sub-sliced PLPs are not supported.
 DAB audio supports Mode I DAB+ with EEP-A/B protection; legacy DAB/MP2 and UEP
-are not implemented. See [decoder details](docs/decoders.md), the
-[DVB-T2 component](components/dvbt2/README.md) and [DAB limitations](components/dab/README.md).
+are not implemented. See [decoder details](docs/decoders.md) and [DAB limitations](components/dab/README.md).
 
 ## Tested computers and practical limits
 
@@ -771,28 +795,6 @@ SDR/USB, decoding and display costs are additional. See the
 [reproducible benchmark](dev/bench_bandfilter.c). A different FFT plan may change
 rounding by one integer sample count; response, delay and strong-adjacent-signal
 rejection are checked by `make test-bandfilter test-iq-shift`.
-
-## AM-ATV reception
-
-Tune to the **video carrier** and select **Mode → AM-ATV**. Choose **PAL B/G** or **SECAM D/K** and set the mono FM sound carrier to **+5.5**, **+6.0** or **+6.5 MHz**. Start with 16 or 20 MS/s and leave **BW** off for colour and sound. The VSB channel filter is automatic. **BW** adds a narrower filter around the video carrier for DX. **Frame stacking** averages six consecutive fields on the internal display and HDMI above 10 MS/s. The standalone worker and replay tests are described in the [AM-ATV component guide](components/amatv/README.md).
-
-Under **Mode → AM-ATV → Video detection**, **Envelope** (default) recovers the picture from the signal amplitude. **Synchronous** follows the phase of the video carrier and falls back to envelope detection while acquiring it. Choose **Hybrid** when Envelope holds a rolling picture steady but Synchronous reveals more detail. Hybrid always takes line and field timing from Envelope and uses synchronous video whenever the carrier is locked.
-
-On one 28.43-second off-air PAL recording at 12 MS/s, Envelope and Hybrid each held sync on 1,414 of 1,421 fields. Hybrid also confirmed PAL burst on 693 of those fields, compared with 516 for Envelope. Synchronous alone held sync on 20 fields. These figures describe one weak signal.
-
-## FM-ATV reception
-
-Tune the wideband FM carrier, select **Mode → FM-ATV** and start reception. Use 20 MS/s as a starting point for PAL colour. **FM0** is the default detector, **FM1** uses an eight-point FFT phase detector, and **FM2** combines FM1 with a search for repeating vertical sync pulses. The internal screen and selected HDMI output show the same 4:3 PAL picture. Under the internal picture, the UTC timestamp appears alongside the callsign and locator configured in **Log → My Station**.
-
-**Service info** shows the current FM detector, sync, colour burst and audio indicators, video SNR, line and raster frequencies, and a received-field counter. A grey lamp means the detector is inactive, blue means it is listening, and green means it has detected a signal. In FM-ATV mode the receiver extracts the **6.552 MHz NICAM sound subcarrier** from the demodulated television signal while you stay tuned to the wideband FM television carrier. The NICAM lamp turns green when the decoder receives valid frames. Changing **BW** during reception updates the detectors as the available bandwidth crosses their thresholds. The [FM-ATV component guide](components/fmatv/README.md) lists the sample-rate and bandwidth requirements for each indicator.
-
-Above 10 MS/s, **Frame stacking** averages the last six PAL fields. Service info shows progress from **0/6** to **6/6**. Receiver Control can toggle stacking and select **FM0** (default), **FM1** or **FM2** during reception.
-
-### Analog receiver origins and references
-
-The AM-ATV worker, VSB filter, picture-carrier tracker, Hybrid detector routing and SECAM colour decoder were developed in this repository. AM-ATV shares the raster timing, PAL colour decoder, FM sound demodulation and field display with the FM-ATV integration. The television parameters follow the conventional analog systems described in ITU-R BT.470. [AM-ATV source and replay tests](components/amatv/) · [ITU-R BT.470](https://www.itu.int/rec/R-REC-BT.470/en)
-
-FM-ATV integrates Rob Hardenberg’s **atv-receiver-analog**. Its FM video de-emphasis follows the historical ITU-R F.405-1 characteristic. FM1 follows the eight-point phase detection method in Leif Åsbrink’s Linrad `fmfix()`, which FM2 also uses. The NICAM monitor incorporates a decoder from PE1ITR’s separate Apache-2.0 NICAM project. [Source provenance and notices](docs/credits.md#analog-television) · [ITU-R F.405-1](https://www.itu.int/rec/R-REC-F.405/en)
 
 ## DAB reception
 
@@ -1202,3 +1204,9 @@ Thanks to the authors and contributors of LeanSDR / LeanDVB, xdsopl LDPC,
 OnAir, gr-dvbt2, Linrad and the SDR, media and GUI libraries used here. Full attribution,
 component licenses and source provenance are in
 [licenses and acknowledgements](docs/credits.md).
+
+### Analog receiver origins and references
+
+The AM-ATV worker, VSB filter, picture-carrier tracker, Hybrid detector routing and SECAM colour decoder were developed in this repository. AM-ATV shares the raster timing, PAL colour decoder, FM sound demodulation and field display with the FM-ATV integration. The television parameters follow the conventional analog systems described in ITU-R BT.470. [AM-ATV source and replay tests](components/amatv/) · [ITU-R BT.470](https://www.itu.int/rec/R-REC-BT.470/en)
+
+FM-ATV integrates Rob Hardenberg’s **atv-receiver-analog**. Its FM video de-emphasis follows the historical ITU-R F.405-1 characteristic. FM1 follows the eight-point phase detection method in Leif Åsbrink’s Linrad `fmfix()`, which FM2 also uses. The NICAM monitor incorporates a decoder from PE1ITR’s separate Apache-2.0 NICAM project. [Source provenance and notices](docs/credits.md#analog-television) · [ITU-R F.405-1](https://www.itu.int/rec/R-REC-F.405/en)
