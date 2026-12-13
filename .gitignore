@@ -41,6 +41,7 @@ target/
 *.jpeg
 !/docs/images/linrad-dvb-dvbt2.png
 !/docs/images/linrad-dvb-diginicam.png
+!/docs/images/linrad-dvb-am-atv.png
 
 # Local Knucker USB implementation and captured initialization data.
 /components/knucker/private/

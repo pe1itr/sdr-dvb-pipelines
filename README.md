@@ -172,6 +172,8 @@ Under **Mode → AM-ATV → Video detection**, **Envelope** (default) recovers t
 
 On one 28.43-second off-air PAL recording at 12 MS/s, Envelope and Hybrid each held sync on 1,414 of 1,421 fields. Hybrid also confirmed PAL burst on 693 of those fields, compared with 516 for Envelope. Synchronous alone held sync on 20 fields. These figures describe one weak signal.
 
+![Linrad DVB receiving the PE1ITR PAL test card on 434.750 MHz in AM-ATV mode](docs/images/linrad-dvb-am-atv.png)
+
 #### AVM
 
 Linrad DVB supports six AVM submodes under **Mode → Video Modes → AVM**. Choose **VU80, VU160, VU250, SH10, SH20 or SH40**. The number gives the occupied bandwidth in kHz. Credit for the AVM modem goes to **M0DTS**. [M0DTS’s AVM project on GitHub](https://github.com/m0dts/avm)
