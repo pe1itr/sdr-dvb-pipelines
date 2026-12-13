@@ -10,6 +10,7 @@
 #include <math.h>
 #include <sys/socket.h>
 #define IQ_VIEW_ROWS 180
+#define IQ_PLOT_RIGHT_MARGIN 40
 typedef struct {
     GtkWidget *area, *floor_controls, *span_controls, *level_buttons[4], *filter_toggle, *filter_controls;
     int fd, port, rows;
@@ -30,7 +31,7 @@ typedef struct {
 static gboolean iq_view_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
     IQView *v = data;
     double w=gtk_widget_get_allocated_width(widget), h=gtk_widget_get_allocated_height(widget);
-    double left=65, right=w-40, wf=5, wh=h/2-32;
+    double left=65, right=w-IQ_PLOT_RIGHT_MARGIN, wf=5, wh=h/2-32;
     double top=h/2+25, bottom=h-30;
     double floor=v->mt_scan ? v->mt_floor : v->floor, span=v->mt_scan ? v->mt_span : v->span;
     cairo_set_source_rgb(cr, 0,0,0); cairo_paint(cr);

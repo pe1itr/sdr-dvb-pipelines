@@ -209,9 +209,11 @@ The same decoder can also pick up NICAM audio from the 6.552 MHz subcarrier in a
 
 **Audio Modes → digiNICAM** receives a PzN stereo link. Choose **Auto**, or select QPSK at 80, 112, 192 or 256 kbit/s per channel, or DX (4GFSK) at 80, 112 or 192. Tune an IQ input to the carrier. For a detected QPSK signal the constellation shows measured, carrier-corrected symbols before the symbol decision. For DX (4GFSK) the same plot shows trellis soft bits, MSB horizontally and LSB vertically. Positive values favor 1 and negative values favor 0. Service info shows the selected and detected submode, frame sync, audio CRC, the station ID once all eight character positions have been received, the frame counter and the two received header data bytes in hexadecimal. Playback uses the local audio device and supports the same mute and RTP/Opus output as NICAM-728. The native decoder uses 32 kHz stereo internally.
 
-V2.14 InfoData appears in Service Info, including full RadioText, broadcast clock, programme type, Music/Speech, TA and logo fragment progress. A completed JPEG appears to the right of the VU meter. The status endpoint exposes these fields in the `diginicam` array and provides a `logo_url` for the completed image. **Output → RTP en UECP** forwards PS and changed RadioText to the configured UECP destination. UECP carries the first 64 characters, replacing characters outside printable ASCII with `?`. An empty RadioText clears the downstream text.
+V2.14 InfoData appears in Service Info, including full RadioText, broadcast clock, programme type, Music/Speech, TA and logo fragment progress. A completed JPEG appears between the signal meter and the VU meter. The status endpoint exposes these fields in the `diginicam` array and provides a `logo_url` for the completed image. **Output → RTP en UECP** forwards PS and changed RadioText to the configured UECP destination. UECP carries the first 64 characters, replacing characters outside printable ASCII with `?`. An empty RadioText clears the downstream text.
 
 The mode PE1PZN calls **NICAM B/G** on his website is compatible with this receiver’s [NICAM-728 mode](#nicam-728). This receiver does not implement **NICAM I**.
+
+![Linrad DVB receiving digiNICAM at 1285 MHz](docs/images/linrad-dvb-diginicam.png)
 
 ## Weak-signal and DX reception
 

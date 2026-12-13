@@ -6932,7 +6932,9 @@ static void gui(App *a, gboolean start_usb) {
     gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(lower_scroll), work.height*.55);
     gtk_widget_set_vexpand(lower_scroll,FALSE);
     gtk_container_add(GTK_CONTAINER(lower_scroll), a->lower);
-    gtk_grid_attach(GTK_GRID(a->dashboard), lower_scroll, 0, 1, 1, 1);
+    GtkWidget *lower_row=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,0);
+    gtk_box_pack_start(GTK_BOX(lower_row),lower_scroll,TRUE,TRUE,0);
+    gtk_grid_attach(GTK_GRID(a->dashboard),lower_row,0,1,1,1);
     /* Stack Status below Service info and the meter below Received video. */
     GtkWidget *receiver_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *decoder=decoder_view_create(&a->decoder_view);
@@ -7092,8 +7094,16 @@ static void gui(App *a, gboolean start_usb) {
     a->pzn_logo=gtk_image_new();
     gtk_widget_set_tooltip_text(a->pzn_logo,"digiNICAM");
     gtk_widget_set_no_show_all(a->pzn_logo,TRUE);
-    gtk_box_pack_end(GTK_BOX(receiver_row),a->pzn_logo,FALSE,FALSE,0);
-    gtk_box_pack_end(GTK_BOX(receiver_row),decoder_audio_meter_create(&a->decoder_view),FALSE,FALSE,0);
+    gtk_widget_set_size_request(a->pzn_logo,PZN_LOGO_WIDTH,PZN_LOGO_HEIGHT);
+    gtk_widget_set_halign(a->pzn_logo,GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(a->pzn_logo,GTK_ALIGN_START);
+    g_object_set(a->pzn_logo,"yalign",0.0,NULL);
+    gtk_box_pack_end(GTK_BOX(receiver_row),a->pzn_logo,TRUE,TRUE,0);
+    GtkWidget *vu=decoder_audio_meter_create(&a->decoder_view);
+    gtk_widget_set_margin_end(vu,IQ_PLOT_RIGHT_MARGIN);
+    gtk_widget_set_margin_top(vu,6);
+    gtk_widget_set_margin_bottom(vu,6);
+    gtk_box_pack_end(GTK_BOX(lower_row),vu,FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(a->lower), receiver_row, FALSE, FALSE, 0);
     create_mode_renderer(a);
     create_tci(a,usb_error ? usb_error->message : NULL);

@@ -37,7 +37,7 @@ static void logo_fragment(PznService *s, const guint8 *p, gsize size)
     if (bytes>=4 && s->fragments[0]==0xff && s->fragments[1]==0xd8 &&
         s->fragments[bytes-2]==0xff && s->fragments[bytes-1]==0xd9) {
         GInputStream *stream=g_memory_input_stream_new_from_data(s->fragments,bytes,NULL);
-        s->preview=gdk_pixbuf_new_from_stream_at_scale(stream,144,81,TRUE,NULL,NULL);
+        s->preview=gdk_pixbuf_new_from_stream_at_scale(stream,PZN_LOGO_WIDTH,PZN_LOGO_HEIGHT,TRUE,NULL,NULL);
         g_object_unref(stream);
     }
     if (s->preview) s->jpeg=g_bytes_new_take(g_steal_pointer(&s->fragments),bytes);

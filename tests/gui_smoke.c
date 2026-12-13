@@ -3725,6 +3725,25 @@ static gboolean exercise_diginicam(gpointer data) {
         g_assert_cmpint(a->pzn_info.received,==,parts-j);
         g_assert_cmpint(gtk_widget_get_visible(a->pzn_logo),==,j==0);
     }
+    gtk_container_check_resize(GTK_CONTAINER(a->window));
+    GtkWidget *vu=a->decoder_view.audio_meter, *plot=a->iq_view.area;
+    gint vu_x,logo_x,logo_y,meter_x,meter_y,service_y,constellation_y;
+    g_assert_true(gtk_widget_translate_coordinates(vu,plot,0,0,&vu_x,NULL));
+    g_assert_cmpint(vu_x+gtk_widget_get_allocated_width(vu),==,
+                    gtk_widget_get_allocated_width(plot)-IQ_PLOT_RIGHT_MARGIN);
+    g_assert_true(gtk_widget_translate_coordinates(a->pzn_logo,plot,0,0,&logo_x,&logo_y));
+    GtkWidget *meter=a->iq_view.meter.area;
+    g_assert_true(gtk_widget_translate_coordinates(meter,plot,0,0,&meter_x,&meter_y));
+    GtkWidget *constellation=gtk_widget_get_parent(a->decoder_view.area);
+    g_assert_true(gtk_widget_translate_coordinates(constellation,plot,0,0,NULL,&constellation_y));
+    g_assert_true(gtk_widget_translate_coordinates(a->decoder_view.service_frame,plot,0,0,NULL,&service_y));
+    g_assert_cmpint(logo_y,==,constellation_y);
+    g_assert_cmpint(logo_y,==,service_y);
+    g_assert_cmpint(logo_y,==,meter_y);
+    g_assert_cmpint(logo_x,>=,meter_x+gtk_widget_get_allocated_width(meter));
+    g_assert_cmpint(logo_x+PZN_LOGO_WIDTH,<=,vu_x);
+    g_assert_cmpint(gtk_widget_get_allocated_width(a->pzn_logo),==,PZN_LOGO_WIDTH);
+    g_assert_cmpint(gtk_widget_get_allocated_height(a->pzn_logo),==,PZN_LOGO_HEIGHT);
     GBytes *received=network_pzn_logo(a);
     g_assert_nonnull(received);
     g_assert_cmpmem(g_bytes_get_data(received,NULL),g_bytes_get_size(received),jpeg,size);

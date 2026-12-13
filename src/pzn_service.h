@@ -3,6 +3,9 @@
 #include <gtk/gtk.h>
 #include <json-c/json.h>
 
+#define PZN_LOGO_WIDTH 256
+#define PZN_LOGO_HEIGHT 144
+
 typedef struct {
     char ps[9], *rt, *pty_name;
     gboolean have_clock, have_programme, music, ta;

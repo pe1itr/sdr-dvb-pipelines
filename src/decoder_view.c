@@ -13,7 +13,8 @@
 static gboolean draw_audio_meter(GtkWidget *widget,cairo_t *cr,gpointer data) {
     DecoderView *v=data;
     const double height=gtk_widget_get_allocated_height(widget);
-    const double x=(gtk_widget_get_allocated_width(widget)-92)*.5;
+    const double width=gtk_widget_get_allocated_width(widget);
+    const double x=(width-92)*.5;
     const double top=23, bottom=height-33, step=(bottom-top)/30;
     gboolean fresh=v->active && v->audio_time && g_get_monotonic_time()-v->audio_time<500000;
 
@@ -27,12 +28,15 @@ static gboolean draw_audio_meter(GtkWidget *widget,cairo_t *cr,gpointer data) {
     cairo_show_text(cr,"L");
     cairo_move_to(cr,40,15);
     cairo_show_text(cr,"R");
-    cairo_move_to(cr,59,15);
+    cairo_text_extents_t ext;
+    cairo_text_extents(cr,"dBFS",&ext);
+    cairo_move_to(cr,width-x-ext.x_bearing-ext.width,15);
     cairo_show_text(cr,"dBFS");
     for (int db=0;db>=-60;db-=12) {
         char label[8];
         g_snprintf(label,sizeof(label),"%d",db);
-        cairo_move_to(cr,62,top-db*step/2+4);
+        cairo_text_extents(cr,label,&ext);
+        cairo_move_to(cr,width-x-ext.x_bearing-ext.width,top-db*step/2+4);
         cairo_show_text(cr,label);
     }
     for (int ch=0;ch<2;ch++) {
