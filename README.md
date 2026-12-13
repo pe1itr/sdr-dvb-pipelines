@@ -200,6 +200,9 @@ Select WBFM-OIRT for FM stations using polar stereo with a 31.25 kHz subcarrier.
 #### NICAM-728
 
 This mode receives stereo audio over a direct NICAM link between transmitter and receiver.
+It is compatible with the NICAM-728 standard. The studio link uses the 11 additional-data bits in each NICAM frame for optional metadata. During an RDS RadioText message, the transmitter alternates between two types of frames. A station ID frame (AD10 = 0) carries one ASCII character of the eight-character station ID and its position. A RadioText frame (AD10 = 1, AD9–8 = 0) carries one byte of the UECP RadioText message in AD0–7.
+
+**Output → RTP en UECP** lets you configure the UECP destination. When UECP output is enabled, the receiver forwards changed RadioText to that destination.
 
 The same decoder can also pick up NICAM audio from the 6.552 MHz subcarrier in a demodulated video multiplex.
 
@@ -209,7 +212,7 @@ The same decoder can also pick up NICAM audio from the 6.552 MHz subcarrier in a
 
 **Audio Modes → digiNICAM** receives a PzN stereo link. Choose **Auto**, or select QPSK at 80, 112, 192 or 256 kbit/s per channel, or DX (4GFSK) at 80, 112 or 192. Tune an IQ input to the carrier. For a detected QPSK signal the constellation shows measured, carrier-corrected symbols before the symbol decision. For DX (4GFSK) the same plot shows trellis soft bits, MSB horizontally and LSB vertically. Positive values favor 1 and negative values favor 0. Service info shows the selected and detected submode, frame sync, audio CRC, the station ID once all eight character positions have been received, the frame counter and the two received header data bytes in hexadecimal. Playback uses the local audio device and supports the same mute and RTP/Opus output as NICAM-728. The native decoder uses 32 kHz stereo internally.
 
-V2.14 InfoData appears in Service Info, including full RadioText, broadcast clock, programme type, Music/Speech, TA and logo fragment progress. A completed JPEG appears between the signal meter and the VU meter. The status endpoint exposes these fields in the `diginicam` array and provides a `logo_url` for the completed image. **Output → RTP en UECP** forwards PS and changed RadioText to the configured UECP destination. UECP carries the first 64 characters, replacing characters outside printable ASCII with `?`. An empty RadioText clears the downstream text.
+V2.14 InfoData appears in Service Info, including full RadioText, broadcast clock, programme type, Music/Speech, TA and logo fragment progress. A completed JPEG appears between the signal meter and the VU meter. The status endpoint exposes these fields in the `diginicam` array and provides a `logo_url` for the completed image. digiNICAM uses the same UECP output as NICAM-728 and sends the station ID as PS along with changed RadioText.
 
 The mode PE1PZN calls **NICAM B/G** on his website is compatible with this receiver’s [NICAM-728 mode](#nicam-728). This receiver does not implement **NICAM I**.
 
