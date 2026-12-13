@@ -4,12 +4,12 @@
 #include <math.h>
 #include <string.h>
 
-/* Coordinates of the cell centre, in degrees. Accept the same 2–8 character
+/* Coordinates of the cell centre, in degrees. Accept the same 2–12 character
  * locators as My Station; callers trim surrounding whitespace. */
 static inline gboolean maidenhead_center(const char *locator, double *latitude, double *longitude) {
     size_t length=locator ? strlen(locator) : 0;
-    if (length<2 || length>8 || length%2) return FALSE;
-    const int divisions[]={18,10,24,10};
+    if (length<2 || length>12 || length%2) return FALSE;
+    const int divisions[]={18,10,24,10,24,10};
     double lon=-180, lat=-90, width=360, height=180;
     for (size_t i=0;i<length;i+=2) {
         int base=(i/2)%2 ? '0' : 'A';

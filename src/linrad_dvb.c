@@ -176,7 +176,7 @@ typedef struct {
     GtkWidget *status_endpoint_bind, *status_endpoint_port, *status_endpoint_message;
     GtkWidget *logbook_item, *logbook_dialog, *logbook_view, *logbook_message;
     GtkListStore *logbook_store;
-    GtkWidget *my_station_item, *my_station_dialog, *my_callsign, *my_locator, *my_station_error;
+    GtkWidget *my_station_item, *my_station_dialog, *my_callsign, *my_locator, *my_email, *my_station_error;
     GtkWidget *bearing_item, *bearing_dialog, *bearing_from, *bearing_target;
     GtkWidget *bearing_distance, *bearing_direction, *bearing_message;
     gboolean recording, record_pending;
@@ -2763,8 +2763,11 @@ typedef struct {
     App *app;
     GtkWidget *service, *provider, *frequency, *points, *direction, *error;
     GtkWidget *fields[LOG_COLUMNS];
-    char *path, **original, *suggested_serial;
+    char *path, **original, *previous_edition;
+    int previous_band;
     GPtrArray *serial_history;
+    GKeyFile *contests;
+    gboolean explicit_contest, updating_contest;
     const char *mode;
     char symbol_rate[32], bandwidth[32], fec[32];
     int edit_index; /* original file position, independent of table sorting */
@@ -2775,6 +2778,18 @@ static char *reception_log_path(App *a) {
     char *path=g_canonicalize_filename(configured && *configured ? configured : "reception-log.csv",a->directory);
     g_free(configured); return path;
 }
+static void update_atv_code_sum(GtkEntry *field, GtkLabel *label) {
+    const char *code=gtk_entry_get_text(field);
+    char text[16]="";
+    if (reception_atv_code_complete(code)) {
+        int sum=0;
+        for (const char *p=code;*p;++p) sum+=*p-'0';
+        g_snprintf(text,sizeof(text),"Som: %d",sum);
+    }
+    gtk_label_set_text(label,text);
+}
+
+#include "contest_log_ui.h"
 static void show_reception_editor(App *a,char **row,int edit_index);
 /* Return the saved TII codes for this ensemble; NULL means the log could not be read. */
 static GHashTable *dab_logged_tii(const char *ensemble,gpointer data) {
@@ -2813,8 +2828,9 @@ static void logbook_refresh(App *a);
 static void reception_entry_free(gpointer data) {
     ReceptionEntry *entry=data;
     entry->app->reception_dialog=NULL;
+    g_clear_pointer(&entry->contests,g_key_file_unref);
     g_clear_pointer(&entry->serial_history,g_ptr_array_unref);
-    g_strfreev(entry->original); g_free(entry->suggested_serial); g_free(entry->path); g_free(entry);
+    g_strfreev(entry->original); g_free(entry->previous_edition); g_free(entry->path); g_free(entry);
 }
 
 static gboolean prepare_manual_reports(ReceptionEntry *entry, char **row, GError **error) {
@@ -2850,6 +2866,9 @@ static void reception_response(GtkDialog *dialog, gint response, gpointer data) 
                 char hz[G_ASCII_DTOSTR_BUF_SIZE];
                 g_ascii_formatd(hz,sizeof(hz),"%.0f",gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency))*1e6);
                 row[j]=g_strdup(hz);
+            } else if (j==LOG_EDITION) {
+                const char *id=gtk_combo_box_get_active_id(GTK_COMBO_BOX(entry->fields[j]));
+                row[j]=g_strdup(id ? id : "");
             } else if (j==LOG_ATV_DIRECTION) {
                 int direction=gtk_combo_box_get_active(GTK_COMBO_BOX(entry->direction));
                 row[j]=g_strdup(directions[MAX(0,direction)]);
@@ -2866,6 +2885,11 @@ static void reception_response(GtkDialog *dialog, gint response, gpointer data) 
             for (char *p=row[j];*p;++p) if (!g_ascii_isdigit(*p)) valid=FALSE;
             if (!isfinite(g_ascii_strtod(row[j],NULL)) || g_ascii_strtod(row[j],NULL)<=0) valid=FALSE;
         }
+        gboolean scope_changed=entry->edit_index<0 || strcmp(row[LOG_EDITION],entry->original[LOG_EDITION]) ||
+            strcmp(row[LOG_TIME],entry->original[LOG_TIME]) || strcmp(row[LOG_FREQUENCY],entry->original[LOG_FREQUENCY]) ||
+            strcmp(row[LOG_MODE],entry->original[LOG_MODE]);
+        gboolean match=!*row[LOG_EDITION] || !scope_changed || (contest_atv_mode(row[LOG_MODE]) &&
+            contest_matches(entry->contests,row[LOG_EDITION],contest_band_index(row[LOG_FREQUENCY]),time));
         if (time) {
             GDateTime *utc=g_date_time_to_utc(time);
             g_free(row[LOG_TIME]); row[LOG_TIME]=g_date_time_format(utc,"%Y-%m-%dT%H:%M:%S.%fZ");
@@ -2874,6 +2898,8 @@ static void reception_response(GtkDialog *dialog, gint response, gpointer data) 
         gboolean saved=FALSE;
         if (!valid) g_set_error_literal(&error,G_FILE_ERROR,G_FILE_ERROR_INVAL,
             "Enter an ISO timestamp with timezone, a positive frequency and a digital mode. SR/BW must be positive whole numbers or empty.");
+        else if (!match) g_set_error_literal(&error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,
+            "Choose a participation matching the QSO time, ATV mode and band, or select No contest.");
         else if (prepare_manual_reports(entry,row,&error)) {
             if (entry->edit_index>=0)
                 saved=reception_log_replace(entry->path,entry->edit_index,entry->original,row,&error);
@@ -2892,15 +2918,16 @@ static void reception_response(GtkDialog *dialog, gint response, gpointer data) 
     gtk_widget_destroy(GTK_WIDGET(dialog));
 }
 
-static void update_atv_code_sum(GtkEntry *field, GtkLabel *label) {
-    const char *code=gtk_entry_get_text(field);
-    char text[16]="";
-    if (reception_atv_code_complete(code)) {
-        int sum=0;
-        for (const char *p=code;*p;++p) sum+=*p-'0';
-        g_snprintf(text,sizeof(text),"Som: %d",sum);
-    }
-    gtk_label_set_text(label,text);
+static void uppercase_insert(GtkEditable *editable,const char *text,gint length,gint *position,gpointer data) {
+    (void)data;
+    g_autofree char *upper=g_ascii_strup(text,length);
+    if (!strncmp(text,upper,length<0 ? strlen(upper) : (size_t)length)) return;
+    g_signal_stop_emission_by_name(editable,"insert-text");
+    gtk_editable_insert_text(editable,upper,-1,position);
+}
+
+static void uppercase_entry(GtkWidget *field) {
+    g_signal_connect(field,"insert-text",G_CALLBACK(uppercase_insert),NULL);
 }
 
 static const int reception_field_order[]={
@@ -2908,22 +2935,61 @@ static const int reception_field_order[]={
     LOG_SYMBOL_RATE, LOG_BANDWIDTH, LOG_FEC, LOG_RDS_PI, LOG_RDS_PS,
     LOG_HIS_CALLSIGN, LOG_HIS_LOCATOR, LOG_HIS_REPORT, LOG_HIS_SERIAL, LOG_ATV_RX_CODE, LOG_ATV_DIRECTION,
     LOG_ATV_POINTS,
-    LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_MY_REPORT, LOG_MY_SERIAL
+    LOG_MY_CALLSIGN, LOG_MY_LOCATOR, LOG_MY_REPORT, LOG_MY_SERIAL, LOG_EDITION, LOG_TX_CODE, LOG_EMAIL
 };
 G_STATIC_ASSERT(G_N_ELEMENTS(reception_field_order)==LOG_COLUMNS);
 
 static void update_reception_serial(GtkWidget *widget, ReceptionEntry *entry) {
-    (void)widget;
-    int band=reception_band(gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency))*1e6);
-    GDateTime *time=g_date_time_new_from_iso8601(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_TIME])),NULL);
+    if (entry->updating_contest) return;
+    entry->updating_contest=TRUE;
+    GtkComboBox *choice=GTK_COMBO_BOX(entry->fields[LOG_EDITION]);
+    if (widget==GTK_WIDGET(choice)) entry->explicit_contest=TRUE;
+    double hz=gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency))*1e6;
+    int band=reception_band(hz);
+    char frequency[G_ASCII_DTOSTR_BUF_SIZE];
+    g_ascii_dtostr(frequency,sizeof(frequency),hz);
+    int index=contest_band_index(frequency);
+    g_autoptr(GDateTime) time=g_date_time_new_from_iso8601(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_TIME])),NULL);
+    if (!entry->explicit_contest && entry->contests) {
+        g_auto(GStrv) groups=g_key_file_get_groups(entry->contests,NULL);
+        const char *match="";
+        if (contest_atv_mode(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_MODE])))) {
+            for (char **id=groups;*id;++id) if (contest_matches(entry->contests,*id,index,time)) {
+                if (*match) { match=""; break; }
+                match=*id;
+            }
+        }
+        gtk_combo_box_set_active_id(choice,match);
+    }
+    const char *id=gtk_combo_box_get_active_id(choice);
+    if (!id) id="";
+    gtk_widget_set_sensitive(entry->fields[LOG_TX_CODE],*id!=0);
+    gtk_widget_set_sensitive(entry->fields[LOG_EMAIL],*id!=0);
+    gboolean original=entry->edit_index>=0 && !strcmp(id,entry->original[LOG_EDITION]);
+    gboolean same_band=original && index==contest_band_index(entry->original[LOG_FREQUENCY]);
+    g_autofree char *code=NULL;
+    if (same_band) code=g_strdup(entry->original[LOG_TX_CODE]);
+    else if (*id && index>=0 && entry->contests) code=contest_value(entry->contests,id,contest_bands[index].name);
+    gboolean changed=g_strcmp0(entry->previous_edition,id)!=0;
+    if (changed || index!=entry->previous_band) gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TX_CODE]),code ? code : "");
+    entry->previous_band=index;
+    if (changed) {
+        g_free(entry->previous_edition); entry->previous_edition=g_strdup(id);
+        const int fields[]={LOG_MY_CALLSIGN,LOG_MY_LOCATOR,LOG_EMAIL};
+        const char *keys[]={"my_callsign","my_locator","my_email"};
+        for (unsigned i=0;i<G_N_ELEMENTS(fields);++i) {
+            g_autofree char *value=*id && !original && entry->contests ? contest_value(entry->contests,id,keys[i]) : NULL;
+            gtk_entry_set_text(GTK_ENTRY(entry->fields[fields[i]]),value ? value : entry->original[fields[i]]);
+        }
+    }
     GtkEntry *field=GTK_ENTRY(entry->fields[LOG_MY_SERIAL]);
-    const char *current=gtk_entry_get_text(field);
-    gboolean suggest=!*current || !g_strcmp0(current,entry->suggested_serial);
-    g_free(entry->suggested_serial);
-    entry->suggested_serial=entry->serial_history ? reception_next_serial(entry->serial_history,band,time) : NULL;
-    if (time) g_date_time_unref(time);
-    gtk_entry_set_placeholder_text(field,band>=0 ? "001" : NULL);
-    if (suggest) gtk_entry_set_text(field,entry->suggested_serial ? entry->suggested_serial : "");
+    if (!*gtk_entry_get_text(field) && entry->serial_history &&
+        contest_atv_mode(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_MODE]))) &&
+        contest_matches(entry->contests,id,index,time)) {
+        g_autofree char *next=reception_next_serial(entry->serial_history,band,id);
+        if (next) gtk_entry_set_text(field,next);
+    }
+    entry->updating_contest=FALSE;
 }
 
 static void show_reception_editor(App *a, char **row, int edit_index) {
@@ -2940,6 +3006,9 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
             entry->original[LOG_MY_CALLSIGN+i]=value ? value : g_strdup("");
         }
     }
+    char *contest_path=NULL;
+    entry->contests=contest_load(a,&contest_path,NULL,NULL);
+    g_free(contest_path);
     row=entry->original;
     gboolean manual=!strcmp(row[LOG_SOURCE],"manual");
     entry->mode=entry->original[LOG_MODE]; entry->path=reception_log_path(a);
@@ -2953,23 +3022,30 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     g_signal_connect_object(a->window,"destroy",G_CALLBACK(gtk_widget_destroy),dialog,G_CONNECT_SWAPPED);
     a->reception_dialog=dialog;
     g_object_set_data_full(G_OBJECT(dialog),"reception-entry",entry,reception_entry_free);
-    GtkWidget *grid=gtk_grid_new();
-    gtk_grid_set_row_spacing(GTK_GRID(grid),6); gtk_grid_set_column_spacing(GTK_GRID(grid),12);
-    gtk_container_set_border_width(GTK_CONTAINER(grid),12);
     GtkWidget *scroll=gtk_scrolled_window_new(NULL,NULL);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_AUTOMATIC,GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),GTK_POLICY_NEVER,GTK_POLICY_AUTOMATIC);
     gtk_widget_set_vexpand(scroll,TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog),1100,620);
     gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),scroll);
-    gtk_container_add(GTK_CONTAINER(scroll),grid);
+    GtkWidget *form=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);
+    gtk_container_set_border_width(GTK_CONTAINER(form),12);
+    gtk_container_add(GTK_CONTAINER(scroll),form);
+    GtkWidget *groups=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
+    gtk_box_pack_start(GTK_BOX(form),groups,FALSE,FALSE,0);
     const char *labels[]={"Time (UTC)","Frequency (MHz)","Service name","Provider name","Mode","TII","Source",
         "Symbol rate (baud)","Bandwidth (Hz)","FEC","ATV points (optional)","ATV direction (optional)","My Callsign","My Locator","RDS PI","RDS PS","ATV contestcode",
-        "His Callsign","His report","His serial","My report","My serial","His Locator"};
-    int column=0, line=0;
+        "His Callsign","His report","His serial","My report","My serial","His Locator","Contest","My transmitted code","My contest email"};
+    GtkWidget *grid=NULL;
+    gboolean station_fields=FALSE;
+    int line=0;
     for (int position=0;position<LOG_COLUMNS;++position,++line) {
         int i=reception_field_order[position];
-        if (i==LOG_HIS_CALLSIGN || i==LOG_MY_CALLSIGN) {
-            column+=3;
+        if (!grid || i==LOG_HIS_CALLSIGN || i==LOG_MY_CALLSIGN) {
+            grid=gtk_grid_new();
+            gtk_grid_set_row_spacing(GTK_GRID(grid),6);
+            gtk_grid_set_column_spacing(GTK_GRID(grid),8);
+            gtk_widget_set_valign(grid,GTK_ALIGN_START);
+            gtk_box_pack_start(GTK_BOX(groups),grid,TRUE,TRUE,0);
+            station_fields=i!=LOG_TIME;
             line=0;
         }
         GtkWidget *field;
@@ -2977,6 +3053,17 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
             field=gtk_spin_button_new_with_range(0,1000000,.000001);
             gtk_spin_button_set_digits(GTK_SPIN_BUTTON(field),6);
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(field),g_ascii_strtod(row[i],NULL)/1e6);
+        } else if (i==LOG_EDITION) {
+            field=gtk_combo_box_text_new();
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(field),"","No contest");
+            GList *cells=gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(field));
+            if (cells) g_object_set(cells->data,"ellipsize",PANGO_ELLIPSIZE_END,"max-width-chars",32,NULL);
+            g_list_free(cells);
+            contest_add_saved(GTK_COMBO_BOX_TEXT(field),entry->contests);
+            if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(field),row[i])) {
+                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(field),row[i],row[i]);
+                gtk_combo_box_set_active_id(GTK_COMBO_BOX(field),row[i]);
+            }
         } else if (i==LOG_ATV_DIRECTION) {
             field=gtk_combo_box_text_new();
             gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(field),"Not specified");
@@ -2984,19 +3071,21 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
             gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(field),"TWO-WAY");
             gtk_combo_box_set_active(GTK_COMBO_BOX(field),!strcmp(row[i],"ONE-WAY") ? 1 : !strcmp(row[i],"TWO-WAY") ? 2 : 0);
         } else {
-            field=gtk_entry_new(); gtk_entry_set_text(GTK_ENTRY(field),row[i]);
+            field=gtk_entry_new();
+            if (reception_station_field(i)) uppercase_entry(field);
+            gtk_entry_set_text(GTK_ENTRY(field),row[i]);
             if (manual && (i==LOG_HIS_REPORT || i==LOG_MY_REPORT)) {
                 if (edit_index<0) gtk_entry_set_text(GTK_ENTRY(field),"B");
                 gtk_widget_set_tooltip_text(field,"ATV report: B0 to B5");
             }
-            if (column>0) gtk_entry_set_width_chars(GTK_ENTRY(field),10);
+            if (station_fields) gtk_entry_set_width_chars(GTK_ENTRY(field),10);
             if (i==LOG_ATV_RX_CODE) {
                 gtk_entry_set_input_purpose(GTK_ENTRY(field),GTK_INPUT_PURPOSE_DIGITS);
                 gtk_entry_set_placeholder_text(GTK_ENTRY(field),"4 digits (optional)");
                 GtkWidget *sum=gtk_label_new(NULL);
                 gtk_label_set_width_chars(GTK_LABEL(sum),7);
                 gtk_label_set_xalign(GTK_LABEL(sum),0);
-                gtk_grid_attach(GTK_GRID(grid),sum,column+2,line,1,1);
+                gtk_grid_attach(GTK_GRID(grid),sum,2,line,1,1);
                 g_signal_connect_object(field,"changed",G_CALLBACK(update_atv_code_sum),sum,0);
                 update_atv_code_sum(GTK_ENTRY(field),GTK_LABEL(sum));
             }
@@ -3005,18 +3094,19 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
         entry->fields[i]=field;
         GtkWidget *label=gtk_label_new(labels[i]);
         gtk_widget_set_halign(label,GTK_ALIGN_START);
-        gtk_grid_attach(GTK_GRID(grid),label,column,line,1,1);
-        gtk_widget_set_hexpand(field,TRUE); gtk_grid_attach(GTK_GRID(grid),field,column+1,line,1,1);
+        gtk_grid_attach(GTK_GRID(grid),label,0,line,1,1);
+        gtk_widget_set_hexpand(field,TRUE); gtk_grid_attach(GTK_GRID(grid),field,1,line,1,1);
     }
     entry->service=entry->fields[LOG_SERVICE]; entry->provider=entry->fields[LOG_PROVIDER];
     entry->frequency=entry->fields[LOG_FREQUENCY]; entry->points=entry->fields[LOG_ATV_POINTS];
     entry->direction=entry->fields[LOG_ATV_DIRECTION];
-    if (edit_index<0 && reception_uses_serial_sequence(row)) {
-        entry->serial_history=reception_log_read(entry->path,NULL);
-        update_reception_serial(entry->frequency,entry);
-        g_signal_connect(entry->fields[LOG_TIME],"changed",G_CALLBACK(update_reception_serial),entry);
-        g_signal_connect(entry->frequency,"value-changed",G_CALLBACK(update_reception_serial),entry);
-    }
+    entry->explicit_contest=edit_index>=0;
+    entry->serial_history=reception_log_read(entry->path,NULL);
+    update_reception_serial(NULL,entry);
+    g_signal_connect(entry->fields[LOG_EDITION],"changed",G_CALLBACK(update_reception_serial),entry);
+    g_signal_connect(entry->fields[LOG_TIME],"changed",G_CALLBACK(update_reception_serial),entry);
+    g_signal_connect(entry->fields[LOG_MODE],"changed",G_CALLBACK(update_reception_serial),entry);
+    g_signal_connect(entry->frequency,"value-changed",G_CALLBACK(update_reception_serial),entry);
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->points),"Leave empty for ordinary reception");
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->fields[LOG_TII]),"DAB only, when known");
     const char *hint=!strcmp(row[LOG_SOURCE],"manual") ? "Adjust the UTC time and tuning settings as needed." :
@@ -3026,11 +3116,29 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
         "Service and provider together identify the station. Complete missing names before saving.";
     GtkWidget *help=gtk_label_new(hint);
     gtk_label_set_line_wrap(GTK_LABEL(help),TRUE); gtk_label_set_max_width_chars(GTK_LABEL(help),70);
-    gtk_grid_attach(GTK_GRID(grid),help,0,LOG_COLUMNS,8,1);
+    gtk_box_pack_start(GTK_BOX(form),help,FALSE,FALSE,0);
     entry->error=gtk_label_new("");
     gtk_label_set_line_wrap(GTK_LABEL(entry->error),TRUE); gtk_label_set_max_width_chars(GTK_LABEL(entry->error),70);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))),entry->error,FALSE,FALSE,0);
     g_signal_connect(dialog,"response",G_CALLBACK(reception_response),entry);
+    gtk_widget_show_all(gtk_dialog_get_content_area(GTK_DIALOG(dialog)));
+    int natural_width;
+    gtk_widget_get_preferred_width(form,NULL,&natural_width);
+    GtkWidget *owner=edit_index>=0 && a->logbook_dialog ? a->logbook_dialog : a->window;
+    GdkWindow *owner_window=gtk_widget_get_window(owner);
+    GdkRectangle work={0,0,1024,768};
+    if (owner_window) {
+        GdkMonitor *monitor=gdk_display_get_monitor_at_window(gtk_widget_get_display(owner),owner_window);
+        if (monitor) gdk_monitor_get_workarea(monitor,&work);
+    }
+    int width=work.width>0 ? work.width : 1024;
+    int height=work.height>0 ? work.height : 768;
+    int opening_width=MIN(natural_width+32,width-32);
+    int form_height,controls_height;
+    gtk_widget_get_preferred_height_for_width(form,MAX(1,opening_width-32),NULL,&form_height);
+    gtk_widget_get_preferred_height(dialog,NULL,&controls_height);
+    gtk_window_set_default_size(GTK_WINDOW(dialog),opening_width,
+        MIN(MAX(620,form_height+controls_height),height-64));
     gtk_widget_show_all(dialog);
 }
 
@@ -3104,13 +3212,15 @@ static void show_reception_log(GtkWidget *widget, gpointer data) {
     new_reception_editor(a,FALSE,service,provider,pi,ps);
 }
 
-enum { LOGBOOK_FREQUENCY=LOG_COLUMNS, LOGBOOK_ROW_INDEX, LOGBOOK_STATION, LOGBOOK_COLUMNS };
+enum { LOGBOOK_FREQUENCY=LOG_COLUMNS, LOGBOOK_ROW_INDEX, LOGBOOK_STATION, LOGBOOK_EDITION_NAME, LOGBOOK_COLUMNS };
 
 static void logbook_refresh(App *a) {
     if (!a->logbook_dialog) return;
     char *path=reception_log_path(a);
     GError *error=NULL;
     GPtrArray *rows=reception_log_read(path,&error);
+    g_autofree char *contest_path=NULL;
+    g_autoptr(GKeyFile) contests=contest_load(a,&contest_path,NULL,NULL);
     gtk_list_store_clear(a->logbook_store);
     if (rows) {
         for (unsigned i=0;i<rows->len;++i) {
@@ -3119,7 +3229,8 @@ static void logbook_refresh(App *a) {
             gtk_list_store_append(a->logbook_store,&iter);
             for (int j=0;j<LOG_COLUMNS;++j)
                 gtk_list_store_set(a->logbook_store,&iter,j,row[j],-1);
-            gtk_list_store_set(a->logbook_store,&iter,LOGBOOK_FREQUENCY,g_ascii_strtod(row[LOG_FREQUENCY],NULL),
+            g_autofree char *title=contests && g_key_file_has_group(contests,row[LOG_EDITION]) ? contest_title(contests,row[LOG_EDITION]) : g_strdup(row[LOG_EDITION]);
+            gtk_list_store_set(a->logbook_store,&iter,LOGBOOK_EDITION_NAME,title,LOGBOOK_FREQUENCY,g_ascii_strtod(row[LOG_FREQUENCY],NULL),
                 LOGBOOK_ROW_INDEX,i,LOGBOOK_STATION,*row[LOG_HIS_CALLSIGN] ? row[LOG_HIS_CALLSIGN] : row[LOG_SERVICE],-1);
         }
     }
@@ -3128,6 +3239,8 @@ static void logbook_refresh(App *a) {
     gtk_dialog_set_response_sensitive(GTK_DIALOG(a->logbook_dialog),1,rows && rows->len);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(a->logbook_dialog),2,rows && rows->len);
     gtk_dialog_set_response_sensitive(GTK_DIALOG(a->logbook_dialog),4,rows && rows->len);
+    gtk_dialog_set_response_sensitive(GTK_DIALOG(a->logbook_dialog),6,rows && rows->len);
+    gtk_dialog_set_response_sensitive(GTK_DIALOG(a->logbook_dialog),7,rows && rows->len);
     g_free(message); g_clear_error(&error); g_free(path);
     if (rows) g_ptr_array_unref(rows);
 }
@@ -3175,6 +3288,8 @@ static void logbook_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewC
     logbook_edit(data);
 }
 
+#include "contest_logbook.h"
+
 static void logbook_response(GtkDialog *dialog, gint response, gpointer data) {
     App *a=data;
     if (response==5) {
@@ -3183,8 +3298,10 @@ static void logbook_response(GtkDialog *dialog, gint response, gpointer data) {
     }
     if (response==4) { logbook_edit(a); return; }
     if (response==3) { logbook_refresh(a); return; }
-    if (response!=1 && response!=2) { gtk_widget_hide(GTK_WIDGET(dialog)); return; }
-    GPtrArray *rows=logbook_rows(a,response==1);
+    if (response==7) { contest_review(a,TRUE); return; }
+    if (response!=1 && response!=2 && response!=6) { gtk_widget_hide(GTK_WIDGET(dialog)); return; }
+    GPtrArray *rows=response==6 ? contest_review(a,FALSE) : logbook_rows(a,response==1);
+    if (!rows) return;
     if (!rows->len) {
         gtk_label_set_text(GTK_LABEL(a->logbook_message),"Select one or more reception rows first.");
         g_ptr_array_unref(rows); return;
@@ -3196,7 +3313,7 @@ static void logbook_response(GtkDialog *dialog, gint response, gpointer data) {
     gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(chooser),a->directory);
     GDateTime *now=g_date_time_new_now_utc();
     char *stamp=g_date_time_format(now,"%Y%m%dT%H%M%SZ");
-    char *name=g_strdup_printf("reception-%s-%s.adi",stamp,response==1 ? "selected" : "all");
+    char *name=g_strdup_printf("reception-%s-%s.adi",stamp,response==6 ? "contest" : response==1 ? "selected" : "all");
     gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(chooser),name);
     GtkFileFilter *filter=gtk_file_filter_new();
     gtk_file_filter_set_name(filter,"ADIF (*.adi, *.adif)");
@@ -3220,7 +3337,7 @@ static void show_logbook(GtkWidget *widget, gpointer data) {
     if (!a->logbook_dialog) {
         a->logbook_dialog=gtk_dialog_new_with_buttons("RX log",GTK_WINDOW(a->window),
             GTK_DIALOG_DESTROY_WITH_PARENT,"Add Manual",5,"Edit selected",4,"Refresh",3,"Export selected ADIF",1,
-            "Export all ADIF",2,"Close",GTK_RESPONSE_CLOSE,NULL);
+            "Export all ADIF",2,"Link contest QSOs",7,"Export contest ADIF",6,"Close",GTK_RESPONSE_CLOSE,NULL);
         gtk_window_set_default_size(GTK_WINDOW(a->logbook_dialog),900,450);
         GtkWidget *box=gtk_dialog_get_content_area(GTK_DIALOG(a->logbook_dialog));
         gtk_container_set_border_width(GTK_CONTAINER(box),10);
@@ -3229,16 +3346,17 @@ static void show_logbook(GtkWidget *widget, gpointer data) {
         types[LOGBOOK_FREQUENCY]=G_TYPE_DOUBLE;
         types[LOGBOOK_ROW_INDEX]=G_TYPE_UINT;
         types[LOGBOOK_STATION]=G_TYPE_STRING;
+        types[LOGBOOK_EDITION_NAME]=G_TYPE_STRING;
         a->logbook_store=gtk_list_store_newv(LOGBOOK_COLUMNS,types);
         a->logbook_view=gtk_tree_view_new_with_model(GTK_TREE_MODEL(a->logbook_store));
         g_object_unref(a->logbook_store); /* owned by the view */
         const char *columns[]={"Time (UTC)","Frequency (Hz)","Callsign / Service name","Provider name","Mode","TII","Source",
             "SR (baud)","BW (Hz)","FEC","ATV points","ATV direction","My Callsign","My Locator","RDS PI","RDS PS","ATV contestcode",
-        "His Callsign","His report","His serial","My report","My serial","His Locator"};
+        "His Callsign","His report","His serial","My report","My serial","His Locator","Contest","My transmitted code","My contest email"};
         for (int position=0;position<LOG_COLUMNS;++position) {
             int i=reception_field_order[position];
             GtkCellRenderer *cell=gtk_cell_renderer_text_new();
-            int displayed=i==LOG_SERVICE ? LOGBOOK_STATION : i;
+            int displayed=i==LOG_EDITION ? LOGBOOK_EDITION_NAME : i==LOG_SERVICE ? LOGBOOK_STATION : i;
             GtkTreeViewColumn *column=gtk_tree_view_column_new_with_attributes(columns[i],cell,"text",displayed,NULL);
             gtk_tree_view_column_set_resizable(column,TRUE);
             gtk_tree_view_column_set_sort_column_id(column,i==LOG_FREQUENCY ? LOGBOOK_FREQUENCY : displayed);
@@ -4962,8 +5080,8 @@ static void populate_help(GtkWidget *box) {
     about_label(box,"The Log button beside FM-DATA opens a reception entry for review and saving. "
         "In DAB, use TII to log a confirmed transmitter code. Nothing is logged automatically. "
         "Log → RX log lets you view, sort and edit the CSV log, then export selected or all "
-        "receptions as ADIF (SWL records).",NULL);
-    about_label(box,"Log → My Station saves My Callsign and My Locator for new receptions. "
+        "receptions as ADIF. Use Log → Contests to prepare an edition and band codes, then export its QSOs from the RX log.",NULL);
+    about_label(box,"Log → My Station saves your callsign, locator and contest contact email. "
         "Log → Bearing calculates approximate distance and initial antenna bearing from "
         "My Locator to another Maidenhead locator, measured clockwise from true north. "
         "Log → Application log opens receiver and decoder diagnostics (Alt+L).",NULL);
@@ -5582,7 +5700,7 @@ static void show_bearing(GtkWidget *widget, gpointer data) {
         gtk_grid_set_row_spacing(GTK_GRID(grid),10); gtk_grid_set_column_spacing(GTK_GRID(grid),18);
         gtk_container_set_border_width(GTK_CONTAINER(grid),16);
         gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(a->bearing_dialog))),grid);
-        a->bearing_from=gtk_label_new(""); a->bearing_target=gtk_entry_new();
+        a->bearing_from=gtk_label_new(""); a->bearing_target=gtk_entry_new(); uppercase_entry(a->bearing_target);
         a->bearing_distance=gtk_label_new("—"); a->bearing_direction=gtk_label_new("—");
         GtkWidget *fields[]={a->bearing_from,a->bearing_target,a->bearing_distance,a->bearing_direction};
         const char *labels[]={"My Locator","Destination locator","Distance","Bearing"};
@@ -5622,9 +5740,13 @@ static void my_station_response(GtkDialog *dialog, gint response, gpointer data)
         char *callsign=g_ascii_strup(gtk_entry_get_text(GTK_ENTRY(a->my_callsign)),-1);
         char *locator=g_ascii_strup(gtk_entry_get_text(GTK_ENTRY(a->my_locator)),-1);
         g_strstrip(callsign); g_strstrip(locator);
+        g_autofree char *email=g_strdup(gtk_entry_get_text(GTK_ENTRY(a->my_email)));
+        g_strstrip(email);
         GError *error=NULL;
         gboolean saved=FALSE;
-        if (reception_station_valid(callsign,locator,&error)) {
+        if (*email && (!strchr(email,'@') || strpbrk(email," \t\n\r") || !g_str_is_ascii(email))) {
+            g_set_error_literal(&error,G_IO_ERROR,G_IO_ERROR_INVALID_DATA,"Enter a valid contact email address.");
+        } else if (reception_station_valid(callsign,locator,&error)) {
             /* Only update the active settings after the file was saved. */
             GKeyFile *copy=g_key_file_new();
             char *contents=g_key_file_to_data(a->config,NULL,NULL);
@@ -5632,6 +5754,7 @@ static void my_station_response(GtkDialog *dialog, gint response, gpointer data)
             g_free(contents);
             g_key_file_set_string(copy,"logging","my_callsign",callsign);
             g_key_file_set_string(copy,"logging","my_locator",locator);
+            g_key_file_set_string(copy,"logging","my_email",email);
             gsize length;
             contents=g_key_file_to_data(copy,&length,&error);
             GFile *file=g_file_new_for_path(a->config_path);
@@ -5641,6 +5764,7 @@ static void my_station_response(GtkDialog *dialog, gint response, gpointer data)
             if (saved) {
                 g_key_file_set_string(a->config,"logging","my_callsign",callsign);
                 g_key_file_set_string(a->config,"logging","my_locator",locator);
+                g_key_file_set_string(a->config,"logging","my_email",email);
                 status(a,"My Station saved");
                 bearing_refresh(NULL,a);
             }
@@ -5668,8 +5792,10 @@ static void show_my_station(GtkWidget *widget, gpointer data) {
         gtk_container_set_border_width(GTK_CONTAINER(grid),12);
         gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(a->my_station_dialog))),grid);
         a->my_callsign=gtk_entry_new(); a->my_locator=gtk_entry_new();
-        GtkWidget *fields[]={a->my_callsign,a->my_locator};
-        const char *labels[]={"My Callsign","My Locator"};
+        uppercase_entry(a->my_callsign); uppercase_entry(a->my_locator);
+        a->my_email=gtk_entry_new();
+        GtkWidget *fields[]={a->my_callsign,a->my_locator,a->my_email};
+        const char *labels[]={"My Callsign","My Locator","Contact email"};
         for (unsigned i=0;i<G_N_ELEMENTS(fields);++i) {
             GtkWidget *label=gtk_label_new(labels[i]); gtk_widget_set_halign(label,GTK_ALIGN_START);
             gtk_grid_attach(GTK_GRID(grid),label,0,i,1,1);
@@ -5681,13 +5807,15 @@ static void show_my_station(GtkWidget *widget, gpointer data) {
         a->my_station_error=gtk_label_new("");
         gtk_label_set_line_wrap(GTK_LABEL(a->my_station_error),TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(a->my_station_error),55);
-        gtk_grid_attach(GTK_GRID(grid),a->my_station_error,0,2,2,1);
+        gtk_grid_attach(GTK_GRID(grid),a->my_station_error,0,3,2,1);
         gtk_dialog_set_default_response(GTK_DIALOG(a->my_station_dialog),GTK_RESPONSE_ACCEPT);
         g_signal_connect(a->my_station_dialog,"response",G_CALLBACK(my_station_response),a);
         g_signal_connect(a->my_station_dialog,"delete-event",G_CALLBACK(gtk_widget_hide_on_delete),NULL);
     }
     char *callsign=g_key_file_get_string(a->config,"logging","my_callsign",NULL);
     char *locator=g_key_file_get_string(a->config,"logging","my_locator",NULL);
+    g_autofree char *email=contest_value(a->config,"logging","my_email");
+    gtk_entry_set_text(GTK_ENTRY(a->my_email),email);
     gtk_entry_set_text(GTK_ENTRY(a->my_callsign),callsign ? callsign : "");
     gtk_entry_set_text(GTK_ENTRY(a->my_locator),locator ? locator : "");
     gtk_label_set_text(GTK_LABEL(a->my_station_error),"");
@@ -5941,7 +6069,7 @@ static void show_moon(GtkWidget *widget,gpointer data) {
         gtk_grid_set_row_spacing(GTK_GRID(grid),8); gtk_grid_set_column_spacing(GTK_GRID(grid),12);
         gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(a->moon_dialog))),grid);
         gtk_grid_attach(GTK_GRID(grid),gtk_label_new("DX locator (TX)"),0,0,1,1);
-        a->moon_dx=gtk_entry_new(); gtk_entry_set_max_length(GTK_ENTRY(a->moon_dx),8);
+        a->moon_dx=gtk_entry_new(); uppercase_entry(a->moon_dx); gtk_entry_set_max_length(GTK_ENTRY(a->moon_dx),8);
         char *dx=g_key_file_get_string(a->config,"moon","dx_locator",NULL);
         gtk_entry_set_text(GTK_ENTRY(a->moon_dx),dx ? dx : ""); g_free(dx);
         gtk_grid_attach(GTK_GRID(grid),a->moon_dx,1,0,1,1);
@@ -6789,10 +6917,14 @@ static void gui(App *a, gboolean start_usb) {
     gtk_box_pack_start(GTK_BOX(log_options),a->logbook_item,FALSE,FALSE,0);
     gtk_widget_set_tooltip_text(a->logbook_item,"View receptions and export selected rows or the entire log in ADIF");
     g_signal_connect(a->logbook_item,"clicked",G_CALLBACK(log_menu_selected),a);
+    GtkWidget *contests_item=gtk_model_button_new();
+    g_object_set(contests_item,"text","Contests",NULL);
+    gtk_box_pack_start(GTK_BOX(log_options),contests_item,FALSE,FALSE,0);
+    g_signal_connect(contests_item,"clicked",G_CALLBACK(show_contests),a);
     a->my_station_item=gtk_model_button_new();
     g_object_set(a->my_station_item,"text","My Station",NULL);
     gtk_box_pack_start(GTK_BOX(log_options),a->my_station_item,FALSE,FALSE,0);
-    gtk_widget_set_tooltip_text(a->my_station_item,"Set My Callsign and My Locator for new reception logs");
+    gtk_widget_set_tooltip_text(a->my_station_item,"Set station callsign, locator and contest contact email");
     g_signal_connect(a->my_station_item,"clicked",G_CALLBACK(log_menu_selected),a);
     a->bearing_item=gtk_model_button_new();
     g_object_set(a->bearing_item,"text","Bearing",NULL);

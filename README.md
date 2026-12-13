@@ -752,10 +752,18 @@ are prefilled and editable. Use
 **His Callsign**, **His Locator**, **His report**, **His serial**, **My report** and **My serial**
 for contest exchanges. In Add Manual, the middle column holds the other station’s
 details, ATV contestcode and direction. The right column holds your station’s
-details. My serial can be left empty. Once you enter a serial, the next entry made with **Add Manual** or the AVM **Log**
-button on that amateur band takes the highest serial logged in the preceding
-30 hours plus one, preserving leading zeros. The entry’s UTC timestamp sets the
-window, so a new weekend can start at 001. Band limits follow the ADIF Band Enumeration. Double-click a row or choose **Edit selected** to
+details. Outside a contest, serials can be entered manually or left empty.
+Use **Log → My Station** to set your callsign, locator and contact email, then
+**Log → Contests** to prepare a participation. Choose a calendar edition or enter
+its name, type and UTC period manually. Enter a four-digit transmitted code for
+each band you will use. **Load calendar** is optional and uses curl in the
+background. Participations are saved beside the CSV in `<logfile>.contests.ini`.
+A new ATV QSO suggests the unique matching edition by time and band. Choose the
+edition explicitly if periods overlap. Each edition starts at 001 on each band.
+The editor suggests a serial only in an empty **My serial** field. Changing the
+contest or band preserves an entered number, including its leading zeros.
+The record stores the transmitted code, serial and station details used.
+Double-click a row or choose **Edit selected** to
 correct reception data, ATV points and direction. Enter the four digits received
 during the contest in **ATV contestcode**, or leave it empty. Leading zeros are
 preserved in the log and in the ADIF `SRX_STRING` field.
@@ -765,7 +773,7 @@ selected ADIF**, or **Export all ADIF** to save the entire list as an `.adi` fil
 This follows the selected/all export workflow in [MSHV](https://lz2hv.org/node/10).
 **Log → Application log** opens the pipeline/debug log (also available with Alt+L).
 
-ADIF exports mark receptions as `SWL=Y`, use UTC `QSO_DATE`/`TIME_ON` and MHz
+Ordinary reception exports use `SWL=Y`. All exports use UTC `QSO_DATE`/`TIME_ON` and MHz
 `FREQ`/`FREQ_RX`. My Callsign exports as `STATION_CALLSIGN`, and My Locator as
 `MY_GRIDSQUARE`, using the values saved in each reception. DVB uses `MODE=ATV`; the precise DVB standard, service, provider,
 TII, source and full timestamp are retained in `APP_LINRADDVB_*` fields.
@@ -779,8 +787,13 @@ fresh decoder telemetry when locked, otherwise the configured value (`auto` for 
 The optional contest fields export as `APP_VERON_ATV_POINTS` and
 `APP_VERON_ATV_DIRECTION` (`ONE-WAY` / `TWO-WAY`), matching the existing
 contestrobot ATV spreadsheet-to-ADIF converter. Empty fields are omitted.
-This is a reception log; a complete contest submission still needs callsigns,
-locators, reports and exchanges in the contest logging workflow.
+Use **Link contest QSOs** in the RX log to review historical ATV rows in the
+chosen period and bands. Linking keeps their existing serials. **Export contest
+ADIF** reviews one participation by band and flags incomplete exchanges. The
+VERON spreadsheet profile writes the operator contact address to `EMAIL`, uses
+`CONTEST_ID=VERON_ATV` for ATV and DATV, and applies the V6 workbook band factors
+and B-report thresholds when the points field is empty. Explicit points take
+precedence. Contest exports preserve the logged exchange direction.
 
 ## IQ channel filter
 

@@ -1690,7 +1690,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_HIS_CALLSIGN]),"PA0TV");
     GtkEntry *code=GTK_ENTRY(entry->fields[LOG_ATV_RX_CODE]);
     GtkGrid *grid=GTK_GRID(gtk_widget_get_parent(GTK_WIDGET(code)));
-    GtkLabel *sum=GTK_LABEL(gtk_grid_get_child_at(grid,5,4));
+    GtkLabel *sum=GTK_LABEL(gtk_grid_get_child_at(grid,2,4));
     g_assert_cmpstr(gtk_label_get_text(sum),==,"");
     gtk_entry_set_text(code,"0000");
     g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 0");
@@ -1743,7 +1743,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_cmpint(entry->edit_index,==,0);
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_ATV_RX_CODE])),==,"0042");
     grid=GTK_GRID(gtk_widget_get_parent(entry->fields[LOG_ATV_RX_CODE]));
-    sum=GTK_LABEL(gtk_grid_get_child_at(grid,5,4));
+    sum=GTK_LABEL(gtk_grid_get_child_at(grid,2,4));
     g_assert_cmpstr(gtk_label_get_text(sum),==,"Som: 6");
     gtk_entry_set_text(GTK_ENTRY(entry->points),"4321");
     gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_FEC]),"2/3");
@@ -1768,6 +1768,9 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     /* Manual entry from an empty log works with the receiver stopped. */
     test.running=FALSE;
     g_key_file_set_string(test.config,"logging","file","manual.csv");
+    g_autofree char *contests=g_build_filename(a->directory,"manual.csv.contests.ini",NULL);
+    g_assert_true(g_file_set_contents(contests,"[fixture]\nname=Test edition\nstart=2026-01-03T00:00:00Z\n"
+        "end=2026-01-08T00:00:00Z\n70cm=0123\n23cm=0456\nmy_callsign=PE1ITR/P\nmy_locator=JO21QK\n",-1,NULL));
     logbook_refresh(&test);
     GtkWidget *manual=gtk_dialog_get_widget_for_response(GTK_DIALOG(test.logbook_dialog),5);
     g_assert_cmpstr(gtk_button_get_label(GTK_BUTTON(manual)),==,"Add Manual");
@@ -1787,12 +1790,14 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_MODE])),==,"DVB-S2");
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_SYMBOL_RATE])),==,"333000");
     g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_FEC])),==,"3/4");
-    grid=GTK_GRID(gtk_widget_get_parent(entry->frequency));
-    g_assert_true(gtk_grid_get_child_at(grid,4,4)==entry->fields[LOG_ATV_RX_CODE]);
-    g_assert_true(gtk_grid_get_child_at(grid,7,0)==entry->fields[LOG_MY_CALLSIGN]);
-    g_assert_true(gtk_grid_get_child_at(grid,7,1)==entry->fields[LOG_MY_LOCATOR]);
-    g_assert_true(gtk_grid_get_child_at(grid,4,1)==entry->fields[LOG_HIS_LOCATOR]);
-    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_HIS_LOCATOR]),"JO21AA");
+    grid=GTK_GRID(gtk_widget_get_parent(entry->fields[LOG_HIS_CALLSIGN]));
+    g_assert_true(gtk_grid_get_child_at(grid,1,4)==entry->fields[LOG_ATV_RX_CODE]);
+    g_assert_true(gtk_grid_get_child_at(grid,1,1)==entry->fields[LOG_HIS_LOCATOR]);
+    grid=GTK_GRID(gtk_widget_get_parent(entry->fields[LOG_MY_CALLSIGN]));
+    g_assert_true(gtk_grid_get_child_at(grid,1,0)==entry->fields[LOG_MY_CALLSIGN]);
+    g_assert_true(gtk_grid_get_child_at(grid,1,1)==entry->fields[LOG_MY_LOCATOR]);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_HIS_LOCATOR]),"jo21aa");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_HIS_LOCATOR])),==,"JO21AA");
     const char *initial=gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_TIME]));
     GDateTime *prefilled=g_date_time_new_from_iso8601(initial,NULL);
     g_assert_nonnull(prefilled);
@@ -1827,16 +1832,17 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-10T04:05:06Z");
     g_assert_cmpstr(gtk_entry_get_text(serial),==,"");
     gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-04T10:05:06Z");
-    g_assert_cmpstr(gtk_entry_get_text(serial),==,"");
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"002");
     gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-04T10:05:05Z");
     g_assert_cmpstr(gtk_entry_get_text(serial),==,"002");
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(entry->frequency),1296.0);
-    g_assert_cmpstr(gtk_entry_get_text(serial),==,"");
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"002");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_TX_CODE])),==,"0456");
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(entry->frequency),432.0);
     g_assert_cmpstr(gtk_entry_get_text(serial),==,"002");
     gtk_entry_set_text(serial,"001");
     gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
-    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(entry->error)),"002"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(entry->error)),"My serial 001 is already used"));
     gtk_entry_set_text(serial,"002");
     gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
     g_assert_null(test.reception_dialog);
@@ -1862,7 +1868,7 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     g_assert_cmpstr(gtk_entry_get_text(serial),==,"003");
     gtk_entry_set_text(serial,"002");
     gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
-    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(entry->error)),"003"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(entry->error)),"My serial 002 is already used"));
     gtk_entry_set_text(serial,"003");
     gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
     g_assert_null(test.reception_dialog);
@@ -3871,7 +3877,10 @@ static gboolean exercise_pluto_buffer(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+#include "contest_workflow.h"
+
 int main(int argc, char **argv) {
+    if (argc==3 && !strcmp(argv[1],"--test-contest")) {gtk_init(&argc,&argv);exercise_contest_workflow(argv[2]);return 0;}
     if (argc>1 && !strcmp(argv[1],"--test-bonding")) {gtk_init(&argc,&argv);exercise_bonding();return 0;}
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=bonding")) return dvbt_bonding_main(argc-1,argv+1);
     if (argc>1 && !strcmp(argv[1],"--test-sdr-status")) {

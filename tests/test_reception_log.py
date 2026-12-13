@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = ["timestamp_utc", "frequency_hz", "service_name", "provider_name", "mode", "tii", "source",
           "symbol_rate_baud", "bandwidth_hz", "fec", "atv_points", "atv_direction", "my_callsign", "my_locator", "rds_pi", "rds_ps", "atv_rx_code",
-          "his_callsign", "his_report", "his_serial", "my_report", "my_serial", "his_locator"]
+          "his_callsign", "his_report", "his_serial", "my_report", "my_serial", "his_locator", "contest_edition", "atv_tx_code", "my_email"]
 
 
 def read_adif(path):
@@ -52,7 +52,7 @@ class ReceptionLogTests(unittest.TestCase):
         flags = shlex.split(subprocess.check_output(
             ["pkg-config", "--cflags", "--libs", "gio-2.0"], text=True))
         subprocess.run(shlex.split(os.environ.get("CC", "cc")) + ["-std=c11",
-            str(ROOT / "tests/reception_log_probe.c"), "-o", str(cls.probe)] + flags, check=True)
+            str(ROOT / "tests/reception_log_probe.c"), "-o", str(cls.probe)] + flags + ["-lm"], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -129,14 +129,14 @@ class ReceptionLogTests(unittest.TestCase):
                 if valid:
                     self.assertEqual(read_adif(self.out)[0]["SRX_STRING"], code)
 
-    def test_manual_serial_per_band_and_rolling_30_hours(self):
-        def append(time, hz, serial, ok=True):
+    def test_serial_per_edition_and_band(self):
+        def append(time, hz, serial, ok=True, edition="first"):
             incoming = Path(self.tmp.name, "incoming.csv")
             with incoming.open("w", newline="") as f:
                 writer = csv.DictWriter(f, HEADER)
                 writer.writeheader()
                 writer.writerow(dict(timestamp_utc=time, frequency_hz=hz, source="manual",
-                                     mode="DVB-S", his_serial="999", my_serial=serial, his_locator="JO21AA"))
+                                     mode="DVB-S", contest_edition=edition, his_serial="999", my_serial=serial, his_locator="JO21AA"))
             before = self.log.read_bytes() if self.log.exists() else None
             result = subprocess.run([self.probe, "--append-row", self.log, incoming], capture_output=True)
             self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
@@ -146,11 +146,36 @@ class ReceptionLogTests(unittest.TestCase):
         append("2026-01-03T22:00:00Z", 432000000, "001")
         append("2026-01-04T00:00:00Z", 1296000000, "001")
         append("2026-01-04T01:00:00Z", 437000000, "001", False)
-        append("2026-01-04T01:00:00Z", 437000000, "003", False)
+        append("2026-01-04T01:00:00Z", 437000000, "00017")
         append("2026-01-04T01:00:00Z", 437000000, "002")
         append("2026-01-05T06:59:59Z", 436000000, "001", False)
-        append("2026-01-05T07:00:00Z", 436000000, "001")
-        append("2026-01-10T12:00:00Z", 437000000, "001")
+        append("2026-01-05T07:00:00Z", 436000000, "003")
+        append("2026-01-10T12:00:00Z", 437000000, "001", edition="second")
+        append("2026-01-10T12:00:00Z", 437000000, "001", edition="")
+        self.run_export()
+        self.assertIn("00017", [row["STX"] for row in read_adif(self.out)])
+
+    def test_contest_export_snapshots_and_workbook_score(self):
+        with self.log.open("w", newline="") as f:
+            writer = csv.DictWriter(f, HEADER)
+            writer.writeheader()
+            writer.writerow(dict(timestamp_utc="2026-12-13T10:00:00Z", frequency_hz="437000000",
+                                 mode="AVM", contest_edition="robot-123", atv_tx_code="0123",
+                                 my_callsign="pa0test/p", his_callsign="pa0abc", my_locator="jo21aa00aa",
+                                 his_locator="jo21aa00aa", his_report="B5", my_report="B0",
+                                 my_email="Me@example.org", my_serial="001", his_serial="002"))
+        self.run_export()
+        row, = read_adif(self.out)
+        for key, expected in dict(CONTEST_ID="VERON_ATV", BAND="70cm", STX_STRING="0123",
+                                  STX="001", SRX="002", OPERATOR="PA0TEST/P", CALL="PA0ABC",
+                                  EMAIL="Me@example.org", MODE="ATV", MY_GRIDSQUARE="JO21AA00",
+                                  MY_GRIDSQUARE_EXT="AA", GRIDSQUARE_EXT="AA", DISTANCE="5",
+                                  APP_VERON_ATV_POINTS="5", APP_VERON_ATV_DIRECTION="ONE-WAY",
+                                  PROP_MODE="TR").items():
+            self.assertEqual(row[key], expected, key)
+        self.assertNotIn("SWL", row)
+        self.assertNotIn("SRX_STRING", row)
+        self.assertIn("<PROGRAMVERSION:4>test", self.out.read_text())
 
     def test_station_append_and_export(self):
         for call, locator in [("PE1ITR/P", "JO21QK"), ("PA0NEW", "JO22AA12"), ("", "")]:
@@ -196,7 +221,7 @@ class ReceptionLogTests(unittest.TestCase):
         with self.log.open(newline="") as f:
             header, old, new = csv.reader(f)
         self.assertEqual(header, HEADER)
-        self.assertEqual(old, original + [""] * 6)
+        self.assertEqual(old, original + [""] * (len(HEADER)-len(original)))
 
     def test_previous_header_and_wbfm_export(self):
         with self.log.open("w", newline="") as f:
@@ -258,7 +283,7 @@ class ReceptionLogTests(unittest.TestCase):
             writer.writerow(HEADER)
             writer.writerow(rows[1][:2] + ['Updated, "TV" é', "Provider\nTwo"] + rows[1][4:] +
                             ["", "8000000", "2/3", "321", "ONE-WAY", "PE1ITR", "JO21QK", "", "", "0042",
-                             "PA0ABC/P", "B4", "007", "B5", "001", "JO21AA"])
+                             "PA0ABC/P", "B4", "007", "B5", "001", "JO21AA", "", "", ""])
         failed = subprocess.run([self.probe, "--stale-edit", self.log, "1", replacement], capture_output=True)
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(self.log.read_bytes(), original)

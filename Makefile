@@ -161,7 +161,7 @@ GUI_HEADERS += src/pzn_service.h src/rtp_audio.h components/uecp/output.h compon
 GUI_SOURCES += src/pzn_service.c src/rtp_audio.c components/uecp/output.c components/uecp/uecp.c components/nicam/worker.c $(wildcard components/diginicam/*.c) components/rds/rds.c src/wbfm.c components/oirt/stereo.c src/fmatv_view.c $(wildcard components/amatv/*.c) components/fmatv/worker.c $(wildcard components/fmatv/analog/*.c) components/fmatv/analog/nicam_core/core.c
 GTK_CFLAGS += $(shell pkg-config --cflags sdl2)
 GTK_LIBS += $(shell pkg-config --libs sdl2)
-GUI_HEADERS += $(wildcard components/amatv/*.h components/fmatv/*.h components/fmatv/analog/*.h components/fmatv/analog/nicam_core/*.h components/fmatv/analog/nicam_core/*.c) src/fmatv_view.h src/reception_log.h src/maidenhead.h
+GUI_HEADERS += $(wildcard components/amatv/*.h components/fmatv/*.h components/fmatv/analog/*.h components/fmatv/analog/nicam_core/*.h components/fmatv/analog/nicam_core/*.c) src/fmatv_view.h src/reception_log.h src/contest_log_ui.h src/contest_logbook.h src/maidenhead.h
 GUI_HEADERS += $(BUILD_DIR)/generated/linrad_build_info.h $(BUILD_DIR)/generated/api_docs.h
 GTK_CFLAGS += -I$(BUILD_DIR)/generated
 GUI_HEADERS += src/leansdr_backend.h src/decoder_view.h src/decoder_monitor.h src/dvbt_backend.h src/dvbt2_backend.h src/video_view.h src/scatter_view.h src/scatter_backend.h src/ts_info.h src/ts_info_view.h
@@ -223,7 +223,7 @@ package: all
 	cp components/bonding/LICENSE $(BUILD_DIR)/bonding-LICENSE.txt
 	@echo "Start: $(BUILD_DIR)/linrad_dvb (config: linrad-dvb.ini)"
 
-$(BUILD_DIR)/gui_smoke: tests/gui_smoke.c tests/sdr_status_endpoint_test.h src/linrad_dvb.c $(GUI_SOURCES) $(GUI_HEADERS) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) src/iq_file.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/gui_theme.h src/iq_view.h src/iq_monitor.h src/tune_control.h | $(BUILD_DIR)
+$(BUILD_DIR)/gui_smoke: tests/gui_smoke.c tests/contest_workflow.h tests/sdr_status_endpoint_test.h src/linrad_dvb.c $(GUI_SOURCES) $(GUI_HEADERS) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) src/iq_file.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/gui_theme.h src/iq_view.h src/iq_monitor.h src/tune_control.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DVBT_CFLAGS) $(SCATTER_CFLAGS) $(GTK_CFLAGS) $(JSON_CFLAGS) $< $(GUI_SOURCES) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) $(SCATTER_LIBS) -o $@ $(LDFLAGS) $(GTK_LIBS) $(JSON_LIBS) $(FILTER_LIBS) -pthread -lm -ldl -lstdc++ $(LDLIBS)
 
 $(BUILD_DIR)/dab_gui_smoke: tests/dab_gui_smoke.c src/linrad_dvb.c $(GUI_SOURCES) $(GUI_HEADERS) $(LEAN_OBJECTS) $(DVBT_OBJECTS) $(DVBT2_LINK) $(SCATTER_OBJECTS) src/iq_file.h src/iq_shift.h src/sdriq.h src/rtlsdr.h src/funcube.h src/gui_theme.h src/iq_view.h src/iq_monitor.h src/tune_control.h | $(BUILD_DIR)
