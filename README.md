@@ -723,8 +723,8 @@ are prefilled and editable. Use
 **His Callsign**, **His Locator**, **His report**, **His serial**, **My report** and **My serial**
 for contest exchanges. In Add Manual, the middle column holds the other station’s
 details, ATV contestcode and direction. The right column holds your station’s
-details. My serial can be left empty. Once you enter a serial, the next manual
-entry on that amateur band takes the highest serial logged in the preceding
+details. My serial can be left empty. Once you enter a serial, the next entry made with **Add Manual** or the AVM **Log**
+button on that amateur band takes the highest serial logged in the preceding
 30 hours plus one, preserving leading zeros. The entry’s UTC timestamp sets the
 window, so a new weekend can start at 001. Band limits follow the ADIF Band Enumeration. Double-click a row or choose **Edit selected** to
 correct reception data, ATV points and direction. Enter the four digits received

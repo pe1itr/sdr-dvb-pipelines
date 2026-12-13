@@ -226,8 +226,12 @@ static char *reception_next_serial(GPtrArray *rows, int band, GDateTime *referen
     g_free(next); return grown;
 }
 
+static gboolean reception_uses_serial_sequence(char **row) {
+    return !strcmp(row[LOG_SOURCE],"manual") || !strcmp(row[LOG_MODE],"AVM");
+}
+
 static gboolean reception_serial_available(GPtrArray *rows, char **row, int skip, GError **error) {
-    if (strcmp(row[LOG_SOURCE],"manual") || !*row[LOG_MY_SERIAL]) return TRUE;
+    if (!reception_uses_serial_sequence(row) || !*row[LOG_MY_SERIAL]) return TRUE;
     int band=reception_band(g_ascii_strtod(row[LOG_FREQUENCY],NULL));
     if (band<0) return TRUE;
     GDateTime *reference=g_date_time_new_from_iso8601(row[LOG_TIME],NULL);

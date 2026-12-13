@@ -1853,6 +1853,26 @@ static void exercise_reception_log(App *a, TsInfoBackend *backend, const TsInfoS
     gtk_widget_destroy(test.logbook_dialog);
     test.logbook_dialog=test.logbook_view=test.logbook_message=NULL; test.logbook_store=NULL;
 
+    test.standard=STANDARD_AVM;
+    show_reception_log(NULL,&test);
+    entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(entry->frequency),437.0);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-04T10:05:06Z");
+    serial=GTK_ENTRY(entry->fields[LOG_MY_SERIAL]);
+    g_assert_cmpstr(gtk_entry_get_text(serial),==,"003");
+    gtk_entry_set_text(serial,"002");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(entry->error)),"003"));
+    gtk_entry_set_text(serial,"003");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_ACCEPT);
+    g_assert_null(test.reception_dialog);
+    show_reception_log(NULL,&test);
+    entry=g_object_get_data(G_OBJECT(test.reception_dialog),"reception-entry");
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(entry->frequency),437.0);
+    gtk_entry_set_text(GTK_ENTRY(entry->fields[LOG_TIME]),"2026-01-04T10:06:00Z");
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_MY_SERIAL])),==,"004");
+    gtk_dialog_response(GTK_DIALOG(test.reception_dialog),GTK_RESPONSE_CANCEL);
+
     /* Failed saves keep the dialog and its entries available. */
     g_key_file_set_string(test.config,"logging","file","missing-directory/log.csv");
     show_reception_log(NULL,&test);

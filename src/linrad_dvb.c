@@ -2967,7 +2967,7 @@ static const int reception_field_order[]={
 };
 G_STATIC_ASSERT(G_N_ELEMENTS(reception_field_order)==LOG_COLUMNS);
 
-static void update_manual_serial(GtkWidget *widget, ReceptionEntry *entry) {
+static void update_reception_serial(GtkWidget *widget, ReceptionEntry *entry) {
     (void)widget;
     int band=reception_band(gtk_spin_button_get_value(GTK_SPIN_BUTTON(entry->frequency))*1e6);
     GDateTime *time=g_date_time_new_from_iso8601(gtk_entry_get_text(GTK_ENTRY(entry->fields[LOG_TIME])),NULL);
@@ -3066,11 +3066,11 @@ static void show_reception_editor(App *a, char **row, int edit_index) {
     entry->service=entry->fields[LOG_SERVICE]; entry->provider=entry->fields[LOG_PROVIDER];
     entry->frequency=entry->fields[LOG_FREQUENCY]; entry->points=entry->fields[LOG_ATV_POINTS];
     entry->direction=entry->fields[LOG_ATV_DIRECTION];
-    if (manual && edit_index<0) {
+    if (edit_index<0 && reception_uses_serial_sequence(row)) {
         entry->serial_history=reception_log_read(entry->path,NULL);
-        update_manual_serial(entry->frequency,entry);
-        g_signal_connect(entry->fields[LOG_TIME],"changed",G_CALLBACK(update_manual_serial),entry);
-        g_signal_connect(entry->frequency,"value-changed",G_CALLBACK(update_manual_serial),entry);
+        update_reception_serial(entry->frequency,entry);
+        g_signal_connect(entry->fields[LOG_TIME],"changed",G_CALLBACK(update_reception_serial),entry);
+        g_signal_connect(entry->frequency,"value-changed",G_CALLBACK(update_reception_serial),entry);
     }
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->points),"Leave empty for ordinary reception");
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry->fields[LOG_TII]),"DAB only, when known");
