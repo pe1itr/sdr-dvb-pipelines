@@ -3606,6 +3606,11 @@ static gboolean exercise_avm(gpointer data) {
     g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"avm");
     for (unsigned i=0;i<G_N_ELEMENTS(avm_profiles);++i) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(submode),i);
+        char *label=gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(submode));
+        char *prefix=g_strconcat(avm_profiles[i],i<6 ? "-QPSK  ·" : "  ·",NULL);
+        g_assert_true(g_str_has_prefix(label,prefix));
+        g_free(prefix);
+        g_free(label);
         monitor_tick(a);
         g_assert_true(gtk_widget_get_mapped(a->decoder_view.area));
         const int spans[]={80000,160000,320000,0,0,0,80000,160000,320000};

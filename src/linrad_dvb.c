@@ -6427,7 +6427,9 @@ static void create_mode_renderer(App *a) {
     G_STATIC_ASSERT(G_N_ELEMENTS(snr_db)==G_N_ELEMENTS(avm_profiles));
     for (unsigned i=0;i<G_N_ELEMENTS(avm_profiles);++i) {
         char label[48];
-        g_snprintf(label,sizeof(label),"%s  ·  ~%d dB SNR",avm_profiles[i],snr_db[i]);
+        const char *profile=avm_profiles[i];
+        g_snprintf(label,sizeof(label),"%s%s  ·  ~%d dB SNR",profile,
+                   g_str_has_suffix(profile,"-8PSK") ? "" : "-QPSK",snr_db[i]);
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(avm_box),label);
     }
     gtk_combo_box_set_active(GTK_COMBO_BOX(avm_box),a->avm_profile);
