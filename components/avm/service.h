@@ -1,10 +1,12 @@
 #ifndef LINRAD_AVM_SERVICE_H
 #define LINRAD_AVM_SERVICE_H
 #include <gtk/gtk.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-enum { AVM_STATION, AVM_MESSAGE, AVM_AUDIO, AVM_VIDEO, AVM_TOTAL, AVM_RF, AVM_FIELDS };
+enum { AVM_STATION, AVM_MESSAGE, AVM_AUDIO, AVM_VIDEO, AVM_TOTAL,
+       AVM_SEQ, AVM_STATUS, AVM_CFO, AVM_BER, AVM_MER, AVM_EVM, AVM_FADE, AVM_FIELDS };
 typedef struct {
     GtkWidget *values[AVM_FIELDS], *lamps[2];
     gint64 acquired, valid;
@@ -17,19 +19,27 @@ static GtkWidget *avm_service_create(AvmService *s) {
     gtk_grid_set_row_spacing(grid,4);
     for (unsigned i=0;i<2;++i) {
         s->lamps[i]=gtk_label_new(NULL);
-        gtk_grid_attach(grid,s->lamps[i],i,0,1,1);
+        gtk_grid_attach(grid,s->lamps[i],2*i,0,2,1);
     }
-    const char *names[]={"Station ID","Message","Audio","Video","Fragments / bytes","Last fragment"};
+    const char *names[AVM_FIELDS]={"Station ID","Message","Audio","Video","Fragments / bytes",
+                                   "Sequence","Status","CFO","BER","MER","EVM","Deep fade"};
+    GtkWidget *heading=gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(heading),"<b>Last fragment</b>");
+    gtk_label_set_xalign(GTK_LABEL(heading),0);
+    gtk_widget_set_margin_top(heading,4);
+    gtk_grid_attach(grid,heading,0,AVM_SEQ+1,4,1);
     for (unsigned i=0;i<AVM_FIELDS;++i) {
         GtkWidget *label=gtk_label_new(names[i]);
         gtk_label_set_xalign(GTK_LABEL(label),0);
-        gtk_grid_attach(grid,label,0,i+1,1,1);
+        int col=i<AVM_SEQ ? 0 : 2*((i-AVM_SEQ)%2);
+        int row=i<AVM_SEQ ? i+1 : AVM_SEQ+2+(i-AVM_SEQ)/2;
+        gtk_grid_attach(grid,label,col,row,1,1);
         GtkWidget *value=s->values[i]=gtk_label_new("—");
         gtk_label_set_xalign(GTK_LABEL(value),0);
         gtk_label_set_line_wrap(GTK_LABEL(value),TRUE);
         gtk_label_set_line_wrap_mode(GTK_LABEL(value),PANGO_WRAP_WORD_CHAR);
         gtk_label_set_max_width_chars(GTK_LABEL(value),28);
-        gtk_grid_attach(grid,value,1,i+1,1,1);
+        gtk_grid_attach(grid,value,col+1,row,i<AVM_SEQ ? 3 : 1,1);
     }
     return GTK_WIDGET(grid);
 }
@@ -54,21 +64,53 @@ static void avm_service_tick(AvmService *s,gboolean running) {
     }
 }
 
+static double avm_fragment_metric(const char *line,const char *prefix,const char *unit) {
+    const char *start=strstr(line,prefix);
+    if (!start) return NAN;
+    start+=strlen(prefix);
+    char *end;
+    double value=g_ascii_strtod(start,&end);
+    if (end==start || !g_str_has_prefix(end,unit)) return NAN;
+    end+=strlen(unit);
+    return (!*end || g_ascii_isspace(*end)) ? value : NAN;
+}
+
+static void avm_show_metric(AvmService *s,int field,double value,const char *format) {
+    char text[64]="—";
+    if (isfinite(value)) g_snprintf(text,sizeof(text),format,value);
+    gtk_label_set_text(GTK_LABEL(s->values[field]),text);
+}
+
 static void avm_service_line(AvmService *s,const char *line) {
     if (!s->values[0]) return;
     if (g_str_has_prefix(line,"Signal acquired")) s->acquired=g_get_monotonic_time();
-    if (g_str_has_prefix(line,"Fragment: FAILED") || g_str_has_prefix(line,"Fragment: INCOMPLETE"))
+    if (g_str_has_prefix(line,"Fragment: FAILED") || g_str_has_prefix(line,"Fragment: INCOMPLETE")) {
         s->valid=s->acquired=0;
-    if (g_str_has_prefix(line,"Fragment seq=")) {
-        const char *detail=strstr(line,"  CFO=");
-        const char *end=detail ? strstr(detail,"  Time=") : NULL;
-        if (end) {
-            char *summary=g_strndup(line+9,end-(line+9));
-            gtk_label_set_text(GTK_LABEL(s->values[AVM_RF]),summary);
-            g_free(summary);
-            s->acquired=g_get_monotonic_time();
-            s->valid=strstr(line,": OK ") ? s->acquired : 0;
-        }
+        for (int i=AVM_SEQ;i<AVM_FIELDS;++i) gtk_label_set_text(GTK_LABEL(s->values[i]),"—");
+        gtk_label_set_text(GTK_LABEL(s->values[AVM_STATUS]),
+                           g_str_has_prefix(line,"Fragment: FAILED") ? "Failed" : "Incomplete");
+    }
+    const char *prefix="Fragment seq=";
+    if (g_str_has_prefix(line,prefix)) {
+        const char *start=line+strlen(prefix);
+        char *end;
+        guint64 seq=g_ascii_strtoull(start,&end,10);
+        if (end==start || seq>65535 || !g_str_has_prefix(end,": ")) return;
+        const char *status=end+2;
+        gboolean ok=g_str_has_prefix(status,"OK ");
+        char number[16];
+        g_snprintf(number,sizeof(number),"%u",(unsigned)seq);
+        gtk_label_set_text(GTK_LABEL(s->values[AVM_SEQ]),number);
+        gtk_label_set_text(GTK_LABEL(s->values[AVM_STATUS]),ok ? "OK" :
+                           g_str_has_prefix(status,"CRC MISMATCH") ? "Mismatch" : "—");
+        double evm=avm_fragment_metric(line," EVM=","%");
+        avm_show_metric(s,AVM_CFO,avm_fragment_metric(line," CFO=","Hz"),"%+.1f Hz");
+        avm_show_metric(s,AVM_BER,avm_fragment_metric(line," BER=",""),"%.4f");
+        avm_show_metric(s,AVM_EVM,evm>=0 ? evm : NAN,"%.1f %%");
+        avm_show_metric(s,AVM_MER,evm>0 ? 20*log10(100/evm) : NAN,"%.1f dB");
+        avm_show_metric(s,AVM_FADE,avm_fragment_metric(line," DeepFade=","%"),"%.2f %%");
+        s->acquired=g_get_monotonic_time();
+        s->valid=ok ? s->acquired : 0;
     }
     const char *keys[]={"[avm] station=","[avm] message=","[avm] audio=","[avm] video="};
     for (unsigned i=0;i<G_N_ELEMENTS(keys);++i) {
