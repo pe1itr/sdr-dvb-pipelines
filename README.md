@@ -144,6 +144,8 @@ Receive QPSK television by setting the symbol rate and FEC to match the transmit
 
 Select the transmitter's symbol rate, constellation and FEC. The decoder uses soft-decision LDPC by default. Up to 333 ksym/s it searches continuously and processes one frame at a time. At higher rates it can batch frames for throughput. [Acquisition and LDPC settings](#dvb-ss2-short-openings-and-low-symbol-rates)
 
+![Linrad DVB receiving DVB-S2 at 1291 MHz and 5 Msym/s](docs/images/linrad-dvb-dvbs2.png)
+
 #### DVB-T
 
 The built-in receiver decodes 2K QPSK OFDM for narrowband amateur television, including 40 kHz channels, and also supports 1 and 2 MHz bandwidths. Local pilot correction helps with frequency-selective fading. Experimental bonding can combine two related 40 kHz channels from one IQ input. On Linux, an RTL2832 hardware frontend can receive 6, 7 or 8 MHz multiplexes. [Pilot correction](#dvb-t-local-pilot-correction) · [Channel bonding](#experimental-dvb-t-bonding) · [Hardware inputs](#hardware-inputs-and-receive-modes)
