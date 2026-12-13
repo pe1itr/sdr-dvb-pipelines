@@ -116,9 +116,8 @@ static void received(GObject *object,GAsyncResult *result,gpointer data) {
         }
     }
     else if (strcmp(parts[0],"GET")) respond(c,"405 Method Not Allowed","{\"error\":\"GET required\"}","Allow: GET\r\n");
-    else if (!strcmp(parts[1],"/diginicam/1/logo.jpg") || !strcmp(parts[1],"/diginicam/2/logo.jpg")) {
-        unsigned rx=parts[1][sizeof("/diginicam/")-1]-'0';
-        GBytes *jpeg=c->server->logo ? c->server->logo(c->server->data,rx) : NULL;
+    else if (!strcmp(parts[1],"/diginicam/1/logo.jpg")) {
+        GBytes *jpeg=c->server->logo ? c->server->logo(c->server->data) : NULL;
         if (jpeg) respond_bytes(c,"200 OK","image/jpeg",g_bytes_get_data(jpeg,NULL),g_bytes_get_size(jpeg),"");
         else respond(c,"404 Not Found","{\"error\":\"no received logo\"}","");
     }

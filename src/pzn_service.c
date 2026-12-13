@@ -78,10 +78,10 @@ void pzn_service_packet(PznService *s, unsigned type, const guint8 *p, gsize n)
     }
 }
 
-json_object *pzn_service_json(const PznService *s, unsigned channel)
+json_object *pzn_service_json(const PznService *s)
 {
     json_object *o=json_object_new_object();
-    json_object_object_add(o,"rx",json_object_new_int(channel));
+    json_object_object_add(o,"rx",json_object_new_int(1));
     json_object_object_add(o,"ps",s->ps[0] ? json_object_new_string(s->ps) : NULL);
     json_object_object_add(o,"radiotext",s->rt ? json_object_new_string(s->rt) : NULL);
     json_object_object_add(o,"ct_unix",s->have_clock ? json_object_new_int64(s->utc) : NULL);
@@ -92,8 +92,7 @@ json_object *pzn_service_json(const PznService *s, unsigned channel)
     json_object_object_add(o,"ta",s->have_programme ? json_object_new_boolean(s->ta) : NULL);
     json_object_object_add(o,"logo_fragments",json_object_new_int(s->received));
     json_object_object_add(o,"logo_total",json_object_new_int(s->total));
-    json_object_object_add(o,"logo_url",s->jpeg ? json_object_new_string(channel==1 ?
-        "/diginicam/1/logo.jpg" : "/diginicam/2/logo.jpg") : NULL);
+    json_object_object_add(o,"logo_url",s->jpeg ? json_object_new_string("/diginicam/1/logo.jpg") : NULL);
     return o;
 }
 

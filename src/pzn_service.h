@@ -16,6 +16,6 @@ typedef struct {
 
 void pzn_service_clear(PznService *s);
 void pzn_service_packet(PznService *s, unsigned type, const guint8 *payload, gsize size);
-json_object *pzn_service_json(const PznService *s, unsigned channel);
+json_object *pzn_service_json(const PznService *s);
 char *pzn_service_description(const PznService *s);
 #endif

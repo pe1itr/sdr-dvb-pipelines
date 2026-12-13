@@ -4,7 +4,7 @@
 #include "dsmcc_messages.h"
 typedef struct StatusHttp StatusHttp;
 /* Borrowed complete JPEG for the requested 1-based receiver. */
-typedef GBytes *(*StatusHttpLogo)(gpointer data, unsigned rx);
+typedef GBytes *(*StatusHttpLogo)(gpointer data);
 typedef guint16 (*StatusHttpTciPort)(gpointer data);
 /* Called on the main context. Return an allocated UTF-8 JSON document. */
 typedef char *(*StatusHttpSnapshot)(gpointer data);
