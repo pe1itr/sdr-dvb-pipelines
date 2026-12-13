@@ -3604,10 +3604,21 @@ static gboolean exercise_avm(gpointer data) {
     g_assert_nonnull(strstr(command,"'--filter-center' '-12000'"));
     g_assert_nonnull(strstr(command,"'--offset-hz' '-12000'"));
     g_free(command);
+    GtkWidget *panel=gtk_stack_get_visible_child(GTK_STACK(a->analog_service.stack));
+    GtkRequisition empty_min,empty_nat;
+    gtk_widget_get_preferred_size(panel,&empty_min,&empty_nat);
+    gtk_container_check_resize(GTK_CONTAINER(a->window));
+    AvmService *service=&a->avm_service;
+    GtkWidget *tracked[]={a->window,a->decoder_view.service_frame,a->video_frame,
+                          service->lamps[0],service->lamps[1]};
+    for (unsigned i=0;i<2;++i)
+        g_assert_cmpfloat(gtk_label_get_xalign(GTK_LABEL(service->lamps[i])),==,0);
+    GtkAllocation before[G_N_ELEMENTS(tracked)];
+    for (unsigned i=0;i<G_N_ELEMENTS(tracked);++i)
+        gtk_widget_get_allocation(tracked[i],&before[i]);
     const char *report="[avm] station=PE1ITR (CRC OK)\n[avm] message=test\n"
         "Fragment seq=33: OK  CFO=-2.5Hz  BER=0.0010  EVM=1.2%  DeepFade=0.00%  Time=0.04s\n";
     record_log(a,report,strlen(report));
-    AvmService *service=&a->avm_service;
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_STATION])),==,"PE1ITR (CRC OK)");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_MESSAGE])),==,"test");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_SEQ])),==,"33");
@@ -3617,9 +3628,31 @@ static gboolean exercise_avm(gpointer data) {
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_MER])),==,expected_mer);
     avm_service_tick(service,TRUE);
     g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(service->lamps[1])),"#39b54a"));
-    service->valid-=4*G_USEC_PER_SEC;
-    avm_service_tick(service,TRUE);
-    g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(service->lamps[1])),"#888888"));
+
+    avm_service_line(service,"[avm] message=A long received message that would otherwise wrap across several lines in Service info");
+    avm_service_line(service,"[avm] fragments=9999999 bytes=123456789012");
+    for (unsigned state=0;state<2;++state) {
+        if (state) {
+            avm_service_reset(service);
+            avm_service_tick(service,TRUE);
+            g_assert_nonnull(strstr(gtk_label_get_label(GTK_LABEL(service->lamps[1])),"#888888"));
+        }
+        GtkRequisition min,nat;
+        gtk_widget_get_preferred_size(panel,&min,&nat);
+        g_assert_cmpint(min.width,==,empty_min.width);
+        g_assert_cmpint(nat.width,==,empty_nat.width);
+        g_assert_cmpint(min.height,==,empty_min.height);
+        g_assert_cmpint(nat.height,==,empty_nat.height);
+        gtk_container_check_resize(GTK_CONTAINER(a->window));
+        for (unsigned i=0;i<G_N_ELEMENTS(tracked);++i) {
+            GtkAllocation current;
+            gtk_widget_get_allocation(tracked[i],&current);
+            g_assert_cmpint(current.x,==,before[i].x);
+            g_assert_cmpint(current.y,==,before[i].y);
+            g_assert_cmpint(current.width,==,before[i].width);
+            g_assert_cmpint(current.height,==,before[i].height);
+        }
+    }
     avm_service_line(service,"Fragment seq=34: CRC MISMATCH  CFO=+3.0Hz  BER=nan  EVM=0.0%  DeepFade=0.00%");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_STATUS])),==,"Mismatch");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_MER])),==,"—");

@@ -12,15 +12,33 @@ typedef struct {
     gint64 acquired, valid;
 } AvmService;
 
+static void avm_service_tick(AvmService *s,gboolean running) {
+    gint64 cutoff=g_get_monotonic_time()-3*G_USEC_PER_SEC;
+    gint64 times[]={s->acquired,s->valid};
+    const char *names[]={"Signal sync","Fragment CRC"};
+    for (unsigned i=0;i<2;++i) {
+        if (!s->lamps[i]) continue;
+        char markup[96];
+        gboolean on=running && times[i]>0 && times[i]>cutoff;
+        g_snprintf(markup,sizeof(markup),"<span foreground='%s'>●</span> %s",
+                   on ? "#39b54a" : "#888888",names[i]);
+        gtk_label_set_markup(GTK_LABEL(s->lamps[i]),markup);
+    }
+}
+
 static GtkWidget *avm_service_create(AvmService *s) {
     GtkGrid *grid=GTK_GRID(gtk_grid_new());
     gtk_container_set_border_width(GTK_CONTAINER(grid),8);
     gtk_grid_set_column_spacing(grid,12);
     gtk_grid_set_row_spacing(grid,4);
+    GtkWidget *indicators=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);
+    gtk_grid_attach(grid,indicators,0,0,4,1);
     for (unsigned i=0;i<2;++i) {
         s->lamps[i]=gtk_label_new(NULL);
-        gtk_grid_attach(grid,s->lamps[i],2*i,0,2,1);
+        gtk_label_set_xalign(GTK_LABEL(s->lamps[i]),0);
+        gtk_box_pack_start(GTK_BOX(indicators),s->lamps[i],FALSE,FALSE,0);
     }
+    avm_service_tick(s,FALSE);
     const char *names[AVM_FIELDS]={"Station ID","Message","Audio","Video","Fragments / bytes",
                                    "Sequence","Status","CFO","BER","MER","EVM","Deep fade"};
     GtkWidget *heading=gtk_label_new(NULL);
@@ -36,9 +54,14 @@ static GtkWidget *avm_service_create(AvmService *s) {
         gtk_grid_attach(grid,label,col,row,1,1);
         GtkWidget *value=s->values[i]=gtk_label_new("—");
         gtk_label_set_xalign(GTK_LABEL(value),0);
-        gtk_label_set_line_wrap(GTK_LABEL(value),TRUE);
-        gtk_label_set_line_wrap_mode(GTK_LABEL(value),PANGO_WRAP_WORD_CHAR);
-        gtk_label_set_max_width_chars(GTK_LABEL(value),28);
+        /* Size the panel from the font before telemetry arrives. */
+        int chars=i<AVM_SEQ ? 28 : 11;
+        gtk_label_set_width_chars(GTK_LABEL(value),chars);
+        gtk_label_set_max_width_chars(GTK_LABEL(value),chars);
+        gtk_label_set_single_line_mode(GTK_LABEL(value),TRUE);
+        gtk_label_set_ellipsize(GTK_LABEL(value),PANGO_ELLIPSIZE_END);
+        if (i<AVM_SEQ)
+            g_object_bind_property(value,"label",value,"tooltip-text",G_BINDING_SYNC_CREATE);
         gtk_grid_attach(grid,value,col+1,row,i<AVM_SEQ ? 3 : 1,1);
     }
     return GTK_WIDGET(grid);
@@ -48,20 +71,6 @@ static void avm_service_reset(AvmService *s) {
     s->acquired=s->valid=0;
     for (int i=0;i<AVM_FIELDS;++i)
         if (s->values[i]) gtk_label_set_text(GTK_LABEL(s->values[i]),"—");
-}
-
-static void avm_service_tick(AvmService *s,gboolean running) {
-    gint64 cutoff=g_get_monotonic_time()-3*G_USEC_PER_SEC;
-    gint64 times[]={s->acquired,s->valid};
-    const char *names[]={"Signal sync","Fragment CRC"};
-    for (unsigned i=0;i<2;++i) {
-        if (!s->lamps[i]) continue;
-        char markup[96];
-        gboolean on=running && times[i]>0 && times[i]>cutoff;
-        g_snprintf(markup,sizeof(markup),"<span foreground='%s'>●</span> %s",
-                   on ? "#39b54a" : "#888888",names[i]);
-        gtk_label_set_markup(GTK_LABEL(s->lamps[i]),markup);
-    }
 }
 
 static double avm_fragment_metric(const char *line,const char *prefix,const char *unit) {
