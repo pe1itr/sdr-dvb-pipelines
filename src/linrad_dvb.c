@@ -203,8 +203,10 @@ typedef struct {
 } App;
 
 enum { STANDARD_FMATV = 5, STANDARD_WBFM, STANDARD_AMATV, STANDARD_WBFM_OIRT, STANDARD_NICAM, STANDARD_DIGINICAM, STANDARD_AVM };
-static const char *avm_profiles[]={"VU80","VU160","VU250","SH10","SH20","SH40"};
-static const int avm_bandwidth[]={80000,160000,250000,10000,20000,40000};
+/* Lowest tested SNR with >=90% valid frames in AVM mer_thresholds.json.
+ * Profiles tied at the measured SNR are ordered by bandwidth. */
+static const char *avm_profiles[]={"SH10","SH20","SH40","VU80","VU160","VU250","SH10-8PSK","SH20-8PSK","SH40-8PSK"};
+static const int avm_bandwidth[]={10000,20000,40000,80000,160000,250000,10000,20000,40000};
 static gboolean broadcast_radio(const App *a) { return a->standard==STANDARD_WBFM || a->standard==STANDARD_WBFM_OIRT; }
 static gboolean direct_audio(const App *a) { return broadcast_radio(a) || a->standard==STANDARD_NICAM || a->standard==STANDARD_DIGINICAM; }
 static gboolean analog_tv(const App *a) { return a->standard==STANDARD_FMATV || a->standard==STANDARD_AMATV; }
@@ -473,6 +475,9 @@ static double fmatv_bandwidth(App *a) {
 static int pzn_bandwidth(const App *a) {
     static const int width[PZN_MODES]={551760,160050,256080,212850,340560,344850,551760,450450};
     return width[a->pzn_selection];
+}
+static gboolean avm_8psk(const App *a) {
+    return g_str_has_suffix(avm_profiles[a->avm_profile],"-8PSK");
 }
 static gboolean avm_tuning_waterfall(App *a) {
     return a->standard==STANDARD_AVM && avm_profiles[a->avm_profile][0]=='S';
@@ -1551,6 +1556,7 @@ static void scatter_refresh(App *a) {
     gboolean fmatv = analog_tv(a);
     gboolean radio=direct_audio(a);
     gboolean avm=a->standard==STANDARD_AVM;
+    a->decoder_view.avm_8psk=avm && avm_8psk(a);
     if (a->iq_view.avm.frame) gtk_widget_set_visible(a->iq_view.avm.frame,avm_tuning_waterfall(a));
     if (a->avm_controls) gtk_widget_set_visible(a->avm_controls,avm);
     if (a->decoder_view.audio_meter) gtk_widget_set_visible(a->decoder_view.audio_meter,radio);
@@ -2164,7 +2170,7 @@ pipe_error:
 
 static void refresh_summaries(App *a) {
     if (!a->mode_summary) return;
-    char *text = a->standard==STANDARD_AVM ? g_strdup_printf("AVM · %s · QPSK · LDPC",avm_profiles[a->avm_profile]) : a->standard==STANDARD_DIGINICAM ? g_strdup_printf("digiNICAM · %s",pzn_labels[a->pzn_selection]) : a->standard==STANDARD_NICAM ? g_strdup("NICAM-728 · DQPSK · 364 ksym/s") : broadcast_radio(a) ? g_strdup_printf("%s · FM broadcast radio",standards[a->standard]) : analog_tv(a) ? g_strdup(standards[a->standard]) : a->source==SOURCE_MT_EXPRESS ? g_strdup_printf("%s · %d sym/s · %s",standards[a->standard],a->sr,
+    char *text = a->standard==STANDARD_AVM ? g_strdup_printf("AVM · %s%s · LDPC",avm_profiles[a->avm_profile],avm_8psk(a) ? "" : " · QPSK") : a->standard==STANDARD_DIGINICAM ? g_strdup_printf("digiNICAM · %s",pzn_labels[a->pzn_selection]) : a->standard==STANDARD_NICAM ? g_strdup("NICAM-728 · DQPSK · 364 ksym/s") : broadcast_radio(a) ? g_strdup_printf("%s · FM broadcast radio",standards[a->standard]) : analog_tv(a) ? g_strdup(standards[a->standard]) : a->source==SOURCE_MT_EXPRESS ? g_strdup_printf("%s · %d sym/s · %s",standards[a->standard],a->sr,
         (a->standard ? mt_s2_codes : mt_s1_codes)[mt_code_index(a)]) :
         g_strdup_printf("%s · %s %d%s · FEC %s",
         standards[a->standard], a->standard >= 2 ? "BW" : "Symb/s", a->sr,
@@ -6412,7 +6418,16 @@ static void create_mode_renderer(App *a) {
     gtk_grid_set_column_spacing(GTK_GRID(a->avm_controls),12);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->mode_dialog))),
                        a->avm_controls,FALSE,FALSE,0);
-    GtkWidget *avm_box=combo(a->avm_controls,"AVM submode (kHz)",0,avm_profiles,G_N_ELEMENTS(avm_profiles),a->avm_profile);
+    GtkWidget *avm_box=combo(a->avm_controls,"AVM submode",0,NULL,0,-1);
+    const int snr_db[]={1,1,1,2,2,2,4,4,4};
+    G_STATIC_ASSERT(G_N_ELEMENTS(snr_db)==G_N_ELEMENTS(avm_profiles));
+    for (unsigned i=0;i<G_N_ELEMENTS(avm_profiles);++i) {
+        char label[48];
+        g_snprintf(label,sizeof(label),"%s  ·  ~%d dB SNR",avm_profiles[i],snr_db[i]);
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(avm_box),label);
+    }
+    gtk_combo_box_set_active(GTK_COMBO_BOX(avm_box),a->avm_profile);
+    gtk_widget_set_tooltip_text(avm_box,"Lowest tested SNR with at least 90% of frames decoded in white noise.");
     g_signal_connect(avm_box,"changed",G_CALLBACK(avm_changed),a);
     g_object_bind_property(a->controls,"sensitive",a->avm_controls,"sensitive",G_BINDING_SYNC_CREATE);
     gtk_widget_show_all(a->avm_controls);
@@ -7151,7 +7166,7 @@ static void gui(App *a, gboolean start_usb) {
 
 static void load_session(App *a) {
     char *avm=g_key_file_get_string(a->config,"avm","submode",NULL);
-    a->avm_profile=avm ? choice(avm,avm_profiles,G_N_ELEMENTS(avm_profiles),"AVM submode") : 0;
+    a->avm_profile=choice(avm ? avm : "VU80",avm_profiles,G_N_ELEMENTS(avm_profiles),"AVM submode");
     g_free(avm);
     char *submode=g_key_file_get_string(a->config,"diginicam","submode",NULL);
     a->pzn_selection=0;
@@ -8108,7 +8123,7 @@ int main(int argc, char **argv) {
         {"config", 'c', 0, G_OPTION_ARG_FILENAME, &config, "Custom configuration file", "FILE"},
         {"standard", 0, 0, G_OPTION_ARG_STRING, &standard, "AVM, DVB-S, DVB-S2, DVB-T, DVB-T2, AM-ATV, FM-ATV, DAB, WBFM-CCIR, WBFM-OIRT, NICAM-728 or digiNICAM", "MODE"},
         {"sr", 0, 0, G_OPTION_ARG_INT, &sr, "Symbol rate (25000, 30000, 33000, 35000, 66000, 125000, 250000, 333000, 500000, 1000000, 1500000, 2000000, 4000000, 5000000; DVB-T BW: 35000, 40000, 150000, 250000, 333000, 500000, 1000000, 2000000; DVB-T2 BW: 8000000)", "RATE"},
-        {"avm-submode",0,0,G_OPTION_ARG_STRING,&avm_submode,"AVM profile (VU80, VU160, VU250, SH10, SH20, SH40)","PROFILE"},
+        {"avm-submode",0,0,G_OPTION_ARG_STRING,&avm_submode,"AVM profile (VU80, VU160, VU250, SH10, SH20, SH40, SH10-8PSK, SH20-8PSK, SH40-8PSK)","PROFILE"},
         {"plp", 0, 0, G_OPTION_ARG_INT, &plp, "DVB-T2 PLP ID (-1 = automatic, 0..255 = explicit)", "ID"},
         {"fec", 0, 0, G_OPTION_ARG_STRING, &fec, "FEC supported by the standard/constellation (e.g. 3/4)", "FEC"},
         {"gi", 0, 0, G_OPTION_ARG_STRING, &gi, "DVB-T: 1/32, 1/16, 1/8 or auto", "GI"},

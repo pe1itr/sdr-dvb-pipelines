@@ -85,7 +85,7 @@ static gboolean draw_constellation(GtkWidget *widget, cairo_t *cr, gpointer data
     gboolean dx=v->points.type==DECODER_DX_SOFT_BITS;
     double scale=dx ? size/128.0 : size/(4*.70710678);
     cairo_set_source_rgb(cr,.65,.65,.65);
-    unsigned order=v->active && v->status.constellation_order==8 ? 8 : 4;
+    unsigned order=v->avm_8psk || (v->active && v->status.constellation_order==8) ? 8 : 4;
     for (unsigned i=0;!dx && i<order && v->status.constellation_order<=8;++i) {
         double angle=2*G_PI*i/order+(order==4 ? G_PI/4 : 0);
         double x=floor(left+size/2+cos(angle)*scale)+.5;

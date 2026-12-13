@@ -189,9 +189,13 @@ int main(int argc, char **argv) {
     }
     unsigned rate = 0, width = 0;
     bool sh = argc == 4 && std::strncmp(argv[3], "SH", 2) == 0;
-    if (argc != 4 || !parse_unsigned(argv[1], rate) || (!sh && std::strncmp(argv[3], "VU", 2) != 0) || !parse_unsigned(argv[3] + 2, width) ||
+    std::string occupancy = argc == 4 && std::strlen(argv[3]) >= 2 ? argv[3] + 2 : "";
+    const auto suffix = occupancy.find('-');
+    const bool eight_psk = sh && suffix != std::string::npos && occupancy.substr(suffix) == "-8PSK";
+    if (eight_psk) occupancy.resize(suffix);
+    if (argc != 4 || !parse_unsigned(argv[1], rate) || (!sh && std::strncmp(argv[3], "VU", 2) != 0) || !parse_unsigned(occupancy.c_str(), width) ||
         (std::strcmp(argv[2], "u8") && std::strcmp(argv[2], "s16") && std::strcmp(argv[2], "cf32"))) {
-        std::fprintf(stderr, "Usage: avm_worker RATE_HZ u8|s16|cf32 VU80|VU160|VU250|SH10|SH20|SH40 [--offset-hz HZ] [--playback-ts]\n");
+        std::fprintf(stderr, "Usage: avm_worker RATE_HZ u8|s16|cf32 VU80|VU160|VU250|SH10|SH20|SH40|SH10-8PSK|SH20-8PSK|SH40-8PSK [--offset-hz HZ] [--playback-ts]\n");
         return 2;
     }
 #ifdef _WIN32
@@ -231,8 +235,8 @@ int main(int argc, char **argv) {
     cb.user = &output;
     std::string size = std::to_string(fragment);
     std::string span_hz = std::to_string(8 * width * 1000);
-    const char *args[] = {"--mode", sh ? "SH" : "VU", "--occupancy", argv[3]+2,
-                          "--modulation", "qpsk", "--fec", "ldpc", "--fragment-size", size.c_str(),
+    const char *args[] = {"--mode", sh ? "SH" : "VU", "--occupancy", occupancy.c_str(),
+                          "--modulation", eight_psk ? "8psk" : "qpsk", "--fec", "ldpc", "--fragment-size", size.c_str(),
                           "--sample-rate", argv[1], "--fragment-gap-ms", "0", "--no-output-pacing", "--spectrum",
                           "--spectrum-span-hz", span_hz.c_str()};
     int argc_rx=sizeof(args)/sizeof(*args)-3;

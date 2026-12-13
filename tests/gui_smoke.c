@@ -3576,7 +3576,7 @@ static gboolean exercise_avm(gpointer data) {
     GtkWidget *submode=gtk_grid_get_child_at(GTK_GRID(a->avm_controls),1,0);
     g_assert_true(gtk_widget_get_mapped(submode));
     AvmSpectrum *waterfall=&a->iq_view.avm;
-    gtk_combo_box_set_active(GTK_COMBO_BOX(submode),3);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(submode),0);
     g_assert_true(gtk_widget_get_mapped(waterfall->area));
     g_assert_cmpint(waterfall->brightness,==,iq_view_saved_level(a->config,"avm_brightness_db",-12,-24,24));
     avm_waterfall_set_level(waterfall,-24);
@@ -3592,7 +3592,8 @@ static gboolean exercise_avm(gpointer data) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(submode),i);
         monitor_tick(a);
         g_assert_true(gtk_widget_get_mapped(a->decoder_view.area));
-        const int spans[]={0,0,0,80000,160000,320000};
+        const int spans[]={80000,160000,320000,0,0,0,80000,160000,320000};
+        g_assert_cmpint(a->decoder_view.avm_8psk,==,i>=6);
         g_assert_cmpint(gtk_widget_get_mapped(waterfall->area),==,spans[i]>0);
         g_assert_cmpfloat(2*waterfall->width,==,spans[i]);
         g_assert_cmpint(a->sr,==,avm_bandwidth[i]);

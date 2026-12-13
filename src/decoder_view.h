@@ -11,7 +11,7 @@ typedef struct {
     GtkWidget *video_codec, *audio_codec, *country;
     int fd, port;
     gint64 status_time, points_time, buffer_time;
-    gboolean active, hardware_ts, rtl_dvbt;
+    gboolean active, hardware_ts, rtl_dvbt, avm_8psk;
     guint64 rtl_ts_bps;
     GtkWidget *wbfm_signal,*wbfm_snr,*wbfm_peak,*wbfm_power,*stereo_lamp,*rds_lamp,*rds_fields[3];
     GtkWidget *audio_meter;
