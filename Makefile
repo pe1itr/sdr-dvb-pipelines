@@ -46,7 +46,7 @@ ifneq ($(wildcard $(AVM_SOURCE_DIR)/avm/c++/rx_engine.cpp),)
 $(BUILD_DIR)/linrad_dvb: $(BUILD_DIR)/avm_worker
 endif
 endif
-$(BUILD_DIR)/avm_worker: components/avm/CMakeLists.txt components/avm/worker.cpp src/iq_shift.h components/avm/playback.cpp components/avm/playback.h $(wildcard $(AVM_COMPONENT_DIR)/*.cpp $(AVM_COMPONENT_DIR)/*.h $(AVM_COMPONENT_DIR)/CMakeLists.txt $(AVM_SOURCE_DIR)/avm/c++/*.cpp $(AVM_SOURCE_DIR)/avm/c++/*.h) | $(BUILD_DIR)
+$(BUILD_DIR)/avm_worker: components/avm/CMakeLists.txt components/avm/worker.cpp src/decoder_monitor.h components/rds/rds.h src/iq_shift.h components/avm/playback.cpp components/avm/playback.h $(wildcard $(AVM_COMPONENT_DIR)/*.cpp $(AVM_COMPONENT_DIR)/*.h $(AVM_COMPONENT_DIR)/CMakeLists.txt $(AVM_SOURCE_DIR)/avm/c++/*.cpp $(AVM_SOURCE_DIR)/avm/c++/*.h) | $(BUILD_DIR)
 	cmake -S components/avm -B $(BUILD_DIR)/avm -DAVM_COMPONENT_DIR="$(abspath $(AVM_COMPONENT_DIR))" -DAVM_SOURCE_DIR="$(abspath $(AVM_SOURCE_DIR))" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$(CXX)" -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$(abspath $(BUILD_DIR))"
 	+cmake --build $(BUILD_DIR)/avm --target avm_worker
 

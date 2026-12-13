@@ -444,7 +444,7 @@ void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     receive_frames(v);
     if (v->audio_meter && gtk_widget_get_visible(v->audio_meter)) gtk_widget_queue_draw(v->audio_meter);
     if (!strcmp(mode,"NICAM-728")) return;
-    if (!strcmp(mode,"digiNICAM")) {
+    if (!strcmp(mode,"digiNICAM") || !strcmp(mode,"AVM")) {
         if (v->area) gtk_widget_queue_draw(v->area);
         return;
     }

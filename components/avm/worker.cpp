@@ -5,6 +5,8 @@ extern "C" {
 #include <libavformat/avio.h>
 }
 #include "playback.h"
+#include "../../src/decoder_monitor.h"
+#include <complex>
 #include "../../src/iq_shift.h"
 #include <exception>
 
@@ -40,6 +42,7 @@ static bool parse_unsigned(const char *text, unsigned &number) {
 }
 
 struct Output {
+    AVIOContext *monitor = nullptr;
     AVIOContext *spectrum = nullptr;
     AvmPlayback *playback = nullptr;
     void *deframer = nullptr;
@@ -48,6 +51,20 @@ struct Output {
     std::atomic<bool> done{false};
     std::atomic<bool> failed{false};
 };
+
+void linrad_avm_symbols(void *user, const std::complex<double> *symbols, std::size_t count) {
+    auto &output = *static_cast<Output *>(user);
+    if (!output.monitor || !count) return;
+    DecoderConstellation frame{DECODER_MONITOR_MAGIC, DECODER_CONSTELLATION,
+                               static_cast<uint32_t>(std::min<size_t>(count, DECODER_POINTS)), {}};
+    for (size_t i = 0; i < frame.count; ++i) {
+        const auto &symbol = symbols[i * count / frame.count];
+        frame.iq[2*i] = static_cast<float>(symbol.real());
+        frame.iq[2*i+1] = static_cast<float>(symbol.imag());
+    }
+    avio_write(output.monitor, reinterpret_cast<const unsigned char *>(&frame), sizeof(frame));
+    avio_flush(output.monitor);
+}
 
 // Keep each event on one log line. Station IDs may arrive one character at a time.
 static std::string display_text(const unsigned char *data, size_t length) {
@@ -199,6 +216,13 @@ int main(int argc, char **argv) {
         if (avio_open(&output.spectrum, url.c_str(), AVIO_FLAG_WRITE) < 0)
             std::fprintf(stderr, "Cannot open AVM spectrum display output\n");
     }
+    port_text = std::getenv("LINRAD_DECODER_MONITOR_PORT");
+    if (port_text && parse_unsigned(port_text, port) && port > 0 && port <= 65535) {
+        std::string url = "udp://127.0.0.1:" + std::to_string(port) +
+                          "?pkt_size=" + std::to_string(sizeof(DecoderConstellation));
+        if (avio_open(&output.monitor, url.c_str(), AVIO_FLAG_WRITE) < 0)
+            std::fprintf(stderr, "Cannot open AVM constellation display output\n");
+    }
     output.deframer = df_create(fragment);
     avm_rx_callbacks cb{};
     cb.data = write_fragment;
@@ -216,6 +240,7 @@ int main(int argc, char **argv) {
     auto *rx = avm_rx_create(argc_rx, args, &cb);
     if (!rx) {
         std::fprintf(stderr, "Cannot open AVM receiver for %s at %u samples/s\n", argv[3], rate);
+        avio_closep(&output.monitor);
         avio_closep(&output.spectrum);
         df_free(output.deframer);
         return 1;
@@ -241,6 +266,7 @@ int main(int argc, char **argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     avm_rx_destroy(rx);
+    avio_closep(&output.monitor);
     avio_closep(&output.spectrum);
     df_free(output.deframer);
     if (play && ok && !output.failed) {

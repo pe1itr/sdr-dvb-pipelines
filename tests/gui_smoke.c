@@ -3541,7 +3541,7 @@ static gboolean exercise_amatv(gpointer data) {
  * render path, including the TS demux inside the embedded VLC instance. */
 static gboolean exercise_avm_playback(gpointer data) {
     App *a=data;
-    static gboolean started, rendered, spectrum_received;
+    static gboolean started, rendered, spectrum_received, symbols_received;
     static gint64 deadline;
     if (!started) {
         started=TRUE;
@@ -3556,9 +3556,11 @@ static gboolean exercise_avm_playback(gpointer data) {
     gboolean picture=v->ready && v->frame_time>0;
     g_mutex_unlock(&v->mutex);
     if (a->iq_view.avm.rows>=2 && a->iq_view.avm.received && gtk_widget_get_mapped(a->iq_view.avm.area)) spectrum_received=TRUE;
+    if (a->decoder_view.points.count && gtk_widget_get_mapped(a->decoder_view.area)) symbols_received=TRUE;
     if (picture && v->player && libvlc_audio_get_track(v->player)>0) rendered=TRUE;
     if (!a->running || g_get_monotonic_time()>deadline) {
         g_assert_true(rendered);
+        g_assert_true(symbols_received);
         g_assert_cmpint(spectrum_received,==,avm_tuning_waterfall(a));
         g_assert_false(a->running);
         gtk_main_quit();
@@ -3589,6 +3591,7 @@ static gboolean exercise_avm(gpointer data) {
     for (unsigned i=0;i<G_N_ELEMENTS(avm_profiles);++i) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(submode),i);
         monitor_tick(a);
+        g_assert_true(gtk_widget_get_mapped(a->decoder_view.area));
         const int spans[]={0,0,0,80000,160000,320000};
         g_assert_cmpint(gtk_widget_get_mapped(waterfall->area),==,spans[i]>0);
         g_assert_cmpfloat(2*waterfall->width,==,spans[i]);

@@ -1581,7 +1581,7 @@ static void scatter_refresh(App *a) {
     for (unsigned i=0;i<G_N_ELEMENTS(a->wbfm_mpx_captions);i++)
         if (a->wbfm_mpx_captions[i])
             gtk_widget_set_visible(a->wbfm_mpx_captions[i],a->standard==STANDARD_WBFM);
-    if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),!avm && (!radio || a->standard==STANDARD_DIGINICAM) && a->source!=SOURCE_RTL_DVBT);
+    if (a->decoder_view.area) gtk_widget_set_visible(gtk_widget_get_parent(a->decoder_view.area),(!radio || a->standard==STANDARD_DIGINICAM) && a->source!=SOURCE_RTL_DVBT);
     if (a->iq_view.area) {
         gboolean ts_only=a->source==SOURCE_RTL_DVBT;
         a->iq_view.ts_only=ts_only;
@@ -4153,6 +4153,7 @@ static gboolean decoder_tick(gpointer data) {
     update_hdmi_menu(a);
     if (a->standard==STANDARD_AVM) {
         gboolean receiving=a->running && !a->stopping;
+        decoder_view_tick(&a->decoder_view,receiving,standards[a->standard]);
         avm_service_tick(&a->avm_service,receiving);
         gint64 cutoff=g_get_monotonic_time()-3*G_USEC_PER_SEC;
         video_view_hdmi_update(&a->video_view,receiving && a->avm_service.acquired>cutoff,
