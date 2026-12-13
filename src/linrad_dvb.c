@@ -1554,6 +1554,7 @@ static void scatter_refresh(App *a) {
     gboolean avm=a->standard==STANDARD_AVM;
     if (a->iq_view.avm.frame) gtk_widget_set_visible(a->iq_view.avm.frame,avm_tuning_waterfall(a));
     if (a->avm_controls) gtk_widget_set_visible(a->avm_controls,avm);
+    if (a->decoder_view.audio_meter) gtk_widget_set_visible(a->decoder_view.audio_meter,radio);
     if (a->wbfm_meter_height)
         gtk_size_group_set_mode(a->wbfm_meter_height,radio ? GTK_SIZE_GROUP_VERTICAL : GTK_SIZE_GROUP_NONE);
     if (a->wbfm_splatter_button) {
@@ -2397,6 +2398,7 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
         if (sent != length) { status(a, "Tuning command not sent; try again"); return FALSE; }
         if (broadcast_radio(a)) {
             DecoderView *v=&a->decoder_view;
+            v->audio_time=0;
             v->wbfm_generation++;
             v->wbfm_report=(DecoderWbfm){0};
             v->wbfm_report_time=v->wbfm_stereo_time=0;
@@ -4196,10 +4198,8 @@ static gboolean decoder_tick(gpointer data) {
         for (unsigned i=0;i<G_N_ELEMENTS(values);i++)
             gtk_label_set_text(GTK_LABEL(a->pzn_values[i]),values[i]);
     }
-    if (a->standard==STANDARD_DIGINICAM) {
-        decoder_view_tick(&a->decoder_view,a->running && !a->stopping,"digiNICAM");
-    }
     if (a->standard==STANDARD_NICAM || a->standard==STANDARD_DIGINICAM) {
+        decoder_view_tick(&a->decoder_view,a->running && !a->stopping,standards[a->standard]);
         video_view_hdmi_update(&a->video_view,FALSE,FALSE);
         return G_SOURCE_CONTINUE;
     }
@@ -6988,7 +6988,6 @@ static void gui(App *a, gboolean start_usb) {
     gtk_grid_attach(GTK_GRID(a->dashboard), lower_scroll, 0, 1, 1, 1);
     /* Stack Status below Service info and the meter below Received video. */
     GtkWidget *receiver_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_halign(receiver_row, GTK_ALIGN_START);
     GtkWidget *decoder=decoder_view_create(&a->decoder_view);
     GtkWidget *constellation=gtk_widget_get_parent(a->decoder_view.area);
     g_object_ref(constellation);
@@ -7136,6 +7135,7 @@ static void gui(App *a, gboolean start_usb) {
     gtk_box_pack_start(GTK_BOX(receiver_row), scatter_view_create(&a->scatter_view), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row), program_view_create(&a->programs, select_program, a), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row),a->dab.stations_frame,FALSE,FALSE,0);
+    gtk_box_pack_end(GTK_BOX(receiver_row),decoder_audio_meter_create(&a->decoder_view),FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(a->lower), receiver_row, FALSE, FALSE, 0);
     create_mode_renderer(a);
     create_tci(a,usb_error ? usb_error->message : NULL);

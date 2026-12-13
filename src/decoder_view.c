@@ -10,6 +10,62 @@
 
 #define STATUS_AGE (10 * G_USEC_PER_SEC)
 
+static gboolean draw_audio_meter(GtkWidget *widget,cairo_t *cr,gpointer data) {
+    DecoderView *v=data;
+    const double height=gtk_widget_get_allocated_height(widget);
+    const double x=(gtk_widget_get_allocated_width(widget)-92)*.5;
+    const double top=23, bottom=height-33, step=(bottom-top)/30;
+    gboolean fresh=v->active && v->audio_time && g_get_monotonic_time()-v->audio_time<500000;
+
+    cairo_set_source_rgb(cr,.055,.065,.07);
+    cairo_paint(cr);
+    cairo_translate(cr,x,0);
+    plot_font(cr,"sans",CAIRO_FONT_SLANT_NORMAL,CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr,11);
+    cairo_set_source_rgb(cr,.9,.92,.93);
+    cairo_move_to(cr,7,15);
+    cairo_show_text(cr,"L");
+    cairo_move_to(cr,40,15);
+    cairo_show_text(cr,"R");
+    cairo_move_to(cr,59,15);
+    cairo_show_text(cr,"dBFS");
+    for (int db=0;db>=-60;db-=12) {
+        char label[8];
+        g_snprintf(label,sizeof(label),"%d",db);
+        cairo_move_to(cr,62,top-db*step/2+4);
+        cairo_show_text(cr,label);
+    }
+    for (int ch=0;ch<2;ch++) {
+        float peak=v->audio_peak[ch];
+        double level=peak>0 ? 20*log10(peak) : -INFINITY;
+        for (int i=0;i<30;i++) {
+            int threshold=-58+2*i;
+            double lit=fresh && level>=threshold ? 1 : .19;
+            double red=threshold>=-12 ? .97 : .16;
+            double green=threshold>=-6 ? .18 : .82;
+            cairo_set_source_rgb(cr,red*lit,green*lit,.20*lit);
+            cairo_rectangle(cr,4+33*ch,bottom-(i+1)*step,22,MAX(1.,step-1));
+            cairo_fill(cr);
+        }
+        char value[16]="—";
+        if (fresh && peak>0) g_snprintf(value,sizeof(value),"%.1f",level);
+        else if (fresh) g_strlcpy(value,"−∞",sizeof(value));
+        cairo_set_source_rgb(cr,.9,.92,.93);
+        cairo_move_to(cr,2+33*ch,bottom+17);
+        cairo_show_text(cr,value);
+    }
+    return FALSE;
+}
+
+GtkWidget *decoder_audio_meter_create(DecoderView *v) {
+    GtkWidget *area=v->audio_meter=gtk_drawing_area_new();
+    gtk_widget_set_size_request(area,98,165);
+    gtk_widget_set_no_show_all(area,TRUE);
+    gtk_widget_set_tooltip_text(area,"Received left and right audio · 100 ms sample peaks in dBFS");
+    g_signal_connect(area,"draw",G_CALLBACK(draw_audio_meter),v);
+    return area;
+}
+
 static gboolean draw_constellation(GtkWidget *widget, cairo_t *cr, gpointer data) {
     DecoderView *v=data;
     double w=gtk_widget_get_allocated_width(widget), h=gtk_widget_get_allocated_height(widget);
@@ -192,6 +248,7 @@ void decoder_view_stop(DecoderView *v) {
     memset(&v->queue,0,sizeof(v->queue));
     v->mt_valid=FALSE;
     v->wbfm_stereo_time=v->wbfm_report_time=v->wbfm_pi_unix=0;
+    v->audio_time=0;
     v->wbfm_generation=0;
     v->wbfm_report=(DecoderWbfm){0};
     memset(&v->status,0,sizeof(v->status)); memset(&v->points,0,sizeof(v->points));
@@ -212,7 +269,7 @@ gboolean decoder_view_start(DecoderView *v) {
 
 static void receive_frames(DecoderView *v) {
     if (v->fd<0 || !v->port) return;
-    union { DecoderMtStatus mt; DecoderStatus status; DecoderConstellation points; DecoderBuffer queue; DecoderDvbtHealth health; DecoderWbfm wbfm; } frame;
+    union { DecoderMtStatus mt; DecoderStatus status; DecoderConstellation points; DecoderBuffer queue; DecoderDvbtHealth health; DecoderWbfm wbfm; DecoderAudioPeak audio; } frame;
     /* Bound GUI work even if a backend produces too many updates. MSG_TRUNC
      * ensures oversized datagrams cannot masquerade as a valid frame. */
     for (int i=0;i<64;++i) {
@@ -277,9 +334,14 @@ static void receive_frames(DecoderView *v) {
                 frame.wbfm.sequence<=v->wbfm_report.sequence) continue;
             if (frame.wbfm.rds.pi!=v->wbfm_report.rds.pi || frame.wbfm.rds.pi_age_ms<200)
                 v->wbfm_pi_unix=(g_get_real_time()-(gint64)frame.wbfm.rds.pi_age_ms*1000)/G_USEC_PER_SEC;
+            memcpy(v->audio_peak,frame.wbfm.audio_peak,sizeof(v->audio_peak));
+            v->audio_time=g_get_monotonic_time();
             v->wbfm_report=frame.wbfm;
             v->wbfm_report_time=g_get_monotonic_time();
             v->wbfm_stereo_time=frame.wbfm.stereo==1 ? g_get_monotonic_time() : 0;
+        } else if (frame.audio.type==DECODER_AUDIO_PEAK && n==sizeof(DecoderAudioPeak)) {
+            memcpy(v->audio_peak,frame.audio.peak,sizeof(v->audio_peak));
+            v->audio_time=g_get_monotonic_time();
         } else if (frame.health.type==DECODER_DVBT_HEALTH && n==sizeof(DecoderDvbtHealth)) {
             v->health=frame.health; v->health.outer_state[sizeof(v->health.outer_state)-1]=0;
             v->health_time=g_get_monotonic_time();
@@ -376,6 +438,8 @@ static void update_rds(DecoderView *v,gboolean active) {
 void decoder_view_tick(DecoderView *v, gboolean active, const char *mode) {
     v->active=active;
     receive_frames(v);
+    if (v->audio_meter && gtk_widget_get_visible(v->audio_meter)) gtk_widget_queue_draw(v->audio_meter);
+    if (!strcmp(mode,"NICAM-728")) return;
     if (!strcmp(mode,"digiNICAM")) {
         if (v->area) gtk_widget_queue_draw(v->area);
         return;

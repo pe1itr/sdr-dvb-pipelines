@@ -160,6 +160,7 @@ class BroadcastRadioTests(unittest.TestCase):
             subprocess.run([WORKER, "--decoder-worker=wbfm", "240000", "s16", "50"],
                            input=iq, env=env, check=True, timeout=10)
             transitions = []
+            stereo_peaks = []
             while True:
                 try:
                     packet = monitor.recv(256)
@@ -167,9 +168,13 @@ class BroadcastRadioTests(unittest.TestCase):
                     break
                 magic, kind, stereo = struct.unpack_from("=III", packet)
                 self.assertEqual((magic, kind), (0x4c444d31, 5))
+                if stereo:
+                    stereo_peaks.append(struct.unpack_from("=ff", packet, -24))
                 if not transitions or transitions[-1] != stereo:
                     transitions.append(stereo)
             self.assertEqual(transitions, states)
+            # De-emphasis attenuates the 8 kHz right tone more than the 1 kHz left tone.
+            self.assertTrue(any(.17 < l < .21 and .06 < r < .09 for l, r in stereo_peaks), stereo_peaks)
 
     def test_oirt_polar_stereo_with_radiotext(self):
         # Encode a complete 2A RadioText segment and end marker.

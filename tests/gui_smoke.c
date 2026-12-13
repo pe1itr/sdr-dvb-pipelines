@@ -3677,6 +3677,7 @@ static gboolean exercise_wbfm_meter_height(gpointer data) {
     static int phase, initial_mode, compact_height;
     int meter_height=gtk_widget_get_allocated_height(a->iq_view.meter.area);
     if (!phase) {
+        g_assert_false(gtk_widget_get_visible(a->decoder_view.audio_meter));
         initial_mode=a->standard;
         compact_height=meter_height;
         select_standard(a->standard_box,STANDARD_WBFM);
@@ -3684,6 +3685,7 @@ static gboolean exercise_wbfm_meter_height(gpointer data) {
         return G_SOURCE_CONTINUE;
     }
     if (phase<=2) {
+        g_assert_true(gtk_widget_get_mapped(a->decoder_view.audio_meter));
         g_assert_cmpint(meter_height,>,compact_height);
         g_assert_cmpint(meter_height,==,gtk_widget_get_allocated_height(a->decoder_view.service_frame));
         show_mode(NULL,a);
@@ -3700,6 +3702,11 @@ static gboolean exercise_wbfm_meter_height(gpointer data) {
         return G_SOURCE_CONTINUE;
     }
     g_assert_cmpint(meter_height,==,compact_height);
+    g_assert_false(gtk_widget_get_visible(a->decoder_view.audio_meter));
+    select_standard(a->standard_box,STANDARD_NICAM);
+    g_assert_true(gtk_widget_get_visible(a->decoder_view.audio_meter));
+    select_standard(a->standard_box,STANDARD_DIGINICAM);
+    g_assert_true(gtk_widget_get_visible(a->decoder_view.audio_meter));
     gtk_main_quit();
     return G_SOURCE_REMOVE;
 }

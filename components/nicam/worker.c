@@ -28,6 +28,9 @@ typedef struct {
 typedef struct {
     DualInput *dual;
     RtpAudio *rtp;
+    GSocket *monitor;
+    int peak[2];
+    unsigned meter_frames;
     SRC_STATE *converter;
     double ratio;
     IQShift shift;
@@ -138,6 +141,22 @@ static int play(void *opaque, const void *pcm, size_t bytes)
         g_free(value);
         r->next_check=now+100000;
     }
+    if (r->monitor) {
+        const int16_t *audio=pcm;
+        for (size_t i=0;i<bytes/4;i++) {
+            for (int ch=0;ch<2;ch++) {
+                int magnitude=abs(audio[2*i+ch]);
+                r->peak[ch]=MAX(r->peak[ch],magnitude);
+            }
+            if (++r->meter_frames==3200) {
+                DecoderAudioPeak level={DECODER_MONITOR_MAGIC,DECODER_AUDIO_PEAK,
+                    {r->peak[0]/32768.f,r->peak[1]/32768.f}};
+                g_socket_send(r->monitor,(const char *)&level,sizeof(level),NULL,NULL);
+                r->meter_frames=0;
+                r->peak[0]=r->peak[1]=0;
+            }
+        }
+    }
     rtp_audio_s16(r->rtp,pcm,bytes/4,32000,2);
     if (r->muted) return 0;
     while (SDL_GetQueuedAudioSize(r->device)>32000*4/10) SDL_Delay(2);
@@ -150,7 +169,7 @@ static int play(void *opaque, const void *pcm, size_t bytes)
 const char *const pzn_labels[PZN_MODES]={"Auto","PzN 80 QPSK","PzN 80 DX","PzN 112 QPSK",
     "PzN 112 DX","PzN 192 QPSK","PzN 192 DX","PzN 256 QPSK"};
 
-static GSocket *pzn_monitor_open(void)
+static GSocket *decoder_monitor_open(void)
 {
     const char *text=g_getenv("LINRAD_DECODER_MONITOR_PORT");
     guint64 port;
@@ -261,7 +280,6 @@ static int play_pzn(Receiver *r,int mode,int rate)
     const PznMode *selected=mode ? &pzn_modes[mode-1] : NULL;
     int period=rate/500, overlap=0, count=r->dual ? 2 : 1;
     PznChannel *channels=g_new0(PznChannel,count);
-    GSocket *monitor=pzn_monitor_open();
     for (int i=0;i<count;i++) {
         channels[i].iq=g_new(int16_t,72*period*2);
         channels[i].previous_sync=channels[i].previous_audio=-1;
@@ -279,7 +297,7 @@ static int play_pzn(Receiver *r,int mode,int rate)
         int bytes[2]={0};
         for (int i=0;i<count;i++) {
             bytes[i]=decode_pzn(&channels[i],selected,samples,rate,overlap,final,
-                                i ? NULL : monitor,i ? "diginicam2" : "diginicam");
+                                i ? NULL : r->monitor,i ? "diginicam2" : "diginicam");
             if (bytes[i]<0) r->failed=TRUE;
         }
         if (r->failed) break;
@@ -291,7 +309,6 @@ static int play_pzn(Receiver *r,int mode,int rate)
         for (int i=0;i<count;i++)
             memmove(channels[i].iq,channels[i].iq+2*(samples-overlap*period),overlap*period*4);
     }
-    g_clear_object(&monitor);
     for (int i=0;i<count;i++) g_free(channels[i].iq);
     g_free(channels);
     return r->failed;
@@ -349,10 +366,12 @@ int nicam_worker(int argc, char **argv)
     if (r.ratio==1.0 || r.converter) {
         SDL_PauseAudioDevice(r.device,0);
         NicamCoreIO io={.read=read_iq,.pcm=play,.quality=quality,.opaque=&r};
+        r.monitor=decoder_monitor_open();
         r.rtp=rtp_audio_open();
         if (!digi) uecp_output_open(&r.uecp);
         if (r.uecp.socket) io.metadata=metadata;
         result=digi ? play_pzn(&r,mode,core_rate) : nicam_core_run(&io);
+        g_clear_object(&r.monitor);
         rtp_audio_close(r.rtp);
         g_clear_object(&r.uecp.socket);
         if (!result && !r.failed)

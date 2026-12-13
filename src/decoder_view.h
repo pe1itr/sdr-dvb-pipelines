@@ -14,6 +14,9 @@ typedef struct {
     gboolean active, hardware_ts, rtl_dvbt;
     guint64 rtl_ts_bps;
     GtkWidget *wbfm_signal,*wbfm_snr,*wbfm_peak,*wbfm_power,*stereo_lamp,*rds_lamp,*rds_fields[3];
+    GtkWidget *audio_meter;
+    float audio_peak[2];
+    gint64 audio_time;
     uint32_t wbfm_generation;
     DecoderWbfm wbfm_report;
     gint64 wbfm_report_time,wbfm_pi_unix;
@@ -41,6 +44,7 @@ typedef struct {
     DecoderDvbtHealth health;
     gint64 health_time, health_received_us, points_received_us;
 } DecoderView;
+GtkWidget *decoder_audio_meter_create(DecoderView *v);
 GtkWidget *decoder_view_create(DecoderView *v);
 gboolean decoder_view_start(DecoderView *v);
 void decoder_view_stop(DecoderView *v);

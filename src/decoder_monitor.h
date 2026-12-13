@@ -8,7 +8,7 @@
  * Separate messages let status continue during constellation/acquisition gaps. */
 #define DECODER_MONITOR_MAGIC 0x4c444d31u
 #define DECODER_POINTS 768
-enum { DECODER_STATUS = 1, DECODER_CONSTELLATION = 2, DECODER_BUFFER = 3, DECODER_DVBT_HEALTH = 4, DECODER_WBFM = 5, DECODER_DX_SOFT_BITS = 6 };
+enum { DECODER_STATUS = 1, DECODER_CONSTELLATION = 2, DECODER_BUFFER = 3, DECODER_DVBT_HEALTH = 4, DECODER_WBFM = 5, DECODER_DX_SOFT_BITS = 6, DECODER_AUDIO_PEAK = 7 };
 enum { DECODER_OFDM = 1, DECODER_FEC = 2, DECODER_TS = 4, DECODER_SERVICE = 8 };
 typedef struct {
     uint32_t magic, type;
@@ -39,10 +39,15 @@ typedef struct {
 typedef struct {
     uint32_t magic, type, stereo, generation, sequence;
     RdsInfo rds;
+    float audio_peak[2]; /* Absolute PCM peaks relative to full scale. */
     float mpx_peak_khz, mpx_power_dbr; /* NAN until the respective window is ready. */
     float signal_dbfs; /* Mean channel IQ power before FM demodulation. */
     float snr_db; /* In-channel RF SNR estimate, NAN when unavailable. */
 } DecoderWbfm;
+typedef struct {
+    uint32_t magic, type;
+    float peak[2];
+} DecoderAudioPeak;
 typedef struct {
     uint32_t magic, type, count;
     float iq[DECODER_POINTS * 2];

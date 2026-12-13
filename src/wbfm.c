@@ -30,6 +30,7 @@ typedef struct {
     OirtStereo polar;
     int oirt,tap_count;
     int phase,pos,decimation;
+    float audio_peak[2];
     double audio[2],alpha,blend_sum,iq_power_sum,iq_power_squared_sum;
     double mpx_peak, mpx_square_sum, mpx_seconds[60];
     unsigned mpx_samples, mpx_slot, mpx_seconds_ready;
@@ -150,7 +151,9 @@ static int decode(Stereo *s,const float *iq,const float *fm1,int count,float *pc
         for (int ch=0;ch<2;ch++) {
             double sample=sum+(ch ? -diff : diff);
             s->audio[ch]+=s->alpha*(sample-s->audio[ch]);
-            pcm[out++]=CLAMP(s->audio[ch],-1.,1.);
+            pcm[out]=CLAMP(s->audio[ch],-1.,1.);
+            s->audio_peak[ch]=MAX(s->audio_peak[ch],fabsf(pcm[out]));
+            out++;
         }
     }
     return out;
@@ -274,6 +277,8 @@ int wbfm_worker(int argc,char **argv) {
             if (output.socket) forward_rds(&output,&sent,rds,&report.rds);
             gboolean heartbeat=measured_frames>=AUDIO_RATE/10;
             if (heartbeat) {
+                memcpy(report.audio_peak,stereo.audio_peak,sizeof(report.audio_peak));
+                memset(stereo.audio_peak,0,sizeof(stereo.audio_peak));
                 report.mpx_peak_khz=75*stereo.mpx_peak;
                 stereo.mpx_peak=0;
                 if (stereo.mpx_seconds_ready==G_N_ELEMENTS(stereo.mpx_seconds)) {
