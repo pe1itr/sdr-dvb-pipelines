@@ -17,6 +17,7 @@ struct StatusHttp {
     GSocketService *service;
     GList *clients;
     StatusHttpSnapshot snapshot, constellation;
+    StatusHttpLogo logo;
     StatusHttpControl control;
     StatusHttpTciPort tci_port;
     DsmccMessages *messages;
@@ -50,12 +51,20 @@ static void written(GObject *object,GAsyncResult *result,gpointer data) {
     g_output_stream_write_all_finish(G_OUTPUT_STREAM(object),result,NULL,NULL);
     client_free(data);
 }
-static void respond_as(Client *c,const char *code,const char *mime,const char *body,const char *extra) {
-    c->response=g_strdup_printf("HTTP/1.1 %s\r\nContent-Type: %s; charset=utf-8\r\n"
+static void respond_bytes(Client *c,const char *code,const char *mime,const void *body,gsize size,const char *extra) {
+    char *header=g_strdup_printf("HTTP/1.1 %s\r\nContent-Type: %s\r\n"
         "Content-Length: %" G_GSIZE_FORMAT "\r\nCache-Control: no-store\r\n"
-        "X-Content-Type-Options: nosniff\r\nConnection: close\r\n%s\r\n%s",code,mime,strlen(body),extra,body);
+        "X-Content-Type-Options: nosniff\r\nConnection: close\r\n%s\r\n",code,mime,size,extra);
+    gsize len=strlen(header);
+    c->response=g_realloc(header,len+size);
+    memcpy(c->response+len,body,size);
     g_output_stream_write_all_async(g_io_stream_get_output_stream(G_IO_STREAM(c->connection)),
-        c->response,strlen(c->response),G_PRIORITY_DEFAULT,c->cancel,written,c);
+        c->response,len+size,G_PRIORITY_DEFAULT,c->cancel,written,c);
+}
+static void respond_as(Client *c,const char *code,const char *mime,const char *body,const char *extra) {
+    char *content_type=g_strconcat(mime,"; charset=utf-8",NULL);
+    respond_bytes(c,code,content_type,body,strlen(body),extra);
+    g_free(content_type);
 }
 static void respond(Client *c,const char *code,const char *body,const char *extra) {
     respond_as(c,code,"application/json",body,extra);
@@ -107,6 +116,12 @@ static void received(GObject *object,GAsyncResult *result,gpointer data) {
         }
     }
     else if (strcmp(parts[0],"GET")) respond(c,"405 Method Not Allowed","{\"error\":\"GET required\"}","Allow: GET\r\n");
+    else if (!strcmp(parts[1],"/diginicam/1/logo.jpg") || !strcmp(parts[1],"/diginicam/2/logo.jpg")) {
+        unsigned rx=parts[1][sizeof("/diginicam/")-1]-'0';
+        GBytes *jpeg=c->server->logo ? c->server->logo(c->server->data,rx) : NULL;
+        if (jpeg) respond_bytes(c,"200 OK","image/jpeg",g_bytes_get_data(jpeg,NULL),g_bytes_get_size(jpeg),"");
+        else respond(c,"404 Not Found","{\"error\":\"no received logo\"}","");
+    }
     else if (!strcmp(parts[1],"/docs")) {
         char port[6];
         g_snprintf(port, sizeof(port), "%u", (guint)c->server->tci_port(c->server->data));
@@ -217,10 +232,10 @@ char *status_http_network_info(StatusHttp *s) {
     return g_string_free(text, FALSE);
 }
 
-StatusHttp *status_http_start(const char *address,guint16 port,StatusHttpSnapshot snapshot,StatusHttpSnapshot constellation,StatusHttpControl control,StatusHttpTciPort tci_port,DsmccMessages *messages,gpointer data,GError **error) {
+StatusHttp *status_http_start(const char *address,guint16 port,StatusHttpSnapshot snapshot,StatusHttpSnapshot constellation,StatusHttpLogo logo,StatusHttpControl control,StatusHttpTciPort tci_port,DsmccMessages *messages,gpointer data,GError **error) {
     GInetAddress *ip=g_inet_address_new_from_string(address);
     if (!ip) {g_set_error_literal(error,G_IO_ERROR,G_IO_ERROR_INVALID_ARGUMENT,"Status bind address must be a numeric IPv4 or IPv6 address");return NULL;}
-    StatusHttp *s=g_new0(StatusHttp,1);s->service=g_socket_service_new();s->snapshot=snapshot;s->constellation=constellation;s->data=data;s->control=control;s->messages=messages;
+    StatusHttp *s=g_new0(StatusHttp,1);s->service=g_socket_service_new();s->snapshot=snapshot;s->constellation=constellation;s->data=data;s->logo=logo;s->control=control;s->messages=messages;
     GSocketAddress *bind=g_inet_socket_address_new(ip,port), *effective=NULL;
     s->bind_ip=ip;
     s->tci_port=tci_port;

@@ -69,6 +69,18 @@
         }
       }
     },
+    "/diginicam/{rx}/logo.jpg": {
+      "get": {
+        "tags": ["Diagnostics"],
+        "summary": "Read the received digiNICAM station logo",
+        "description": "Returns the complete JPEG for the selected receiver. The diginicam array in /status includes fragment counts and the available logo URL.",
+        "parameters": [{"name": "rx", "in": "path", "required": true, "description": "Receiver number.", "example": 1, "schema": {"type": "integer", "minimum": 1, "maximum": 2}}],
+        "responses": {
+          "200": {"description": "Complete JPEG.", "content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}},
+          "404": {"description": "No complete logo available."}
+        }
+      }
+    },
     "/dsmcc/messages": {
       "get": {
         "tags": [
@@ -787,6 +799,16 @@
       "Status": {
         "type": "object",
         "properties": {
+          "diginicam": {
+            "type": "array", "description": "One entry per configured digiNICAM receiver, including parallel reception. Unreceived fields are null.",
+            "items": {"type": "object", "properties": {
+              "rx": {"type": "integer"}, "ps": {"type": "string", "nullable": true}, "radiotext": {"type": "string", "nullable": true},
+              "ct_unix": {"type": "integer", "format": "int64", "nullable": true}, "utc_offset_minutes": {"type": "integer", "nullable": true},
+              "pty": {"type": "integer", "nullable": true}, "pty_name": {"type": "string", "nullable": true},
+              "music": {"type": "boolean", "nullable": true}, "ta": {"type": "boolean", "nullable": true},
+              "logo_fragments": {"type": "integer"}, "logo_total": {"type": "integer"}, "logo_url": {"type": "string", "nullable": true}
+            }}
+          },
           "dsmcc": {"type": "object", "required": ["href", "latest_cursor"], "properties": {"href": {"type": "string", "example": "/dsmcc/messages"}, "latest_cursor": {"type": "integer", "format": "int64", "minimum": 0}}},
           "state": {
             "type": "string",

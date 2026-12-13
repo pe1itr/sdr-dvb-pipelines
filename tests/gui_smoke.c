@@ -3285,7 +3285,7 @@ static gboolean exercise_network_info(gpointer data) {
     g_assert_null(a->network_dialog);
     g_assert_false(gtk_widget_get_visible(a->network_overlay));
 
-    a->status_http = status_http_start("127.0.0.1", 0, network_status, network_constellation,
+    a->status_http = status_http_start("127.0.0.1", 0, network_status, network_constellation, network_pzn_logo,
                                        network_control, configured_tci_port, &a->messages, a, NULL);
     g_assert_nonnull(a->status_http);
     g_key_file_set_boolean(a->config, "status", "control", TRUE);
@@ -3648,6 +3648,45 @@ static gboolean exercise_diginicam(gpointer data) {
     const char *values[]={"Auto","PzN 112 DX","AB<&123","7","0x41D2","96","2"};
     for (unsigned i=0;i<G_N_ELEMENTS(values);i++)
         g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[i])),==,values[i]);
+    const char metadata[]="[pzn-info] 1 1 VGVzdA==\n[pzn-info] 2 1 VHdlZQ==\n"
+                          "[pzn-info] 1 2 ZVPxAP/i\n[pzn-info] 1 3 AAI=\n";
+    record_log(a,metadata,sizeof(metadata)-1);
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(a->pzn_description[0])),"Test"));
+    g_assert_nonnull(strstr(gtk_label_get_text(GTK_LABEL(a->pzn_description[0])),"UTC-00:30"));
+    g_assert_cmpstr(a->pzn_info[1].rt,==,"Twee");
+    g_assert_false(gtk_widget_get_visible(a->pzn_logo[0]));
+    GdkPixbuf *pix=gdk_pixbuf_new(GDK_COLORSPACE_RGB,FALSE,8,320,180);
+    gdk_pixbuf_fill(pix,0x346789ff);
+    char *jpeg=NULL;
+    gsize size=0;
+    g_assert_true(gdk_pixbuf_save_to_buffer(pix,&jpeg,&size,"jpeg",NULL,NULL));
+    g_object_unref(pix);
+    int parts=(size+199)/200;
+    for (int j=parts-1;j>=0;--j) {
+        guint8 packet[203]={23,parts,j};
+        size_t len=MIN(200,size-j*200);
+        memcpy(packet+3,jpeg+j*200,len);
+        char *encoded=g_base64_encode(packet,len+3);
+        char *line=g_strdup_printf("[pzn-info] 1 4 %s\n",encoded);
+        record_log(a,line,strlen(line));
+        record_log(a,line,strlen(line));
+        g_free(line);
+        g_free(encoded);
+        g_assert_cmpint(a->pzn_info[0].received,==,parts-j);
+        g_assert_cmpint(gtk_widget_get_visible(a->pzn_logo[0]),==,j==0);
+    }
+    GBytes *received=network_pzn_logo(a,1);
+    g_assert_nonnull(received);
+    g_assert_cmpmem(g_bytes_get_data(received,NULL),g_bytes_get_size(received),jpeg,size);
+    g_assert_null(network_pzn_logo(a,2));
+    g_free(jpeg);
+    const char reset[]="[pzn-info] 1 0 \n";
+    record_log(a,reset,sizeof(reset)-1);
+    g_assert_false(gtk_widget_get_visible(a->pzn_logo[0]));
+    g_assert_null(network_pzn_logo(a,1));
+    g_assert_null(a->pzn_info[0].rt);
+    g_assert_cmpstr(a->pzn_info[1].rt,==,"Twee");
+    pzn_service_clear(&a->pzn_info[1]);
     a->pzn_time-=3*G_USEC_PER_SEC;
     decoder_tick(a);
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[2])),==,"—");

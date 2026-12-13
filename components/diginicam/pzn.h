@@ -36,6 +36,12 @@ void pzn_shaper_init(PznShaper *s, const PznMode *m);
 // Writes rate/500 complex samples. Retain the shaper across frames.
 void pzn_modulate(PznShaper *s, const PznMode *m, const uint8_t *center, float complex *out);
 typedef struct {
+    /* Validated InfoData types 1..4, assembled PS (5), or station reset (0). */
+    void (*metadata)(void *, unsigned, const uint8_t *, unsigned);
+    void *metadata_context;
+    uint8_t packet[259];
+    unsigned packet_bits;
+    bool assembling;
     const PznMode *lock;
     int previous;
     char station_id[9];

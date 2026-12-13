@@ -25,7 +25,7 @@ for path, methods in spec['paths'].items():
             codes.append(f'<dt>{escape(code)}</dt><dd>{escape(response["description"])}</dd>')
         method = method.upper()
         sample = escape(f'{method} {example}')
-        example_html = f'<pre>{sample}</pre>' if method == 'PUT' else f'<p><a href="{escape(path)}">Open {escape(path)}</a></p>'
+        example_html = f'<pre>{sample}</pre>' if method == 'PUT' else f'<p><a href="{escape(example)}">Open {escape(example)}</a></p>'
         details = f'<dl>{"".join(parameters)}</dl>' if parameters else ''
         section = f'''<details><summary><b class="{method}">{method}</b>
 <code>{escape(path)}</code><span>{escape(op['summary'])}</span></summary>

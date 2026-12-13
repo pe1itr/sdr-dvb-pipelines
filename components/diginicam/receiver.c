@@ -234,8 +234,40 @@ static int align(uint8_t *symbols, int n, const PznMode *m, float *levels) {
     return start;
 }
 
-/* Each CRC-protected header carries one indexed character of the eight-byte
- * station ID. A changed position starts a new assembly, including on retune. */
+static void receiver_reset(PznReceiver *rx) {
+    PznReceiver clean = {.metadata=rx->metadata, .metadata_context=rx->metadata_context};
+    if (rx->lock && rx->metadata) rx->metadata(rx->metadata_context, 0, NULL, 0);
+    *rx = clean;
+}
+
+/* Strip the start and discriminator bits, then consume 13 bits MSB first.
+ * A zero CRC residual validates the complete packet including its two CRC bytes. */
+static void info_word(PznReceiver *rx, unsigned word) {
+    if (word & 0x8000) {
+        rx->assembling = true;
+        rx->packet_bits = 0;
+    }
+    unsigned data = (word & 15) | ((word >> 1) & 0x7f0) | ((word >> 2) & 0x1800);
+    for (int bit=12; bit>=0 && rx->assembling; --bit) {
+        unsigned pos=rx->packet_bits++;
+        uint8_t *byte=&rx->packet[pos/8];
+        if (!(pos%8)) *byte=0;
+        *byte |= ((data >> bit) & 1) << (7-pos%8);
+        if (rx->packet_bits<32 || rx->packet_bits!=8u*(4u+rx->packet[1])) continue;
+        rx->assembling=false;
+        uint16_t crc=0xffff;
+        for (unsigned i=0; i<rx->packet_bits/8; ++i) {
+            crc ^= rx->packet[i]<<8;
+            for (int k=0; k<8; ++k)
+                crc=(crc<<1) ^ ((crc & 0x8000) ? 0x1021 : 0);
+        }
+        unsigned type=rx->packet[0];
+        if (!crc && type>=1 && type<=4 && rx->metadata)
+            rx->metadata(rx->metadata_context,type,rx->packet+2,rx->packet[1]);
+    }
+}
+
+/* A PS word carries one indexed character of the eight-byte station name. */
 static void station_id_feed(PznReceiver *rx, unsigned word) {
     unsigned position = word >> 13;
     unsigned ch = (word >> 5) & 255;
@@ -244,10 +276,16 @@ static void station_id_feed(PznReceiver *rx, unsigned word) {
         rx->id_positions = 0;
         return;
     }
-    if ((rx->id_positions & mask) && rx->station_id[position] != (char)ch)
+    if ((rx->id_positions & mask) && rx->station_id[position] != (char)ch) {
+        if (rx->metadata) rx->metadata(rx->metadata_context,0,NULL,0);
+        rx->assembling=false;
         rx->id_positions = 0;
+    }
+    unsigned old=rx->id_positions;
     rx->station_id[position] = (char)ch;
     rx->id_positions |= mask;
+    if (old!=255 && rx->id_positions==255 && rx->metadata)
+        rx->metadata(rx->metadata_context,5,(const uint8_t *)rx->station_id,8);
 }
 
 int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16_t *raw, int samples,
@@ -318,7 +356,7 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
             }
         }
         if (rx->lock != m)
-            memset(rx, 0, sizeof(*rx));
+            receiver_reset(rx);
         rx->lock = m;
         /* Sample one emitted frame per display update. Only this frame needs
          * the extra backward pass for the MSB/LSB reliability measurements. */
@@ -347,8 +385,11 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
                 info->good++;
                 info->sequence = frame[0] >> 4;
                 info->header_data = frame[1] * 256u + frame[2];
-                station_id_feed(rx, info->header_data);
+                if (info->sequence!=(unsigned)((rx->previous+1)&15)) rx->assembling=false;
+                if ((info->header_data & 0x1010)==0x1010) info_word(rx,info->header_data);
+                else if (!(info->header_data & 0x10)) station_id_feed(rx,info->header_data);
             } else {
+                rx->assembling=false;
                 info->bad++;
                 for (int h = 0; h < 2; h++)
                     for (int c = 0; c < 2; c++)
@@ -361,7 +402,7 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
         }
         goto done;
     }
-    memset(rx, 0, sizeof(*rx));
+    receiver_reset(rx);
     if (plot) plot->count = 0;
 done:
     free(forward);

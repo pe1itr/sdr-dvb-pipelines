@@ -45,6 +45,7 @@
 #include "usb_receiver.h"
 #include "wbfm.h"
 #include "../components/nicam/worker.h"
+#include "pzn_service.h"
 #include "wbfm_splatter.h"
 #include "srt_output.h"
 #include "reception_log.h"
@@ -137,6 +138,8 @@ typedef struct {
     unsigned pzn_good, pzn_bad, pzn_sequence, pzn_aux;
     gint64 pzn_time;
     char pzn_id[9];
+    PznService pzn_info[2];
+    GtkWidget *pzn_description[2], *pzn_logo[2];
     GtkWidget *wbfm_controls, *wbfm_detector_box;
     GtkWidget *wbfm_mpx_captions[2];
     char *wbfm_mute, *wbfm_splatter_control, *wbfm_detector_control;
@@ -1348,12 +1351,62 @@ static void record_toggled(GtkToggleButton *button, gpointer data) {
 
 static void filter_apply(App *a, int width, gboolean enabled);
 
+static void pzn_display(App *a, unsigned i)
+{
+    PznService *s=&a->pzn_info[i];
+    if (a->pzn_description[i]) {
+        char *description=pzn_service_description(s);
+        char *label=*description ? g_strdup_printf("RX %u · %s",i+1,description) : NULL;
+        gtk_label_set_text(GTK_LABEL(a->pzn_description[i]),label);
+        gtk_widget_set_visible(a->pzn_description[i],label!=NULL);
+        g_free(label);
+        g_free(description);
+    }
+    if (a->pzn_logo[i]) {
+        gtk_image_set_from_pixbuf(GTK_IMAGE(a->pzn_logo[i]),s->preview);
+        gtk_widget_set_visible(a->pzn_logo[i],s->preview!=NULL);
+    }
+}
+
+static void pzn_clear(App *a)
+{
+    a->pzn_time=0;
+    for (unsigned i=0;i<2;++i) {
+        pzn_service_clear(&a->pzn_info[i]);
+        pzn_display(a,i);
+    }
+}
+
+static void pzn_packet_line(App *a, const char *line)
+{
+    unsigned rx,type;
+    int pos=0;
+    if (sscanf(line,"[pzn-info] %u %u %n",&rx,&type,&pos)!=2 ||
+        rx<1 || rx>2 || type>5 || !pos) return;
+    gsize n=0;
+    guint8 *payload=g_base64_decode(line+pos,&n);
+    if (n<=255) {
+        pzn_service_packet(&a->pzn_info[rx-1],type,payload,n);
+        pzn_display(a,rx-1);
+    }
+    g_free(payload);
+}
+
+static GBytes *network_pzn_logo(gpointer data, unsigned rx)
+{
+    App *a=data;
+    return a->running && !a->stopping ? a->pzn_info[rx-1].jpeg : NULL;
+}
+
 /* stderr shares a pipe with decoder logs; retain partial lines across reads. */
 static void record_log(App *a, const char *text, size_t length) {
     for (size_t i = 0; i < length; ++i) {
         if (text[i] == '\n') {
             a->record_log_line[a->record_log_used] = 0;
             const char *line = a->record_log_line;
+            if (g_str_has_prefix(line,"[pzn-info] ") && a->running && !a->stopping &&
+                (a->standard==STANDARD_DIGINICAM || pzn_parallel(a)))
+                pzn_packet_line(a,line);
             if (a->standard==STANDARD_AVM) avm_service_line(&a->avm_service,line);
             const char *clock_prefix="[B210 Kintex-7] Clock reference selected: ";
             if (g_str_has_prefix(line,clock_prefix)) {
@@ -1749,6 +1802,7 @@ static void stop_pipeline(App *a) {
     if (!a->running || a->stopping) return;
     a->replay_wait_until=0;
     a->stopping = TRUE;bonding_refresh(a);
+    pzn_clear(a);
     if (a->standard==4) dab_view_tick(&a->dab,FALSE);
     usb_receiver_source(a->usb_receiver,a->iq_view.center,a->iq_view.rate,FALSE);
     ts_info_view_reset(&a->information);
@@ -1843,7 +1897,7 @@ static void start_pipeline(App *a) {
     a->record_log_used = 0;
     a->iq_view.internal_reference=FALSE;
     avm_service_reset(&a->avm_service);
-    a->pzn_time=0;
+    pzn_clear(a);
     a->afedri_receiving = FALSE;
     a->bond_detected=a->bond_active=a->bond_pair=FALSE;
     g_clear_pointer(&a->bond_json,g_free);bonding_refresh(a);
@@ -2085,7 +2139,7 @@ static void start_pipeline(App *a) {
             g_free(host);
         }
         env = g_environ_unsetenv(env,"LINRAD_UECP_OUT");
-        if (i==1 && direct_audio(a) && a->standard!=STANDARD_DIGINICAM && g_key_file_get_boolean(a->config,"renderer","uecp_enabled",NULL)) {
+        if (((i==1 && direct_audio(a)) || parallel_source) && g_key_file_get_boolean(a->config,"renderer","uecp_enabled",NULL)) {
             char *host=setting(a,"renderer","uecp_host");
             char *endpoint=g_strdup_printf("%s:%d",host,integer_setting(a,"renderer","uecp_port",1,65535));
             env=g_environ_setenv(env,"LINRAD_UECP_OUT",endpoint,TRUE);
@@ -2396,6 +2450,7 @@ static gboolean tune_frequency(App *a, double next, gboolean select_dab_channel)
         do { sent = a->tune_fd < 0 ? -1 : write(a->tune_fd, payload, (size_t)length); }
         while (sent < 0 && a->tune_fd >= 0 && errno == EINTR);
         if (sent != length) { status(a, "Tuning command not sent; try again"); return FALSE; }
+        if (a->standard==STANDARD_DIGINICAM || pzn_parallel(a)) pzn_clear(a);
         if (broadcast_radio(a)) {
             DecoderView *v=&a->decoder_view;
             v->audio_time=0;
@@ -5718,7 +5773,7 @@ static void status_endpoint_toggled(GtkToggleButton *button,gpointer data) {
         const char *bind=gtk_entry_get_text(GTK_ENTRY(a->status_endpoint_bind));
         int port=gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(a->status_endpoint_port));
         GError *error=NULL;
-        a->status_http=status_http_start(bind,port,network_status,network_constellation,network_control,configured_tci_port,&a->messages,a,&error);
+        a->status_http=status_http_start(bind,port,network_status,network_constellation,network_pzn_logo,network_control,configured_tci_port,&a->messages,a,&error);
         if (!a->status_http) {
             message=g_strdup_printf("Cannot start status endpoint: %s",error->message);
             g_clear_error(&error);enabled=FALSE;
@@ -5751,7 +5806,7 @@ static void show_radio_outputs(GtkWidget *widget, gpointer data) {
     App *a=data;
     GtkWidget *grid, *dialog=settings_dialog(a,"RTP en UECP",&grid);
     const char *labels[]={"Send RTP/Opus audio (WBFM, NICAM, digiNICAM, DAB+)",
-                          "Send UECP 5.1 metadata (WBFM, NICAM)"};
+                          "Send UECP 5.1 metadata (WBFM, NICAM, digiNICAM RX 1)"};
     const char *enabled_keys[]={"rtp_enabled","uecp_enabled"};
     const char *host_keys[]={"rtp_host","uecp_host"};
     const char *port_keys[]={"rtp_port","uecp_port"};
@@ -7098,6 +7153,15 @@ static void gui(App *a, gboolean start_usb) {
         gtk_grid_attach(pzn_grid,caption,0,i+1,1,1);
         gtk_grid_attach(pzn_grid,value,1,i+1,1,1);
     }
+    for (unsigned i=0;i<2;++i) {
+        GtkWidget *value=a->pzn_description[i]=gtk_label_new(NULL);
+        gtk_label_set_xalign(GTK_LABEL(value),0);
+        gtk_label_set_line_wrap(GTK_LABEL(value),TRUE);
+        gtk_label_set_line_wrap_mode(GTK_LABEL(value),PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_max_width_chars(GTK_LABEL(value),38);
+        gtk_widget_set_no_show_all(value,TRUE);
+        gtk_grid_attach(pzn_grid,value,0,1+G_N_ELEMENTS(pzn_captions)+i,2,1);
+    }
     gtk_stack_add_named(GTK_STACK(a->analog_service.stack),a->pzn_service,"diginicam");
     gtk_stack_add_named(GTK_STACK(a->analog_service.stack),gtk_label_new("NICAM-728 · DQPSK · 32 kHz stereo"),"nicam");
     decoder_view_tick(&a->decoder_view,FALSE,standards[STANDARD_WBFM]);
@@ -7135,6 +7199,12 @@ static void gui(App *a, gboolean start_usb) {
     gtk_box_pack_start(GTK_BOX(receiver_row), scatter_view_create(&a->scatter_view), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row), program_view_create(&a->programs, select_program, a), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(receiver_row),a->dab.stations_frame,FALSE,FALSE,0);
+    for (int i=1;i>=0;--i) {
+        a->pzn_logo[i]=gtk_image_new();
+        gtk_widget_set_tooltip_text(a->pzn_logo[i],i ? "digiNICAM RX 2" : "digiNICAM RX 1");
+        gtk_widget_set_no_show_all(a->pzn_logo[i],TRUE);
+        gtk_box_pack_end(GTK_BOX(receiver_row),a->pzn_logo[i],FALSE,FALSE,0);
+    }
     gtk_box_pack_end(GTK_BOX(receiver_row),decoder_audio_meter_create(&a->decoder_view),FALSE,FALSE,0);
     gtk_box_pack_start(GTK_BOX(a->lower), receiver_row, FALSE, FALSE, 0);
     create_mode_renderer(a);
@@ -7855,6 +7925,12 @@ static char *network_status(gpointer data) {
     STR(root,"standard",standards[a->standard]);
     if (a->standard==STANDARD_AVM) STR(root,"submode",avm_profiles[a->avm_profile]);
     STR(root,"source",sources[a->source]);
+    if (a->standard==STANDARD_DIGINICAM || (a->config && pzn_parallel(a))) {
+        json_object *channels=json_object_new_array();
+        for (int i=0;i<(a->pzn_count==2 ? 2 : 1);++i)
+            json_object_array_add(channels,pzn_service_json(&a->pzn_info[i],i+1));
+        json_object_object_add(root,"diginicam",channels);
+    }
     NUM(root,"rate",a->sr);
     if (a->config && !hardware_ts_source(a) && (a->standard==1 || a->standard==3))
         BOOL(root,"configured_gpu_ldpc",g_key_file_get_boolean(a->config,a->standard==1 ? "leandvb" : "dvbt2","gpu_ldpc",NULL));
@@ -8304,7 +8380,7 @@ int main(int argc, char **argv) {
         if (!status_bind) status_bind=g_key_file_get_string(a.config,"status","bind",NULL);
         if (!status_bind) status_bind=g_strdup("127.0.0.1");
         if (status_port) {
-            a.status_http=status_http_start(status_bind,status_port,network_status,network_constellation,run ? NULL : network_control,configured_tci_port,&a.messages,&a,&error);
+            a.status_http=status_http_start(status_bind,status_port,network_status,network_constellation,network_pzn_logo,run ? NULL : network_control,configured_tci_port,&a.messages,&a,&error);
             if (!a.status_http) fatal("Cannot start status endpoint: %s",error->message);
             fprintf(stderr,"[status] HTTP listening on %s port %d (/status)\n",status_bind,status_port);
         }

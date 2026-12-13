@@ -191,8 +191,41 @@ typedef struct {
     gint64 next_report;
     int previous_sync, previous_audio, pcm_start;
     unsigned good, bad;
+    unsigned channel;
+    UecpOutput *uecp;
+    gboolean rt_sent;
+    char sent_rt[65];
     char reported_id[9];
 } PznChannel;
+
+static void pzn_metadata(void *opaque, unsigned type, const uint8_t *data, unsigned size)
+{
+    PznChannel *ch=opaque;
+    char *encoded=size ? g_base64_encode(data,size) : g_strdup("");
+    fprintf(stderr,"[pzn-info] %u %u %s\n",ch->channel,type,encoded);
+    g_free(encoded);
+    if (!type) ch->rt_sent=FALSE;
+    if (!ch->uecp || !ch->uecp->socket) return;
+    uint8_t wire[UECP_WIRE_MAX];
+    if (type==5) {
+        size_t n=uecp_write_element(2,data,size,wire);
+        uecp_output_send(ch->uecp,wire,n);
+    } else if (type==1) {
+        char rt[65];
+        char *valid=g_utf8_make_valid((const char *)data,size);
+        unsigned len=0;
+        for (const char *p=valid; *p && len<64; p=g_utf8_next_char(p))
+            rt[len++]=g_ascii_isprint(*p) ? *p : '?';
+        rt[len]=0;
+        g_free(valid);
+        if (ch->rt_sent && !strcmp(rt,ch->sent_rt)) return;
+        size_t n=uecp_write_element(10,(uint8_t *)rt,len,wire);
+        if (uecp_output_send(ch->uecp,wire,n)) {
+            strcpy(ch->sent_rt,rt);
+            ch->rt_sent=TRUE;
+        }
+    }
+}
 
 static int decode_pzn(PznChannel *ch, const PznMode *selected, int samples, int rate,
                       int overlap, gboolean final, GSocket *monitor, const char *tag)
@@ -281,6 +314,10 @@ static int play_pzn(Receiver *r,int mode,int rate)
     int period=rate/500, overlap=0, count=r->dual ? 2 : 1;
     PznChannel *channels=g_new0(PznChannel,count);
     for (int i=0;i<count;i++) {
+        channels[i].rx.metadata=pzn_metadata;
+        channels[i].rx.metadata_context=&channels[i];
+        channels[i].channel=i+1;
+        if (!i) channels[i].uecp=&r->uecp;
         channels[i].iq=g_new(int16_t,72*period*2);
         channels[i].previous_sync=channels[i].previous_audio=-1;
         channels[i].packet.magic=DECODER_MONITOR_MAGIC;
@@ -368,7 +405,7 @@ int nicam_worker(int argc, char **argv)
         NicamCoreIO io={.read=read_iq,.pcm=play,.quality=quality,.opaque=&r};
         r.monitor=decoder_monitor_open();
         r.rtp=rtp_audio_open();
-        if (!digi) uecp_output_open(&r.uecp);
+        uecp_output_open(&r.uecp);
         if (r.uecp.socket) io.metadata=metadata;
         result=digi ? play_pzn(&r,mode,core_rate) : nicam_core_run(&io);
         g_clear_object(&r.monitor);
