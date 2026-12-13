@@ -117,7 +117,7 @@ typedef struct {
     char *config_path, *directory;
     int standard, sr, fec, gi, exit_code, source, constellation;
     GtkWidget *source_box, *rate_box, *sdriq_rate_box, *frequency_box, *format_box;
-    GtkWidget *converter_ranges_button, *frequency_button, *frequency_display, *frequency_calculation, *gain_display, *offset_box, *shift_row, *shift_warning, *receiver_offset_box, *step_box;
+    GtkWidget *converter_ranges_button, *frequency_button, *frequency_display, *frequency_calculation, *gain_display, *offset_box, *shift_label, *shift_warning, *receiver_offset_box, *step_box;
     GtkWidget *filter_box;
     GtkWidget *config_dialog, *hardware, *hardware_stack, *renderer_panel, *renderer_box;
     GtkWidget *b210_input_box;
@@ -189,7 +189,7 @@ typedef struct {
     VideoView video_view;
     FmatvService analog_service;
     AvmService avm_service;
-    GtkWidget *avm_controls;
+    GtkWidget *avm_submode_box, *avm_submode_label;
     int avm_profile;
     GtkWidget *hdmi_menu, *hdmi_menu_label, *hdmi_power, *hdmi_programs, *hdmi_preset_rows[PRESET_COUNT];
     gint64 hdmi_menu_refresh;
@@ -1558,7 +1558,10 @@ static void scatter_refresh(App *a) {
     gboolean avm=a->standard==STANDARD_AVM;
     a->decoder_view.avm_8psk=avm && avm_8psk(a);
     if (a->iq_view.avm.frame) gtk_widget_set_visible(a->iq_view.avm.frame,avm_tuning_waterfall(a));
-    if (a->avm_controls) gtk_widget_set_visible(a->avm_controls,avm);
+    if (a->avm_submode_box) {
+        gtk_widget_set_visible(a->avm_submode_label,avm);
+        gtk_widget_set_visible(a->avm_submode_box,avm);
+    }
     if (a->decoder_view.audio_meter) gtk_widget_set_visible(a->decoder_view.audio_meter,radio);
     if (a->wbfm_meter_height)
         gtk_size_group_set_mode(a->wbfm_meter_height,radio ? GTK_SIZE_GROUP_VERTICAL : GTK_SIZE_GROUP_NONE);
@@ -2210,8 +2213,10 @@ static void tuning_refresh(App *a) {
     gtk_widget_set_sensitive(a->converter_ranges_button,hardware_source(a));
     gtk_widget_set_sensitive(a->offset_box, a->standard!=4 && hardware_source(a) && !converter_ranges_active(a));
     gtk_widget_hide(a->shift_warning);
-    gtk_widget_set_visible(a->shift_row,shift_section(a)!=NULL);
-    gtk_widget_set_sensitive(a->receiver_offset_box,shift_section(a)!=NULL);
+    gboolean show_shift=shift_section(a)!=NULL;
+    gtk_widget_set_visible(a->shift_label,show_shift);
+    gtk_widget_set_visible(a->receiver_offset_box,show_shift);
+    gtk_widget_set_sensitive(a->receiver_offset_box,show_shift);
     gtk_widget_set_sensitive(a->step_box, (a->standard!=4 || dab_free_tuning(a)) && hardware_source(a));
     double rx_offset=receiver_offset(a);
     a->iq_view.receiver_offset=rx_offset;
@@ -6413,12 +6418,11 @@ static void create_mode_renderer(App *a) {
     gtk_combo_box_text_append(modes,standards[STANDARD_WBFM_OIRT],standards[STANDARD_WBFM_OIRT]);
     gtk_combo_box_text_append(modes,standards[STANDARD_NICAM],standards[STANDARD_NICAM]);
     gtk_combo_box_text_append(modes,standards[STANDARD_DIGINICAM],standards[STANDARD_DIGINICAM]);
-    a->avm_controls=gtk_grid_new();
-    gtk_container_set_border_width(GTK_CONTAINER(a->avm_controls),12);
-    gtk_grid_set_column_spacing(GTK_GRID(a->avm_controls),12);
-    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->mode_dialog))),
-                       a->avm_controls,FALSE,FALSE,0);
-    GtkWidget *avm_box=combo(a->avm_controls,"AVM submode",0,NULL,0,-1);
+    GtkWidget *avm_box=combo(a->controls,"AVM submode",19,NULL,0,-1);
+    a->avm_submode_box=avm_box;
+    a->avm_submode_label=gtk_grid_get_child_at(GTK_GRID(a->controls),0,19);
+    gtk_widget_set_no_show_all(avm_box,TRUE);
+    gtk_widget_set_no_show_all(a->avm_submode_label,TRUE);
     const int snr_db[]={1,1,1,2,2,2,4,4,4};
     G_STATIC_ASSERT(G_N_ELEMENTS(snr_db)==G_N_ELEMENTS(avm_profiles));
     for (unsigned i=0;i<G_N_ELEMENTS(avm_profiles);++i) {
@@ -6429,9 +6433,6 @@ static void create_mode_renderer(App *a) {
     gtk_combo_box_set_active(GTK_COMBO_BOX(avm_box),a->avm_profile);
     gtk_widget_set_tooltip_text(avm_box,"Lowest tested SNR with at least 90% of frames decoded in white noise.");
     g_signal_connect(avm_box,"changed",G_CALLBACK(avm_changed),a);
-    g_object_bind_property(a->controls,"sensitive",a->avm_controls,"sensitive",G_BINDING_SYNC_CREATE);
-    gtk_widget_show_all(a->avm_controls);
-    gtk_widget_set_no_show_all(a->avm_controls,TRUE);
     a->pzn_controls=gtk_grid_new();
     gtk_container_set_border_width(GTK_CONTAINER(a->pzn_controls),12);
     gtk_grid_set_column_spacing(GTK_GRID(a->pzn_controls),12);
@@ -6566,19 +6567,17 @@ static void create_mode_renderer(App *a) {
     gtk_widget_set_no_show_all(a->bonding_box,TRUE);
     gtk_widget_set_visible(a->bonding_box,a->standard==2 && !terrestrial_ts_source(a));
     g_signal_connect(a->bonding_box,"toggled",G_CALLBACK(bonding_changed),a);
-    a->shift_row=gtk_grid_new();
-    gtk_grid_set_column_spacing(GTK_GRID(a->shift_row),12);
-    gtk_grid_attach(GTK_GRID(a->controls),a->shift_row,0,20,2,1);
-    a->receiver_offset_box=spin(a->shift_row,"Tune shift (kHz)",0,-50000,50000,1);
+    a->receiver_offset_box=spin(a->controls,"Tune shift (kHz)",20,-50000,50000,1);
+    a->shift_label=gtk_grid_get_child_at(GTK_GRID(a->controls),0,20);
+    gtk_widget_set_no_show_all(a->shift_label,TRUE);
+    gtk_widget_set_no_show_all(a->receiver_offset_box,TRUE);
     gtk_spin_button_set_digits(GTK_SPIN_BUTTON(a->receiver_offset_box),3);
     gtk_widget_set_tooltip_text(a->receiver_offset_box,"Demodulator offset from IQ center. Positive selects a higher frequency.");
     a->shift_warning=gtk_label_new(NULL);
     gtk_label_set_line_wrap(GTK_LABEL(a->shift_warning),TRUE);
     gtk_label_set_xalign(GTK_LABEL(a->shift_warning),0);
-    gtk_grid_attach(GTK_GRID(a->shift_row),a->shift_warning,0,1,2,1);
+    gtk_grid_attach(GTK_GRID(a->controls),a->shift_warning,0,21,2,1);
     gtk_widget_set_no_show_all(a->shift_warning,TRUE);
-    gtk_widget_show_all(a->shift_row);
-    gtk_widget_set_no_show_all(a->shift_row,TRUE);
     a->dab_controls=gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(a->dab_controls),8);
     gtk_grid_set_column_spacing(GTK_GRID(a->dab_controls),12);

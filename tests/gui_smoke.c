@@ -3573,8 +3573,24 @@ static gboolean exercise_avm(gpointer data) {
     App *a=data;
     select_standard(a->standard_box,STANDARD_AVM);
     show_mode(NULL,a);
-    GtkWidget *submode=gtk_grid_get_child_at(GTK_GRID(a->avm_controls),1,0);
+    GtkWidget *submode=a->avm_submode_box;
     g_assert_true(gtk_widget_get_mapped(submode));
+    gtk_container_check_resize(GTK_CONTAINER(a->mode_dialog));
+    GtkWidget *fields[]={a->standard_box,submode,a->receiver_offset_box};
+    GtkWidget *labels[]={gtk_grid_get_child_at(GTK_GRID(a->controls),0,0),a->avm_submode_label,a->shift_label};
+    GtkAllocation first_field,first_label,previous;
+    gtk_widget_get_allocation(fields[0],&first_field);
+    gtk_widget_get_allocation(labels[0],&first_label);
+    previous=first_field;
+    for (unsigned i=1;i<G_N_ELEMENTS(fields);++i) {
+        GtkAllocation field,label;
+        gtk_widget_get_allocation(fields[i],&field);
+        gtk_widget_get_allocation(labels[i],&label);
+        g_assert_cmpint(field.x,==,first_field.x);
+        g_assert_cmpint(label.x,==,first_label.x);
+        g_assert_cmpint(field.y,>=,previous.y+previous.height);
+        previous=field;
+    }
     AvmSpectrum *waterfall=&a->iq_view.avm;
     gtk_combo_box_set_active(GTK_COMBO_BOX(submode),0);
     g_assert_true(gtk_widget_get_mapped(waterfall->area));
@@ -3664,7 +3680,7 @@ static gboolean exercise_avm(gpointer data) {
     avm_service_line(service,"Fragment: INCOMPLETE (stream ended before enough samples arrived)");
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(service->values[AVM_SEQ])),==,"—");
     select_standard(a->standard_box,0);
-    g_assert_false(gtk_widget_get_visible(a->avm_controls));
+    g_assert_false(gtk_widget_get_visible(a->avm_submode_box));
     g_assert_false(gtk_widget_get_visible(a->iq_view.avm.frame));
     gtk_main_quit();
     return G_SOURCE_REMOVE;
@@ -3678,7 +3694,7 @@ static gboolean exercise_diginicam(gpointer data) {
     g_assert_true(gtk_widget_get_mapped(submode));
     g_assert_false(gtk_widget_get_visible(a->video_frame));
     g_assert_cmpstr(gtk_stack_get_visible_child_name(GTK_STACK(a->analog_service.stack)),==,"diginicam");
-    g_assert_true(gtk_widget_get_visible(a->shift_row));
+    g_assert_true(gtk_widget_get_visible(a->receiver_offset_box));
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->receiver_offset_box),-50);
     g_assert_cmpfloat(receiver_offset(a),==,-50000);
     GtkComboBox *box=GTK_COMBO_BOX(submode);
