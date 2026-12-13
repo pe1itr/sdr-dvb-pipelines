@@ -802,6 +802,8 @@
           "diginicam": {
             "type": "array", "description": "One entry per configured digiNICAM receiver, including parallel reception. Unreceived fields are null.",
             "items": {"type": "object", "properties": {
+              "mer_db": {"type": "number", "nullable": true, "description": "Latest synchronized 4096-symbol MER in dB, rounded to one decimal. Null when unavailable or infinite."},
+              "mer_infinite": {"type": "boolean", "description": "True for a synchronized block with positive reference power and zero error power."},
               "rx": {"type": "integer"}, "ps": {"type": "string", "nullable": true}, "radiotext": {"type": "string", "nullable": true},
               "ct_unix": {"type": "integer", "format": "int64", "nullable": true}, "utc_offset_minutes": {"type": "integer", "nullable": true},
               "pty": {"type": "integer", "nullable": true}, "pty_name": {"type": "string", "nullable": true},

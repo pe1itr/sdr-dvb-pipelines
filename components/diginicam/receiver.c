@@ -43,7 +43,38 @@ static float complex fourth(float complex x) {
     x *= x;
     return x * x;
 }
-static void qpsk_decisions(float complex *s, int n, uint8_t *symbols, PznConstellation *plot) {
+static void mer_finish(PznMer *mer, double power) {
+    double error = mer->error_sum / PZN_MER_SYMBOLS;
+    double db = NAN;
+    if (power > 0)
+        db = error == 0 ? INFINITY : 10 * log10(power / error);
+    *mer = (PznMer){.db = db};
+}
+
+void pzn_mer_dx(PznMer *mer, double level, int symbol) {
+    double ideal = 2 * symbol - 3;
+    double error = level - ideal;
+    mer->dx_power_sum += ideal * ideal;
+    mer->error_sum += error * error;
+    if (++mer->count == PZN_MER_SYMBOLS)
+        mer_finish(mer, mer->dx_power_sum / PZN_MER_SYMBOLS);
+}
+
+/* Combine the two absolute axis values with the previous symbols using
+ * the pooled-variance update. error_sum is the sum of squared axis errors
+ * about the common mean, including the difference between I and Q. */
+void pzn_mer_qpsk(PznMer *mer, float complex point) {
+    double i = fabs(crealf(point)), q = fabs(cimagf(point));
+    double mean = (i + q) / 2;
+    double delta = mean - mer->amplitude;
+    mer->amplitude += delta / ++mer->count;
+    mer->error_sum += (i - q) * (i - q) / 2 + 2 * delta * (mean - mer->amplitude);
+    if (mer->count == PZN_MER_SYMBOLS)
+        mer_finish(mer, 2 * mer->amplitude * mer->amplitude);
+}
+
+static void qpsk_decisions(float complex *s, int n, uint8_t *symbols, PznConstellation *plot,
+                           PznMer *mer, int skip) {
     // Fourth power removes the data modulation. Estimate frequency first,
     // then track the residual phase in a moving window.
     double complex delta = 0;
@@ -75,12 +106,13 @@ static void qpsk_decisions(float complex *s, int n, uint8_t *symbols, PznConstel
         double a = carg(sum);
         phase += remainder(a - last, 2 * PI) / 4;
         last = a;
+        /* Diagonal QPSK reference, retaining amplitude and residual phase error. */
+        double angle = PI / 4 - phase;
+        float complex point = s[i] * (cos(angle) + I * sin(angle));
+        if (i >= skip)
+            pzn_mer_qpsk(mer, point);
         symbols[i] = (int)lrint((cargf(s[i]) - phase) * 2 / PI) & 3;
         if (plot && i == next && count < PZN_PLOT_POINTS) {
-            /* Rotate into the GUI's diagonal QPSK reference convention. Keep
-             * the measured amplitude and the residual phase error. */
-            double angle = PI / 4 - phase;
-            float complex point = s[i] * (cos(angle) + I * sin(angle));
             plot->iq[2*count] = crealf(point);
             plot->iq[2*count+1] = cimagf(point);
             power += norm2(point);
@@ -122,7 +154,8 @@ static bool solve(double a[4][5], double *x) {
         x[i] = a[i][4];
     return true;
 }
-static void dx_decisions(const float complex *s, int n, uint8_t *symbols, float *levels) {
+static void dx_decisions(const float complex *s, int n, uint8_t *symbols, float *levels,
+                         PznMer *mer, int skip) {
     double dc = 0;
     for (int i = 0; i < n; i++)
         dc += crealf(s[i]);
@@ -149,9 +182,11 @@ static void dx_decisions(const float complex *s, int n, uint8_t *symbols, float 
         if (!solve(a, fit) || fabs(fit[2]) < 1e-8)
             break;
     }
+    for (int i = skip; i < n; i++)
+        pzn_mer_dx(mer, levels[i], symbols[i]);
 }
 static bool decisions(const float complex *iq, int samples, int rate, const PznMode *m,
-                      uint8_t *symbols, int n, float *levels, PznConstellation *plot) {
+                      uint8_t *symbols, int n, float *levels, PznConstellation *plot, PznMer *mer, int skip) {
     int nz = n * SPS;
     float complex *grid = calloc(nz, sizeof(*grid)), *s = malloc(n * sizeof(*s));
     int blocks = (n + CLOCK_BLOCK - 1) / CLOCK_BLOCK;
@@ -194,9 +229,9 @@ static bool decisions(const float complex *iq, int samples, int rate, const PznM
         s[i] = grid[j] + (t - j) * (grid[clamp(j + 1, nz - 1)] - grid[j]);
     }
     if (m->dx)
-        dx_decisions(s, n, symbols, levels);
+        dx_decisions(s, n, symbols, levels, mer, skip);
     else
-        qpsk_decisions(s, n, symbols, plot);
+        qpsk_decisions(s, n, symbols, plot, mer, skip);
 done:
     free(clock);
     free(s);
@@ -291,7 +326,7 @@ static void station_id_feed(PznReceiver *rx, unsigned word) {
 int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16_t *raw, int samples,
                        int rate, int overlap, bool final, uint8_t *pcm, PznWindowInfo *info, PznConstellation *plot) {
     if (plot) plot->count = 0;
-    *info = (PznWindowInfo){0};
+    *info = (PznWindowInfo){.mer_db = NAN};
     if (!rx || !raw || !pcm || rate < 600000 || rate % 500 || samples < 6 * (rate / 500) ||
         samples > 72 * (rate / 500) || overlap < 0 || overlap > samples / (rate / 500))
         return -1;
@@ -301,6 +336,7 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
     int (*forward)[64] = NULL;
     PznSoftSymbol points[PZN_MAX_SYMBOLS];
     int written = 0;
+    PznMer synced_mer = {.db = NAN};
     if (!iq || !symbols) {
         written = -1;
         goto done;
@@ -322,7 +358,8 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
         if (plot) plot->count = 0;
         if (m->dx && !levels)
             levels = malloc((size_t)((long long)samples * PZN_MAX_SYMBOLS / (rate / 500)) * sizeof(*levels));
-        if ((m->dx && !levels) || !decisions(iq, samples, rate, m, symbols, n, levels, plot)) {
+        PznMer mer = rx->mer_mode == m ? rx->mer : (PznMer){.db = NAN};
+        if ((m->dx && !levels) || !decisions(iq, samples, rate, m, symbols, n, levels, plot, &mer, overlap * m->symbols)) {
             written = -1;
             goto done;
         }
@@ -330,6 +367,8 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
         if (start < 0)
             continue;
         info->sync = m;
+        synced_mer = mer;
+        info->mer_db = mer.db;
         int frames = (n - start) / m->symbols;
         uint8_t frame[PZN_MAX_FRAME_BYTES];
         PznCoefficients decoded;
@@ -404,6 +443,8 @@ int pzn_receive_s16_window(PznReceiver *rx, const PznMode *selected, const int16
     receiver_reset(rx);
     if (plot) plot->count = 0;
 done:
+    rx->mer_mode = info->sync;
+    rx->mer = synced_mer;
     free(forward);
     free(levels);
     free(iq);

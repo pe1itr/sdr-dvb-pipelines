@@ -231,8 +231,10 @@ static int decode_pzn(PznChannel *ch, const PznMode *selected, int samples, int 
     gint64 now=g_get_monotonic_time();
     const char *id=ch->rx.id_positions==255 && audio ? ch->rx.station_id : "";
     if (sync!=ch->previous_sync || audio!=ch->previous_audio || strcmp(id,ch->reported_id) || now>=ch->next_report || final) {
-        fprintf(stderr,"[diginicam] mode=%d sync=%d good=%u bad_crc=%u sequence=%u aux=%04X id=%s\n",
-                audio,sync,ch->good,ch->bad,info.sequence,info.header_data,id);
+        char mer[G_ASCII_DTOSTR_BUF_SIZE] = "n/a";
+        if (!isnan(info.mer_db)) g_ascii_formatd(mer,sizeof(mer),"%.1f",info.mer_db);
+        fprintf(stderr,"[diginicam] mode=%d sync=%d good=%u bad_crc=%u sequence=%u aux=%04X mer_db=%s id=%s\n",
+                audio,sync,ch->good,ch->bad,info.sequence,info.header_data,mer,id);
         g_strlcpy(ch->reported_id,id,sizeof(ch->reported_id));
         fflush(stderr);
         ch->previous_sync=sync;

@@ -239,7 +239,14 @@ $(BUILD_DIR)/test_rds: tests/test_rds.c components/rds/rds.c components/rds/rds.
 test-rds: $(BUILD_DIR)/test_rds
 	$(BUILD_DIR)/test_rds
 
-test: test-wbfm test-rds
+.PHONY: test-pzn-mer
+test-pzn-mer: $(BUILD_DIR)/test_pzn_mer
+	$(BUILD_DIR)/test_pzn_mer
+
+$(BUILD_DIR)/test_pzn_mer: tests/pzn_mer.c $(wildcard components/diginicam/*.[ch]) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) -lm
+
+test: test-wbfm test-rds test-pzn-mer
 .PHONY: test-wbfm
 test-wbfm: $(BUILD_DIR)/linrad_dvb $(BUILD_DIR)/iq_file_to_stdout
 	python3 tests/test_wbfm.py

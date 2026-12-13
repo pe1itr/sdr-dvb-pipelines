@@ -6,6 +6,8 @@
 // levels start at the first payload symbol, in canonical DX polarity.
 void pzn_channel_decode_metrics(const PznMode *mode, const uint8_t *symbols, const float *levels,
                                 uint8_t *frame, PznSoftSymbol *points, int (*forward)[64]);
+void pzn_mer_dx(PznMer *mer, double level, int symbol);
+void pzn_mer_qpsk(PznMer *mer, float complex point);
 extern const uint32_t pzn_sync_word;
 double pzn_rrc(double t);
 typedef struct Pluto Pluto;

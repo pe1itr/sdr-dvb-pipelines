@@ -35,7 +35,14 @@ void pzn_shaper_init(PznShaper *s, const PznMode *m);
 // center points to one frame with at least 10 guard symbols on each side.
 // Writes rate/500 complex samples. Retain the shaper across frames.
 void pzn_modulate(PznShaper *s, const PznMode *m, const uint8_t *center, float complex *out);
+enum { PZN_MER_SYMBOLS = 4096 };
 typedef struct {
+    unsigned count;
+    double amplitude, dx_power_sum, error_sum, db;
+} PznMer;
+typedef struct {
+    const PznMode *mer_mode;
+    PznMer mer;
     /* Validated InfoData types 1..4, assembled PS (5), or station reset (0). */
     void (*metadata)(void *, unsigned, const uint8_t *, unsigned);
     void *metadata_context;
@@ -55,6 +62,7 @@ typedef struct {
 // * 256 bytes. Returns bytes written (0 without lock), or -1 on error.
 typedef struct {
     const PznMode *sync;
+    double mer_db; /* Latest complete block. NAN if unavailable, +INFINITY for zero error. */
     unsigned good, bad, sequence, header_data;
 } PznWindowInfo;
 /* Signed max-log trellis cost differences; positive favors 1. */

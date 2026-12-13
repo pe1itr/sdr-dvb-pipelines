@@ -131,9 +131,10 @@ typedef struct {
     char *bond_control, *bond_json, *fmatv_control;
     GtkWidget *amatv_controls, *amatv_detector_box, *amatv_norm_box, *amatv_sound_box, *fmatv_controls, *fmatv_detector_box;
     int fmatv_detector;
-    GtkWidget *pzn_controls, *pzn_service, *pzn_lamps[2], *pzn_values[7];
+    GtkWidget *pzn_controls, *pzn_service, *pzn_lamps[2], *pzn_values[8];
     int pzn_selection, pzn_detected, pzn_sync;
     unsigned pzn_good, pzn_bad, pzn_sequence, pzn_aux;
+    double pzn_mer_db;
     gint64 pzn_time;
     char pzn_id[9];
     PznService pzn_info;
@@ -1321,6 +1322,12 @@ static void pzn_display(App *a)
     }
 }
 
+static gboolean pzn_fresh(const App *a)
+{
+    return a->running && !a->stopping && a->pzn_time &&
+           g_get_monotonic_time()-a->pzn_time<2*G_USEC_PER_SEC;
+}
+
 static void pzn_clear(App *a)
 {
     a->pzn_time=0;
@@ -1373,6 +1380,15 @@ static void record_log(App *a, const char *text, size_t length) {
                     a->pzn_detected=mode; a->pzn_sync=sync;
                     a->pzn_good=good; a->pzn_bad=bad; a->pzn_sequence=seq; a->pzn_aux=aux;
                     const char *suffix=line+offset;
+                    a->pzn_mer_db=NAN;
+                    if (g_str_has_prefix(suffix," mer_db=")) {
+                        const char *value=suffix+8;
+                        char *end;
+                        double db=g_ascii_strtod(value,&end);
+                        if (sync && end!=value && *end==' ') a->pzn_mer_db=db;
+                        suffix=strchr(value,' ');
+                        if (!suffix) suffix="";
+                    }
                     a->pzn_id[0]=0;
                     if (mode && g_str_has_prefix(suffix," id=")) {
                         const char *id=suffix+4;
@@ -4295,8 +4311,7 @@ static gboolean decoder_tick(gpointer data) {
         return G_SOURCE_CONTINUE;
     }
     if (a->standard==STANDARD_DIGINICAM && a->pzn_service) {
-        gboolean fresh=a->running && !a->stopping && a->pzn_time &&
-                       g_get_monotonic_time()-a->pzn_time<2*G_USEC_PER_SEC;
+        gboolean fresh=pzn_fresh(a);
         int sync=fresh ? a->pzn_sync : 0, audio=fresh ? a->pzn_detected : 0;
         const char *lamp_names[]={"Frame sync","Audio CRC"};
         const gboolean locks[]={sync!=0,audio!=0};
@@ -4311,9 +4326,14 @@ static gboolean decoder_tick(gpointer data) {
         g_snprintf(header,sizeof(header),"0x%04X",a->pzn_aux);
         g_snprintf(good,sizeof(good),"%u",a->pzn_good);
         g_snprintf(bad,sizeof(bad),"%u",a->pzn_bad);
+        char mer[32]="—";
+        if (sync && isfinite(a->pzn_mer_db))
+            g_snprintf(mer,sizeof(mer),"%.1f dB",a->pzn_mer_db);
+        else if (sync && a->pzn_mer_db==INFINITY)
+            g_strlcpy(mer,"∞ dB",sizeof(mer));
         const char *values[]={pzn_labels[a->pzn_selection],sync ? pzn_labels[sync] : "—",
             audio && *a->pzn_id ? a->pzn_id : "—",audio ? seq : "—",audio ? header : "—",
-            fresh ? good : "—",fresh ? bad : "—"};
+            fresh ? good : "—",fresh ? bad : "—",mer};
         for (unsigned i=0;i<G_N_ELEMENTS(values);i++)
             gtk_label_set_text(GTK_LABEL(a->pzn_values[i]),values[i]);
     }
@@ -7187,7 +7207,7 @@ static void gui(App *a, gboolean start_usb) {
         gtk_label_set_xalign(GTK_LABEL(a->pzn_lamps[i]),0);
         gtk_grid_attach(pzn_grid,a->pzn_lamps[i],i,0,1,1);
     }
-    const char *pzn_captions[]={"Selected","Detected","Station ID","Frame","Header data","Good frames","CRC errors"};
+    const char *pzn_captions[]={"Selected","Detected","Station ID","Frame","Header data","Good frames","CRC errors","MER"};
     for (unsigned i=0;i<G_N_ELEMENTS(pzn_captions);i++) {
         GtkWidget *caption=gtk_label_new(pzn_captions[i]);
         GtkWidget *value=a->pzn_values[i]=gtk_label_new("—");
@@ -7967,7 +7987,11 @@ static char *network_status(gpointer data) {
     STR(root,"source",sources[a->source]);
     if (a->standard==STANDARD_DIGINICAM) {
         json_object *channels=json_object_new_array();
-        json_object_array_add(channels,pzn_service_json(&a->pzn_info));
+        json_object *channel=pzn_service_json(&a->pzn_info);
+        double mer=pzn_fresh(a) && a->pzn_sync ? a->pzn_mer_db : NAN;
+        NUM(channel,"mer_db",mer);
+        BOOL(channel,"mer_infinite",mer==INFINITY);
+        json_object_array_add(channels,channel);
         json_object_object_add(root,"diginicam",channels);
     }
     NUM(root,"rate",a->sr);

@@ -3722,12 +3722,12 @@ static gboolean exercise_diginicam(gpointer data) {
     }
     gtk_combo_box_set_active(box,0);
     a->running=TRUE;
-    const char report[]="[diginicam] mode=4 sync=4 good=96 bad_crc=2 sequence=7 aux=41D2 id=AB<&123 \n";
+    const char report[]="[diginicam] mode=4 sync=4 good=96 bad_crc=2 sequence=7 aux=41D2 mer_db=18.7 id=AB<&123 \n";
     record_log(a,report,sizeof(report)-1);
     decoder_tick(a);
     g_assert_cmpint(gtk_widget_get_valign(a->pzn_service),==,GTK_ALIGN_START);
     g_assert_true(gtk_grid_get_child_at(GTK_GRID(a->pzn_service),0,0)==a->pzn_lamps[0]);
-    const char *values[]={"Auto","PzN 112 DX","AB<&123","7","0x41D2","96","2"};
+    const char *values[]={"Auto","PzN 112 DX","AB<&123","7","0x41D2","96","2","18.7 dB"};
     for (unsigned i=0;i<G_N_ELEMENTS(values);i++)
         g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[i])),==,values[i]);
     const char metadata[]="[pzn-info] 1 1 VGVzdA==\n[pzn-info] 2 1 VHdlZQ==\n"
@@ -3787,6 +3787,15 @@ static gboolean exercise_diginicam(gpointer data) {
     a->pzn_time-=3*G_USEC_PER_SEC;
     decoder_tick(a);
     g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[2])),==,"—");
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[7])),==,"—");
+    const char sync_only[]="[diginicam] mode=0 sync=5 good=96 bad_crc=4 sequence=0 aux=0000 mer_db=13.2 id=\n";
+    record_log(a,sync_only,sizeof(sync_only)-1);
+    decoder_tick(a);
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[7])),==,"13.2 dB");
+    const char lost[]="[diginicam] mode=0 sync=0 good=96 bad_crc=4 sequence=0 aux=0000 mer_db=n/a id=\n";
+    record_log(a,lost,sizeof(lost)-1);
+    decoder_tick(a);
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(a->pzn_values[7])),==,"—");
     a->running=FALSE;
     gtk_main_quit();
     return G_SOURCE_REMOVE;
