@@ -76,7 +76,7 @@ worden, net als op Linux, niet ondersteund.
 | RTL-SDR | SoapyRTLSDR en libusb meegeleverd; passende Windows USB-driver nodig |
 | B210 / B210-compatibel Kintex-7 | UHD meegeleverd; passende USB-driver en de juiste board-specifieke FPGA/firmware-images nodig |
 | FUNcube Pro+ | Native HID-besturing en exclusieve WASAPI-IQ-invoer op 192 kS/s; Windows HID/USB-audiodriver |
-| LimeSDR Mini v1.x | Native LimeSuite 23.11 en FTD3XX meegeleverd; passende FTDI D3XX USB-driver nodig |
+| LimeSDR Mini v1.x en v2 | Native LimeSuite 23.11 en FTD3XX meegeleverd; passende FTDI D3XX USB-driver nodig |
 | SDRplay RSP1A, RSP1B, RSP2 / RSP2pro | SoapySDRPlay3 meegeleverd. Installeer de [SDRplay Hardware API 3.15 voor Windows](https://sdrplay.com/hardware-api/) op de ontvangende pc. Kies het juiste model onder Input / SDR. De RSP2 gebruikt standaard Antenna A; Antenna B en Hi-Z zijn ook instelbaar. |
 | Airspy, RFSpace | Vereisen aanvullende compatibele SoapySDR 0.8 Windows-modules en leveranciersdrivers; niet meegeleverd/gevalideerd |
 

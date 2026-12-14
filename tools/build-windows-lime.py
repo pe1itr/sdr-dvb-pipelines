@@ -69,7 +69,7 @@ def main():
                "-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY", "-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY",
                "-DENABLE_GUI=OFF", "-DENABLE_SOAPY_LMS7=OFF", "-DENABLE_EXAMPLES=OFF",
                "-DENABLE_QUICKTEST=OFF", "-DENABLE_PCIE_XILLYBUS=OFF", "-DENABLE_FX3=OFF",
-               "-DFTD3XX_STATIC=OFF"]
+               "-DENABLE_SIMD_FLAGS=none", "-DFTD3XX_STATIC=OFF"]
     subprocess.run(command, check=True)
     subprocess.run(["cmake", "--build", str(build), "-j", str(args.j)], check=True)
     subprocess.run(["cmake", "--install", str(build)], check=True)
@@ -83,7 +83,7 @@ def main():
     packages["LimeSuite"] = {
         "version": VERSION, "url": URL, "archive": ARCHIVE, "sha256": SHA256,
         "builder": "tools/build-windows-lime.py", "configure": command,
-        "hardware": "LimeSDR Mini v1.x, FT601/D3XX"}
+        "hardware": "LimeSDR Mini v1.x/v2, FT601/D3XX"}
     manifest.write_text(json.dumps(packages, indent=2) + "\n")
 
 

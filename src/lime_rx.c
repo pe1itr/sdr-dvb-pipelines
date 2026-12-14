@@ -171,8 +171,8 @@ LimeRx *lime_rx_open(const char *args, const char *antenna, double rate, double 
     OPEN(LMS_CALL(Open, &r->device, list[selected], NULL));
     free(list); list = NULL;
     const lms_dev_info_t *info = LMS_CALL(GetDeviceInfo, r->device);
-    if (!info || strcmp(info->deviceName, "LimeSDR-Mini")) {
-        fprintf(stderr, "[LimeSDR] This backend supports the original LimeSDR Mini v1.x (including v1.2)\n"); goto fail;
+    if (!info || (strcmp(info->deviceName, "LimeSDR-Mini") && strcmp(info->deviceName, "LimeSDR-Mini_v2"))) {
+        fprintf(stderr, "[LimeSDR] This backend supports LimeSDR Mini v1.x and v2\n"); goto fail;
     }
     fprintf(stderr, "[LimeSDR] %s | hardware %s | firmware %s | gateware %s | LimeSuite %s\n",
         info->deviceName, info->hardwareVersion, info->firmwareVersion, info->gatewareVersion, LMS_CALL(GetLibraryVersion));

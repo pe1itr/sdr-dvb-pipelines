@@ -429,12 +429,12 @@ without increasing their size. B210 defaults to `s16` to preserve its resolution
 to float internally, so the smaller pipe traffic is not a guarantee of faster
 DVB-S2/LDPC decoding. B210 USB transport remains `sc16` with either output format.
 
-### LimeSDR Mini v1.2 ontvangst
+### LimeSDR Mini v1.x en v2 ontvangst
 
-Kies **SDR → Input / SDR → LimeSDR Mini v1.2**, of start met
+Kies **SDR → Input / SDR → LimeSDR Mini (v1/v2)**, of start met
 `./build/linrad_dvb --source lime`. De native LimeSuite-aansturing volgt de
 apparaatinitialisatie van `datv-transmitter`, met RX op kanaal 0 en TX uit.
-Deze backend accepteert de originele Mini v1.x, inclusief v1.2.
+Deze backend accepteert de Mini v1.x (inclusief v1.2) en de Mini v2.
 
 - Samplerate: **100000–30720000 samples/s**; standaard 10 MS/s.
 - Frequentie: **10 MHz–3,5 GHz**; standaard 437 MHz.

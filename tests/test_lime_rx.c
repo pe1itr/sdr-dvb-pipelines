@@ -128,8 +128,10 @@ int main(void) {
     fail_at=0; count=0; assert(!open_rx("","AUTO",1e6)); closed();
     count=2; assert(!open_rx("","AUTO",1e6)); closed();
     assert(!open_rx("serial=12","AUTO",1e6)); closed();
+    name="LimeSDR-Mini_v2";
     r=open_rx("serial=124","LNAW",30720000); assert(r);
     assert(!lime_rx_start(r)); assert(!lime_rx_frequency(r,3.5e9) && path==LMS_PATH_LNAW);
+    read_result=3; assert(lime_rx_read(r,iq,4)==3 && iq[5]==-3200);
     lime_rx_close(r); closed(); count=1;
     name="LimeSDR-USB"; assert(!open_rx("","AUTO",1e6)); closed(); name="LimeSDR-Mini";
     assert(!open_rx("driver=lime","AUTO",1e6)); assert(!open_rx("serial=","AUTO",1e6));
