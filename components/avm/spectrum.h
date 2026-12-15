@@ -21,11 +21,6 @@ typedef struct {
     gint64 received;
 } AvmSpectrum;
 
-static int avm_compare_power(const void *a,const void *b) {
-    float x=*(const float *)a, y=*(const float *)b;
-    return (x>y)-(x<y);
-}
-
 /* One native modem waterfall packet is one Hann-windowed measurement.
  * Store levels relative to the row's background so brightness changes also
  * apply to the visible history. Exclude bins outside the captured IQ band. */
@@ -59,7 +54,7 @@ static void avm_spectrum_receive(AvmSpectrum *v, const char *packet, size_t leng
         }
     }
     if (count) {
-        qsort(visible,count,sizeof(*visible),avm_compare_power);
+        qsort(visible,count,sizeof(*visible),waterfall_compare_power);
         /* Keep ordinary noise dark and reserve headroom for strong signals.
          * A single DC spike must not determine the contrast of the channel. */
         double floor=MAX(visible[count/4]+5.,visible[(count-1)*98/100]-40.);

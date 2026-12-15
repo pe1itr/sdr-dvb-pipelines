@@ -3888,7 +3888,33 @@ static gboolean exercise_pluto_buffer(gpointer data) {
 
 #include "contest_workflow.h"
 
+static void exercise_waterfall_auto_floor(void) {
+    IQView *view=g_new0(IQView,1);
+    GKeyFile *config=g_key_file_new();
+    GtkWidget *overlay=iq_view_create(view,config);
+    g_object_ref_sink(overlay);
+    g_assert_false(gtk_widget_get_sensitive(view->auto_floor));
+    view->rows=1;
+    view->span=80;
+    for (int i=0;i<IQ_MONITOR_BINS;++i)
+        view->frame.power[i]=i%4==0 ? -45 : -120;
+    iq_view_receive(view);
+    g_assert_true(gtk_widget_get_sensitive(view->auto_floor));
+    gtk_button_clicked(GTK_BUTTON(view->auto_floor));
+    g_assert_cmpfloat(view->floor, ==, -132);
+    g_assert_cmpfloat(view->span, ==, 80);
+    gtk_button_clicked(GTK_BUTTON(view->level_buttons[0]));
+    iq_view_receive(view);
+    g_assert_cmpfloat(view->floor, ==, -127);
+    gtk_widget_destroy(overlay);
+    g_object_unref(overlay);
+    if (view->fd>=0) close(view->fd);
+    g_key_file_unref(config);
+    g_free(view);
+}
+
 int main(int argc, char **argv) {
+    if (argc==2 && !strcmp(argv[1],"--test-waterfall")) {gtk_init(&argc,&argv);exercise_waterfall_auto_floor();return 0;}
     if (argc==3 && !strcmp(argv[1],"--test-contest")) {gtk_init(&argc,&argv);exercise_contest_workflow(argv[2]);return 0;}
     if (argc>1 && !strcmp(argv[1],"--test-bonding")) {gtk_init(&argc,&argv);exercise_bonding();return 0;}
     if (argc>1 && !strcmp(argv[1],"--decoder-worker=bonding")) return dvbt_bonding_main(argc-1,argv+1);

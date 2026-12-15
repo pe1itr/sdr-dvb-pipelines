@@ -12,7 +12,7 @@
 #define IQ_VIEW_ROWS 180
 #define IQ_PLOT_RIGHT_MARGIN 40
 typedef struct {
-    GtkWidget *area, *floor_controls, *span_controls, *level_buttons[4], *filter_toggle, *filter_controls;
+    GtkWidget *area, *floor_controls, *span_controls, *level_buttons[4], *auto_floor, *filter_toggle, *filter_controls;
     int fd, port, rows;
     guint timer;
     gboolean ts_only;
@@ -214,6 +214,7 @@ static void iq_view_receive(IQView *v) {
         v->frame=frame; v->rows=MIN(v->rows+1,IQ_VIEW_ROWS); v->last_frame=g_get_monotonic_time();
         if (!v->mt_scan) signal_meter_feed(&v->meter,&frame,v->last_frame/1e6);
     }
+    gtk_widget_set_sensitive(v->auto_floor,v->rows>0);
     if (v->avm.width>0 && v->avm.area) gtk_widget_queue_draw(v->avm.area);
     gtk_widget_queue_draw(v->area);
     if (v->meter.area) gtk_widget_queue_draw(v->meter.area);
@@ -240,6 +241,24 @@ static void iq_view_level_clicked(GtkButton *button, gpointer data) {
     iq_view_level_refresh(v);
 }
 
+static void iq_view_auto_floor_clicked(GtkButton *button, gpointer data) {
+    (void)button;
+    IQView *v=data;
+    if (!v->rows) return;
+    float power[IQ_MONITOR_BINS];
+    int count=0;
+    for (int i=0;i<IQ_MONITOR_BINS;++i) {
+        if (isfinite(v->frame.power[i])) power[count++]=v->frame.power[i];
+    }
+    if (!count) return;
+    qsort(power,count,sizeof(*power),waterfall_compare_power);
+    /* Place the lower quartile in the dark blue part of the current palette. */
+    double span=v->mt_scan ? v->mt_span : v->span;
+    double *floor=v->mt_scan ? &v->mt_floor : &v->floor;
+    *floor=CLAMP(round(power[count/4]-0.15*span),-200,-10);
+    iq_view_level_refresh(v);
+}
+
 /* Anchor the controls to the spectrum axes, including after resizing. */
 static gboolean iq_view_control_position(GtkOverlay *overlay, GtkWidget *child, GdkRectangle *rect, gpointer data) {
     (void)overlay; IQView *v=data;
@@ -251,8 +270,14 @@ static gboolean iq_view_control_position(GtkOverlay *overlay, GtkWidget *child, 
         *rect=(GdkRectangle){8,(h-size.height)/2,size.width,size.height};
         return TRUE;
     }
+    int y=child==v->floor_controls ? h-33-size.height : h/2+28;
+    if (child==v->span_controls) {
+        GtkRequisition lower;
+        gtk_widget_get_preferred_size(v->floor_controls,NULL,&lower);
+        y=MIN(y,h-33-lower.height-3-size.height);
+    }
     *rect=(GdkRectangle){child==v->filter_controls ? 69 : w-size.width-5,
-                         child==v->floor_controls ? h-33-size.height : h/2+28,
+                         y,
                          size.width, size.height};
     return TRUE;
 }
@@ -310,6 +335,14 @@ static GtkWidget *iq_view_create(IQView *v, GKeyFile *config) {
         gtk_box_pack_start(GTK_BOX(i<2 ? v->floor_controls : v->span_controls),button,FALSE,FALSE,0);
         v->level_buttons[i]=button;
     }
+    v->auto_floor=gtk_button_new_with_label("A");
+    gtk_style_context_add_class(gtk_widget_get_style_context(v->auto_floor),"spectrum-arrow");
+    atk_object_set_name(gtk_widget_get_accessible(v->auto_floor),"Auto scale waterfall floor");
+    gtk_widget_set_tooltip_text(v->auto_floor,"Set the waterfall floor to the current noise level");
+    gtk_widget_set_sensitive(v->auto_floor,FALSE);
+    g_signal_connect(v->auto_floor,"clicked",G_CALLBACK(iq_view_auto_floor_clicked),v);
+    gtk_box_pack_start(GTK_BOX(v->floor_controls),v->auto_floor,FALSE,FALSE,0);
+    gtk_box_reorder_child(GTK_BOX(v->floor_controls),v->auto_floor,1);
     g_signal_connect(overlay,"get-child-position",G_CALLBACK(iq_view_control_position),v);
     iq_view_level_refresh(v);
     return overlay;

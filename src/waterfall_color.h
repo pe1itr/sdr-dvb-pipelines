@@ -3,6 +3,11 @@
 #include <glib.h>
 #include <stdint.h>
 
+static inline int waterfall_compare_power(const void *a,const void *b) {
+    float x=*(const float *)a, y=*(const float *)b;
+    return (x>y)-(x<y);
+}
+
 static inline uint32_t waterfall_color(double level) {
     double t=CLAMP(level,0.,1.);
     unsigned r=255*CLAMP(3*t-1.5,0.,1.);
