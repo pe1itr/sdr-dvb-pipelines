@@ -81,7 +81,7 @@ worden, net als op Linux, niet ondersteund.
 | RTL-SDR | SoapyRTLSDR en libusb meegeleverd; passende Windows USB-driver nodig |
 | B210 / B210-compatibel Kintex-7 | UHD meegeleverd; passende USB-driver en de juiste board-specifieke FPGA/firmware-images nodig |
 | FUNcube Pro+ | Native HID-besturing en exclusieve WASAPI-IQ-invoer op 192 kS/s; Windows HID/USB-audiodriver |
-| LimeSDR Mini v1.x en v2 | Native LimeSuite 23.11 en FTD3XX meegeleverd; passende FTDI D3XX USB-driver nodig |
+| LimeSDR Mini v1.x en v2 | Native LimeSuite 23.11 met FTDI WinUSB en oudere D3XX-runtime meegeleverd; passende FTDI D3XX USB-driver nodig |
 | SDRplay RSP1A, RSP1B, RSP2 / RSP2pro | SoapySDRPlay3 meegeleverd. Installeer de [SDRplay Hardware API 3.15 voor Windows](https://sdrplay.com/hardware-api/) op de ontvangende pc. Kies het juiste model onder Input / SDR. De RSP2 gebruikt standaard Antenna A; Antenna B en Hi-Z zijn ook instelbaar. |
 | Airspy, RFSpace | Vereisen aanvullende compatibele SoapySDR 0.8 Windows-modules en leveranciersdrivers; niet meegeleverd/gevalideerd |
 
@@ -100,7 +100,11 @@ uitsluitend onbewerkte stereo-IQ op 192 kHz. Sluit bij automatische selectie
 één Pro+ aan; bij meerdere apparaten kan `hid=WINDOWS_HID_PATH` worden gekozen.
 `lna=0|1` en `mixer=0|1` werken zoals op Linux. Linux-apparaatnamen zoals
 `/dev/hidrawN` en ALSA `hw:...` zijn niet overdraagbaar naar Windows.
-De SDR-helper laadt `libLimeSuite.dll` alleen bij de keuze voor LimeSDR Mini.
+Bij LimeSDR Mini zoekt de SDR-helper via beide FTDI-varianten. Het ontvangerlog toont
+per LimeSuite-DLL hoeveel apparaten zijn gevonden. `libLimeSuiteWinUSB.dll`
+gebruikt `FTD3XXWU.dll` voor de WinUSB-driver en `libLimeSuite.dll` gebruikt
+`FTD3XX.dll` voor de oudere driver. Bij meerdere Mini’s selecteer je er één
+met `serial=SERIAL` in Device arguments.
 De native Mini-backend verzorgt ook de RX-kalibratie; er wordt
 geen firmware bijgewerkt. B210 mixer/LO-instellingen zijn eveneens beschikbaar.
 

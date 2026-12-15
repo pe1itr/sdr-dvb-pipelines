@@ -59,7 +59,7 @@ def main():
         shutil.copy2(source, target)
         return target
     # Lime RX loads this optional runtime explicitly when selected.
-    binaries = [copy(sdk / "bin/libLimeSuite.dll", "libLimeSuite.dll")]
+    binaries = [copy(sdk / "bin" / name, name) for name in ("libLimeSuite.dll", "libLimeSuiteWinUSB.dll")]
     for name in ["linrad_dvb", "linrad_udp_to_stdout", "iq_file_to_stdout", "sdr_to_stdout", "ldpc_tool", "ldpc_tool_sse41", "ldpc_tool_avx2", "dab_worker"]:
         binaries.append(copy(build / f"{name}.exe", f"{name}.exe"))
     if (build / "avm_worker.exe").is_file():
@@ -151,7 +151,8 @@ def main():
         archive = sdk.parent / "packages" / package["archive"]
         if hashlib.sha256(archive.read_bytes()).hexdigest() != package["sha256"]:
             raise RuntimeError(f"Source checksum mismatch: {archive}")
-        copy(archive, Path("source") / archive.name)
+        if package.get("include_source_archive", True):
+            copy(archive, Path("source") / archive.name)
     for name in ["LICENSE", "NOTICE"]:
         copy(ROOT / name, name)
     for name in ["credits.md", "windows.md", "usage.md", "dvb-receiver-offset.md"]:

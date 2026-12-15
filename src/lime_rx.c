@@ -36,21 +36,22 @@ struct LimeRx {
     lms_device_t *device;
     lms_stream_t stream;
     int setup, started, enabled, path;
+    int read_attempted, received_samples;
     double rate;
     unsigned long long overruns, dropped;
 };
 #ifdef LIME_DYNAMIC
-static int load_limesuite(LimeRx *r) {
-    r->library = LoadLibraryExW(L"libLimeSuite.dll", NULL,
+static int load_limesuite(LimeRx *r, const char *dll) {
+    r->library = LoadLibraryExA(dll, NULL,
         LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!r->library) {
-        fprintf(stderr, "[LimeSDR] Cannot load libLimeSuite.dll (Windows error %lu)\n", GetLastError());
+        fprintf(stderr, "[LimeSDR] Cannot load %s (Windows error %lu)\n", dll, GetLastError());
         return -1;
     }
 #define RESOLVE(name) \
     r->api.name = (__typeof__(r->api.name))(void *)GetProcAddress(r->library, "LMS_" #name); \
     if (!r->api.name) { \
-        fprintf(stderr, "[LimeSDR] libLimeSuite.dll is missing LMS_" #name "\n"); \
+        fprintf(stderr, "[LimeSDR] %s is missing LMS_" #name "\n", dll); \
         return -1; \
     }
     LIME_FUNCTIONS(RESOLVE)
@@ -81,6 +82,29 @@ static int serial_matches(const char *info, const char *serial) {
     }
     return 0;
 }
+/* Return the number of matches (0 or 1), or -1 on failure. */
+static int find_device(LimeRx *r, const char *serial, lms_info_str_t match) {
+    (void)r;
+    int count = LMS_CALL(GetDeviceList, NULL);
+    fprintf(stderr, "[LimeSDR] LMS_GetDeviceList returned %d\n", count);
+    if (count < 0 || count > 1024) return -1;
+    if (!count) return 0;
+    /* API has no capacity parameter; allow headroom for ordinary hotplug. */
+    lms_info_str_t *list = calloc((size_t)count+1024, sizeof(*list));
+    if (!list) return -1;
+    count = LMS_CALL(GetDeviceList, list);
+    int found = 0;
+    for (int i = 0; i < count; ++i) {
+        if (*serial && !serial_matches(list[i], serial)) continue;
+        if (++found > 1) {
+            fprintf(stderr, "[LimeSDR] Multiple devices; select one with --args serial=SERIAL\n");
+            break;
+        }
+        memcpy(match, list[i], sizeof(*list));
+    }
+    free(list);
+    return count < 0 || found > 1 ? -1 : found;
+}
 int lime_rx_gain(LimeRx *r, double *gain) {
     if (!lime_rx_valid(r->rate, LIME_RX_MIN_FREQUENCY, *gain)) return -1;
     L(LMS_CALL(SetGaindB, r->device, LMS_CH_RX, 0, (unsigned)*gain));
@@ -91,7 +115,10 @@ int lime_rx_gain(LimeRx *r, double *gain) {
 }
 int lime_rx_start(LimeRx *r) {
     if (!r->started) {
+        fprintf(stderr, "[LimeSDR] Calling LMS_StartStream at %.0f samples/s\n", r->rate);
         L(LMS_CALL(StartStream, &r->stream));
+        fprintf(stderr, "[LimeSDR] LMS_StartStream returned successfully\n");
+        r->read_attempted = r->received_samples = 0;
         r->started = 1;
     }
     return 0;
@@ -144,32 +171,44 @@ LimeRx *lime_rx_open(const char *args, const char *antenna, double rate, double 
         else { fprintf(stderr, "[LimeSDR] Antenna: AUTO, LNAW or LNAH\n"); return NULL; }
     }
     if (!lime_rx_valid(rate, frequency, *gain)) return NULL;
-    LimeRx *r = calloc(1, sizeof(*r));
-    lms_info_str_t *list = NULL;
-    if (!r) return NULL;
+    LimeRx *r = NULL;
+    lms_info_str_t selected;
 #ifdef LIME_DYNAMIC
-    if (load_limesuite(r)) goto fail;
+    const char *libraries[] = {"libLimeSuiteWinUSB.dll", "libLimeSuite.dll"};
+    for (size_t i = 0; i < sizeof(libraries)/sizeof(*libraries); ++i) {
+#else
+    {
 #endif
-    r->rate = rate; r->path = path;
-    int count = LMS_CALL(GetDeviceList, NULL);
-    if (count <= 0 || count > 1024) {
-        fprintf(stderr, "[LimeSDR] No devices found, enumeration failed or too many devices\n"); goto fail;
-    }
-    /* API has no capacity parameter; allow headroom for ordinary hotplug. */
-    list = calloc((size_t)count+1024, sizeof(*list));
-    if (!list) goto fail;
-    count = LMS_CALL(GetDeviceList, list);
-    int selected = -1;
-    for (int i = 0; i < count; ++i) {
-        if (*serial && !serial_matches(list[i], serial)) continue;
-        if (selected >= 0) {
-            fprintf(stderr, "[LimeSDR] Multiple devices; select one with --args serial=SERIAL\n"); goto fail;
+        LimeRx *candidate = calloc(1, sizeof(*candidate));
+        if (!candidate) goto fail;
+#ifdef LIME_DYNAMIC
+        if (load_limesuite(candidate, libraries[i])) {
+            lime_rx_close(candidate);
+            continue;
         }
-        selected = i;
+        fprintf(stderr, "[LimeSDR] Enumerating with %s\n", libraries[i]);
+#endif
+        lms_info_str_t match;
+        int found = find_device(candidate, serial, match);
+        if (found < 0 || (found && r)) {
+            if (found > 0) fprintf(stderr, "[LimeSDR] Multiple devices; select one with --args serial=SERIAL\n");
+            lime_rx_close(candidate);
+            goto fail;
+        }
+        if (found) {
+            r = candidate;
+            memcpy(selected, match, sizeof(selected));
+        } else {
+            lime_rx_close(candidate);
+        }
     }
-    if (selected < 0) { fprintf(stderr, "[LimeSDR] Selected device not found\n"); goto fail; }
-    OPEN(LMS_CALL(Open, &r->device, list[selected], NULL));
-    free(list); list = NULL;
+    if (!r) {
+        fprintf(stderr, "[LimeSDR] No matching device found%s%s\n", *serial ? " for serial=" : "", serial);
+        return NULL;
+    }
+    r->rate = rate; r->path = path;
+    fprintf(stderr, "[LimeSDR] Selected device: %s\n", selected);
+    OPEN(LMS_CALL(Open, &r->device, selected, NULL));
     const lms_dev_info_t *info = LMS_CALL(GetDeviceInfo, r->device);
     if (!info || (strcmp(info->deviceName, "LimeSDR-Mini") && strcmp(info->deviceName, "LimeSDR-Mini_v2"))) {
         fprintf(stderr, "[LimeSDR] This backend supports LimeSDR Mini v1.x and v2\n"); goto fail;
@@ -192,12 +231,26 @@ LimeRx *lime_rx_open(const char *args, const char *antenna, double rate, double 
     r->setup = 1;
     return r;
 fail:
-    free(list);
     lime_rx_close(r);
     return NULL;
 }
 int lime_rx_read(LimeRx *r, int16_t *iq, size_t samples) {
+    if (!r->read_attempted)
+        fprintf(stderr, "[LimeSDR] Calling first LMS_RecvStream for %zu samples\n", samples);
     int n = LMS_CALL(RecvStream, &r->stream, iq, samples, NULL, 100);
+    if (!r->read_attempted) {
+        fprintf(stderr, "[LimeSDR] First LMS_RecvStream returned %d samples\n", n);
+        r->read_attempted = 1;
+    }
+    if (n > 0 && !r->received_samples) {
+        int peak = 0;
+        for (size_t i = 0; i < 2 * (size_t)n; ++i) {
+            int magnitude = abs((int)iq[i]);
+            if (magnitude > peak) peak = magnitude;
+        }
+        fprintf(stderr, "[LimeSDR] First IQ block: %d samples, peak |I or Q| %d/32768\n", n, peak);
+        r->received_samples = 1;
+    }
     if (n < 0) checked(r, n, "LMS_RecvStream");
     return n;
 }

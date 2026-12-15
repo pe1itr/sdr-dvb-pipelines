@@ -152,7 +152,7 @@ class WindowsTests(unittest.TestCase):
             isolated = Path(tmp)
             for source in PACKAGE.iterdir():
                 if source.name == "sdr_to_stdout.exe" or (source.suffix.lower() == ".dll"
-                        and source.name.lower() != "liblimesuite.dll"):
+                        and source.name.lower() not in ("liblimesuite.dll", "liblimesuitewinusb.dll")):
                     os.link(source, isolated / source.name)
             with patch(__name__ + ".PACKAGE", isolated):
                 args = ["--sample-rate", 2400000, "--frequency", 437000000, "--gain", 30]
@@ -162,6 +162,15 @@ class WindowsTests(unittest.TestCase):
                 lime = run("sdr_to_stdout", "--source", "lime", *args)
                 self.assertEqual(lime.returncode, 1, lime.stderr)
                 self.assertIn(b"[LimeSDR] Cannot load libLimeSuite.dll", lime.stderr)
+
+    def test_lime_driver_enumeration(self):
+        # The Wine test host has no FT601. Exercise both real driver DLLs.
+        result = run("sdr_to_stdout", "--source", "lime", "--sample-rate", 2400000,
+                     "--frequency", 437000000, "--gain", 30)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for dll in (b"libLimeSuiteWinUSB.dll", b"libLimeSuite.dll"):
+            self.assertIn(b"Enumerating with " + dll, result.stderr)
+        self.assertEqual(result.stderr.count(b"LMS_GetDeviceList returned 0"), 2, result.stderr)
 
     def test_lime_backend(self):
         p = run("test_lime_rx")
