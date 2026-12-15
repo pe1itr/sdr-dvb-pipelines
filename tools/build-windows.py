@@ -74,6 +74,12 @@ def main():
         "sdr_to_stdout": [f"src/{s}.c" for s in ["sdr_to_stdout", "afedri", "lime_rx", "pluto_rx", "iq_output", "iq_record", "iq_bandfilter", "wbfm_splatter", "iq_monitor", "usb_tap"]] + ["src/win32/funcube.c"],
         "ldpc_tool": ["third_party/ldpc/ldpc_tool.cc", "third_party/ldpc/tables_handler.cc"],
     }
+    # Compile the same DVB-S2 helper for each ISA, sharing the table object.
+    ldpc_variants = {}
+    for isa, flag in [("sse41", "-msse4.1"), ("avx2", "-mavx2")]:
+        variant = f"ldpc_tool_{isa}"
+        ldpc_variants[variant] = flag
+        programs[variant] = [variant, "third_party/ldpc/tables_handler.cc"]
     for program in ("iq_file_to_stdout", "linrad_udp_to_stdout", "sdr_to_stdout"):
         programs[program] += moon_sources
     dab_sources = [f"components/dab/src/{name}.cpp" for name in
@@ -109,8 +115,9 @@ def main():
         objects[source] = build / (source + ".o")
         objects[source].parent.mkdir(parents=True, exist_ok=True)
 
-    def compile(source):
-        target = objects[source]
+    def compile(unit):
+        target = objects[unit]
+        source = "third_party/ldpc/ldpc_tool.cc" if unit in ldpc_variants else unit
         stamp = build / "flags.txt"
         dependencies = target.with_suffix(".d")
         inputs = [Path(source), stamp, Path(__file__)]
@@ -122,6 +129,8 @@ def main():
         compiler = "x86_64-w64-mingw32-g++" if source.endswith((".cc", ".cpp")) else "x86_64-w64-mingw32-gcc"
         flags = ["-std=gnu++20"] if compiler.endswith("g++") else ["-std=gnu11"]
         flags += ["-I" + str(build / "generated")]
+        if unit in ldpc_variants:
+            flags += ["-O3", ldpc_variants[unit]]
         if source.startswith(("components/fmatv/analog/", "components/amatv/", "components/nicam/")):
             flags += ["-DLINRAD_WIN32_IMPLEMENTATION", "-I" + str(sdk / "include/SDL2")]
         if source.startswith("components/dvbt2/") or source == "src/dvbt2_backend.cc":

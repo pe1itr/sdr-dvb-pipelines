@@ -36,6 +36,11 @@ nodig om het programma te gebruiken. Gebruik Windows 10/11, 64-bit.
    volledige map verplaatsen. Een nieuwe ZIP bevat alleen de voorbeeldconfiguratie;
    uitpakken over een bestaande installatie overschrijft je eigen INI niet.
 
+Bij DVB-S2 met soft-LDPC kiest de ontvanger automatisch de AVX2-, SSE4.1-
+of algemene helper voor je processor. De opstartregel `DVB-S2 LDPC helper`
+toont het gekozen bestand. Voor een vergelijking met de algemene helper zet
+je in hetzelfde cmd-venster `set LINRAD_LDPC_PORTABLE=1` voordat je start.
+
 Voor smalbandige DVB-S- en DVB-S2-contestsignalen tot 125 ksym/s kan een
 DC-piek op het SDR-midden de ontvangst hinderen. Begin dan met **+200 kHz**
 bij **Input / SDR → DVB receiver offset (kHz)**. Zie de

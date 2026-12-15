@@ -311,6 +311,22 @@ class WindowsTests(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
                 self.assertEqual(p.stdout, data)
 
+    def test_dvbs2_ldpc_dispatch(self):
+        # Wine runs the guest code on this Linux host's x86 CPU.
+        flags = next(line.split(":", 1)[1].split() for line in
+                     Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("flags"))
+        expected = ("ldpc_tool_avx2.exe" if "avx2" in flags else
+                    "ldpc_tool_sse41.exe" if "sse4_1" in flags else "ldpc_tool.exe")
+        for name in ["ldpc_tool.exe", "ldpc_tool_sse41.exe", "ldpc_tool_avx2.exe"]:
+            self.assertTrue((PACKAGE / name).is_file(), name)
+        for portable, name in [(False, expected), (True, "ldpc_tool.exe")]:
+            with self.subTest(portable=portable), patch.dict(ENV):
+                ENV.pop("LINRAD_LDPC_PORTABLE", None)
+                if portable:
+                    ENV["LINRAD_LDPC_PORTABLE"] = "1"
+                p = run("linrad_dvb", "--decoder-worker=leansdr", "--ldpc-helper", "builtin", "--help")
+                self.assertIn(b"/" + name.encode(), p.stderr)
+
     def test_dvbs2_and_pipeline(self):
         rng = random.Random(41)
         ts = b"".join(bytes([0x47, 1, 0, 0x10 + i % 16]) + struct.pack(">I", i) + rng.randbytes(180)

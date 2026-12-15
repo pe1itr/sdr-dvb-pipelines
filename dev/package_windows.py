@@ -60,7 +60,7 @@ def main():
         return target
     # Lime RX loads this optional runtime explicitly when selected.
     binaries = [copy(sdk / "bin/libLimeSuite.dll", "libLimeSuite.dll")]
-    for name in ["linrad_dvb", "linrad_udp_to_stdout", "iq_file_to_stdout", "sdr_to_stdout", "ldpc_tool", "dab_worker"]:
+    for name in ["linrad_dvb", "linrad_udp_to_stdout", "iq_file_to_stdout", "sdr_to_stdout", "ldpc_tool", "ldpc_tool_sse41", "ldpc_tool_avx2", "dab_worker"]:
         binaries.append(copy(build / f"{name}.exe", f"{name}.exe"))
     if (build / "avm_worker.exe").is_file():
         binaries.append(copy(build / "avm_worker.exe", "avm_worker.exe"))
