@@ -37,6 +37,8 @@ if name == 'ffmpeg':
     sys.exit(0)
 if name == 'make': sys.exit(int(os.getenv('MAKE_STATUS', '0')))
 if name in ('cc', 'g++', 'clang', 'ccache'):
+    if os.getenv('DRAFT_CXX20') and '-std=gnu++20' in args:
+        sys.exit(1)
     for arg in args:
         if arg.endswith(('.c', '.cc')):
             header = os.getenv('FAIL_HEADER')
@@ -86,6 +88,13 @@ class BuildHelperTests(unittest.TestCase):
         self.assertTrue(self.fixture.commands('g++'))
         self.assertIn('-std=gnu++20', self.fixture.commands('g++')[0]['args'])
         self.assertEqual(self.fixture.commands('cc')[0]['cwd'], str(ROOT))
+
+    def test_draft_cxx20_flag_reaches_probe_and_make(self):
+        self.fixture.env['DRAFT_CXX20'] = '1'
+        result = self.fixture.run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('-std=gnu++2a', self.fixture.commands('g++')[-1]['args'])
+        self.assertIn('DVBT2_STD=gnu++2a', self.fixture.commands('make')[-1]['args'])
 
     def test_required_libraries_and_broken_headers_block_build(self):
         for env in ({'MISSING_LIBRARY': 'uhd'}, {'FAIL_HEADER': 'vlc/vlc.h'},

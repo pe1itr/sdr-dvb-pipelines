@@ -301,7 +301,10 @@ build_main() (
         if "$@" >"$temp/probe.log" 2>&1; then report OK "$label: headers/link check"
         else report ERROR "$label: compile/link failed"; cat "$temp/probe.log"
             if [[ $label == 'DVB-T2 C++20' ]]; then
-                echo 'Select a C++20 compiler with <bit> support using CXX (for example CXX=g++-10 on Ubuntu 20.04).'
+                echo 'Select a C++20 compiler using CXX (for example CXX=g++-10 on Ubuntu 20.04).'
+            elif [[ $label == 'FFmpeg scatterfix API' ]]; then
+                echo 'Check FFmpeg headers and libraries with pkg-config --modversion --cflags --libs libavcodec libavformat libavutil libswscale'
+                echo 'On ODROID use bash tools/build_odroid_n2.sh --install-deps --build-ffmpeg or --ffmpeg-build PATH for an existing static build.'
             else
                 echo 'Check the first compiler/linker error above and your compiler and library paths.'
             fi
@@ -315,11 +318,16 @@ int main(void) { return 0; }
 C
     probe C "${cc[@]}" "${cppflags[@]}" "${cflags[@]}" "$temp/probe.c" -o "$temp/probe" "${ldflags[@]}" -pthread -lm "${ldlibs[@]}"
     cat >"$temp/probe.cc" <<'CXX'
-#include <bit>
+#include "dect2/common/bits.h"
 #include <thread>
-int main() { std::thread t([] {}); t.join(); return std::popcount(7u) != 3; }
+int main() { std::thread t([] {}); t.join(); return dect2::bits::popcount(7u) != 3; }
 CXX
-    probe 'DVB-T2 C++20' "${cxx[@]}" "${cppflags[@]}" "${cxxflags[@]}" -std=gnu++20 "$temp/probe.cc" -o "$temp/probe" "${ldflags[@]}" -pthread "${ldlibs[@]}"
+    local dvbt2_std=gnu++20
+    if command -v -- "${cxx[0]-}" >/dev/null &&
+       ! "${cxx[@]}" "${cppflags[@]}" "${cxxflags[@]}" -std=gnu++20 -x c++ -fsyntax-only /dev/null >"$temp/std.log" 2>&1; then
+        dvbt2_std=gnu++2a
+    fi
+    probe 'DVB-T2 C++20' "${cxx[@]}" "${cppflags[@]}" "${cxxflags[@]}" "-std=$dvbt2_std" -Icomponents/dvbt2/include "$temp/probe.cc" -o "$temp/probe" "${ldflags[@]}" -pthread "${ldlibs[@]}"
     local module header flags libraries probe_body label errors_before
     if command -v pkg-config >/dev/null; then
         while IFS='|' read -r module header; do
@@ -408,7 +416,7 @@ LIBRARIES
         echo 'After fixing the errors, rerun your build command.'
         return 1
     fi
-    local -a config_args=("PROFILE=$profile" "LTO=$lto")
+    local -a config_args=("PROFILE=$profile" "LTO=$lto" "DVBT2_STD=$dvbt2_std")
     if [[ -n $build_dir ]]; then config_args+=("BUILD_DIR=$build_dir"); fi
     if ((check)); then
         if [[ $profile != default || $lto != 0 ]]; then

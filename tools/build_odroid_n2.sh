@@ -12,8 +12,10 @@ odroid_usage() {
 Bouwen op een ODROID-N2/N2+ met 64-bits Debian, Ubuntu of daarop gebaseerde Armbian
   Eerste installatie en bouw     bash tools/build_odroid_n2.sh --install-deps
   Alleen controleren             bash tools/build_odroid_n2.sh --check
-  Opnieuw bouwen                 bash tools/build_odroid_n2.sh
+  Automatisch bouwen             bash tools/build_odroid_n2.sh
   SRT-uitvoer controleren        bash tools/build_odroid_n2.sh --check --srt
+
+Zonder opties zoekt het script zelf de compiler en een statische build in $HOME/ffmpeg.
 
 Opties
   --install-deps      Installeer de bouwpakketten met APT en bouw op de ODROID.
@@ -45,7 +47,7 @@ odroid_require_platform() {
 
 odroid_install_dependencies() {
     local -a packages=(ffmpeg soapysdr-tools soapysdr-module-rtlsdr rtl-sdr)
-    if (($1)); then packages+=(git ca-certificates libsrt-dev libssl-dev libx264-dev nasm); fi
+    if (($1)); then packages+=(git ca-certificates libsrt-dev libssl-dev libx264-dev zlib1g-dev nasm); fi
     build_install_apt -y "${packages[@]}"
 }
 
@@ -61,12 +63,12 @@ odroid_local_ffmpeg() (
     cd -- "$source"
     ./configure "--prefix=$prefix" --disable-autodetect --disable-doc --disable-debug \
         --disable-ffplay --disable-shared --enable-static --disable-everything \
-        --enable-gpl --enable-libx264 --enable-libsrt --enable-ffmpeg --enable-ffprobe \
-        --enable-protocol=file,pipe,libsrt,udp,tcp --enable-demuxer=mpegts,mpegtsraw \
+        --enable-gpl --enable-zlib --enable-libx264 --enable-libsrt --enable-ffmpeg --enable-ffprobe \
+        --enable-protocol=file,pipe,libsrt,udp,tcp --enable-demuxer=mpegts,mpegtsraw,image2,png_pipe,jpeg_pipe \
         --enable-muxer=mpegts,null,rawvideo --enable-indev=lavfi \
-        --enable-decoder=h264,hevc,mpeg2video,mpeg4,aac,aac_latm,mp2,mp3,ac3,eac3,rawvideo,pcm_s16le,pcm_f32le \
-        --enable-encoder=libx264,aac,rawvideo \
-        --enable-parser=h264,hevc,mpegvideo,mpeg4video,aac,aac_latm,mpegaudio,ac3 \
+        --enable-decoder=png,mjpeg,h264,hevc,mpeg2video,mpeg4,aac,aac_latm,mp2,mp3,ac3,eac3,rawvideo,pcm_s16le,pcm_f32le \
+        --enable-encoder=libx264,aac,rawvideo,png,mpeg2video \
+        --enable-parser=png,mjpeg,h264,hevc,mpegvideo,mpeg4video,aac,aac_latm,mpegaudio,ac3 \
         --enable-filter=bwdif,scale,setsar,pad,fps,format,aformat,aresample,anull,null,buffer,buffersink,abuffer,abuffersink,testsrc2,sine,color \
         --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata
     make "-j$jobs"
@@ -144,6 +146,48 @@ odroid_write_config() (
     else return 1; fi
 )
 
+# Prefer the default compiler when it accepts the final C++20 spelling.
+# Otherwise look for a newer installed GCC before build.sh tries gnu++2a.
+odroid_select_compiler() {
+    [[ -z ${CXX+x} ]] || return 0
+    local candidate version best=0
+    if g++ -std=gnu++20 -x c++ -fsyntax-only /dev/null >/dev/null 2>&1; then
+        return 0
+    fi
+    while IFS= read -r candidate; do
+        [[ $candidate =~ ^g\+\+-([1-9][0-9]*)$ ]] || continue
+        version=${BASH_REMATCH[1]}
+        if ((version > best)) && "$candidate" -std=gnu++20 -x c++ -fsyntax-only /dev/null >/dev/null 2>&1; then
+            best=$version
+        fi
+    done < <(compgen -c g++-)
+    if ((best)); then
+        export CXX="g++-$best"
+        if [[ -z ${CC+x} ]] && command -v "gcc-$best" >/dev/null; then
+            export CC="gcc-$best"
+        fi
+    fi
+}
+
+odroid_static_ffmpeg() {
+    local tree pc module selected
+    tree=$(cd -- "$1" && pwd -P) || return 1
+    pc="$tree/doc/examples/pc-uninstalled"
+    local search="$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    for module in libavformat libavcodec libswscale libswresample libavutil; do
+        selected=$(unset PKG_CONFIG_DISABLE_UNINSTALLED
+                   PKG_CONFIG_PATH="$search" pkg-config --variable=pcfiledir "$module") || selected=
+        if [[ $selected != "$pc" || ! -f "$tree/$module/$module.a" ]]; then
+            echo "Missing static archive or build-tree pkg-config metadata for $module in $tree" >&2
+            return 1
+        fi
+    done
+    export PKG_CONFIG_PATH="$search"
+    unset PKG_CONFIG_DISABLE_UNINSTALLED
+    export FFMPEG_PKG_CONFIG_FLAGS=--static
+    printf 'FFmpeg libraries: %s\n' "$tree"
+}
+
 odroid_main() (
     local install=0 srt=0 build_ffmpeg=0 check=0 jobs=1 ffmpeg=ffmpeg ffmpeg_build=
     local config="$PROJECT_ROOT/pi6ehv-odroid.ini" option
@@ -173,31 +217,38 @@ odroid_main() (
     fi
     odroid_require_platform
     if ((install)); then odroid_install_dependencies "$build_ffmpeg"; fi
+    odroid_select_compiler
+    printf 'Compilers: CC=%s CXX=%s\n' "${CC-cc}" "${CXX-g++}"
+    local prefix="$PROJECT_ROOT/$ODROID_BUILD_DIR/ffmpeg"
+    if ((build_ffmpeg)); then
+        odroid_local_ffmpeg "$jobs"
+        touch "$prefix/.scatterfix-ready"
+        ffmpeg="$prefix/bin/ffmpeg"
+    elif [[ $ffmpeg == ffmpeg && -f $prefix/bin/ffmpeg ]]; then
+        ffmpeg="$prefix/bin/ffmpeg"
+    fi
     if [[ -n $ffmpeg_build ]]; then
-        local tree pc module selected
-        tree=$(cd -- "$ffmpeg_build" && pwd -P)
-        pc="$tree/doc/examples/pc-uninstalled"
-        export PKG_CONFIG_PATH="$pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-        unset PKG_CONFIG_DISABLE_UNINSTALLED
+        odroid_static_ffmpeg "$ffmpeg_build" || return 1
+    elif [[ -f $prefix/.scatterfix-ready ]]; then
+        local module
         for module in libavformat libavcodec libswscale libswresample libavutil; do
-            selected=$(pkg-config --variable=pcfiledir "$module") || selected=
-            if [[ $selected != "$pc" || ! -f "$tree/$module/$module.a" ]]; then
-                echo "ERROR: missing static archive or build-tree pkg-config metadata for $module in $tree" >&2
+            if [[ ! -f $prefix/lib/pkgconfig/$module.pc || ! -f $prefix/lib/$module.a ]]; then
+                echo "ERROR: incomplete local $module, rerun with --build-ffmpeg" >&2
                 return 1
             fi
         done
+        export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
         export FFMPEG_PKG_CONFIG_FLAGS=--static
+        printf 'FFmpeg libraries: %s\n' "$prefix"
+    elif [[ -n ${HOME:-} && -d $HOME/ffmpeg/doc/examples/pc-uninstalled ]]; then
+        if ! odroid_static_ffmpeg "$HOME/ffmpeg"; then
+            echo 'Ignoring incomplete FFmpeg build, using default pkg-config selection.' >&2
+        fi
     fi
     export CFLAGS="${CFLAGS--O2 -Wall -Wextra -std=c11} -march=armv8-a -mtune=cortex-a73.cortex-a53"
     export CXXFLAGS="${CXXFLAGS--O3 -Wall -Wextra -std=gnu++17} -march=armv8-a -mtune=cortex-a73.cortex-a53"
     local -a command=(bash "$PROJECT_ROOT/tools/build.sh" --build-dir "$ODROID_BUILD_DIR" -j "$jobs")
     "${command[@]}" --check
-    if ((build_ffmpeg)); then
-        odroid_local_ffmpeg "$jobs"
-        ffmpeg="$PROJECT_ROOT/$ODROID_BUILD_DIR/ffmpeg/bin/ffmpeg"
-    elif [[ $ffmpeg == ffmpeg && -f $PROJECT_ROOT/$ODROID_BUILD_DIR/ffmpeg/bin/ffmpeg ]]; then
-        ffmpeg="$PROJECT_ROOT/$ODROID_BUILD_DIR/ffmpeg/bin/ffmpeg"
-    fi
     if ((srt)); then odroid_check_repeater "$ffmpeg"; fi
     ((check==0)) || return 0
     "${command[@]}"

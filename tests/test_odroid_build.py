@@ -14,6 +14,7 @@ class OdroidTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='linrad-odroid-test-')
         self.addCleanup(self.temp.cleanup)
         self.fixture = BuildEnvironment(self.temp.name)
+        self.fixture.env['HOME'] = self.temp.name
         self.root = Path(self.temp.name) / 'source with spaces'
         (self.root / 'tools').mkdir(parents=True)
         shutil.copy(ROOT / 'linrad-dvb.example.ini', self.root)
@@ -48,6 +49,17 @@ class OdroidTests(unittest.TestCase):
         self.assertIn('-march=armv8-a', commands[0]['cflags'])
         self.assertFalse((self.root / 'pi6ehv-odroid.ini').exists())
 
+    def test_auto_compilers_and_explicit_overrides(self):
+        self.fixture.env['DRAFT_CXX20'] = '1'
+        for name in ('gcc-10', 'g++-10'):
+            (self.fixture.bin / name).symlink_to(self.fixture.bin / 'g++')
+        result = self.run_main()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('CC=gcc-10 CXX=g++-10', result.stdout)
+        self.fixture.env.update(CC='clang', CXX='clang++')
+        result = self.run_main('--check')
+        self.assertIn('CC=clang CXX=clang++', result.stdout)
+
     def test_existing_static_ffmpeg_tree(self):
         tree = Path(self.temp.name) / 'ffmpeg'
         pc = tree / 'doc/examples/pc-uninstalled'
@@ -65,12 +77,20 @@ class OdroidTests(unittest.TestCase):
         self.fixture.env['PKG_CONFIG_DISABLE_UNINSTALLED'] = '1'
         helper = self.root / 'tools/build.sh'
         helper.write_text('[[ $FFMPEG_PKG_CONFIG_FLAGS == --static ]] && exec make "$@"\n')
+        result = self.run_main()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('FFmpeg libraries: ' + str(tree), result.stdout)
+        self.assertEqual(len(self.fixture.commands('make')), 2)
         result = self.run_main('--check', '--ffmpeg-build', str(tree))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         archive.unlink()
         result = self.run_main('--check', '--ffmpeg-build', str(tree))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('libavutil', result.stderr)
+        helper.write_text('[[ -z ${FFMPEG_PKG_CONFIG_FLAGS-} && $PKG_CONFIG_DISABLE_UNINSTALLED == 1 ]]\n')
+        result = self.run_main('--check')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Ignoring incomplete', result.stderr)
 
     def test_build_and_explicit_install_create_config(self):
         self.fixture.env['PROTOCOLS'] = 'Output:\n udp'
@@ -131,6 +151,24 @@ class OdroidTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertFalse(self.fixture.commands('make'))
 
+    def test_local_ffmpeg_precedes_scatterfix_check_and_is_reused(self):
+        prefix = self.root / 'build-odroid-n2/ffmpeg'
+        (prefix / 'bin').mkdir(parents=True)
+        (prefix / 'bin/ffmpeg').symlink_to(self.fixture.bin / 'ffmpeg')
+        (prefix / 'lib/pkgconfig').mkdir(parents=True)
+        for module in ('libavformat', 'libavcodec', 'libswscale', 'libswresample', 'libavutil'):
+            (prefix / 'lib/pkgconfig' / (module + '.pc')).touch()
+            (prefix / 'lib' / (module + '.a')).touch()
+        (self.fixture.bin / 'touch').symlink_to(shutil.which('touch'))
+        (self.root / 'tools/build.sh').write_text(
+            '[[ $FFMPEG_PKG_CONFIG_FLAGS == --static && $PKG_CONFIG_PATH == "$EXPECT_PC"* ]] && exec make "$@"\n')
+        self.fixture.env['EXPECT_PC'] = str(prefix / 'lib/pkgconfig')
+        result = self.shell('odroid_require_platform() { :; }\nodroid_local_ffmpeg() { :; }\nodroid_main "$@"',
+                            '--build-ffmpeg')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.run_main('--check')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_local_ffmpeg_pin_and_isolated_prefix(self):
         source = self.root / 'build-odroid-n2/ffmpeg-src'
         source.mkdir(parents=True)
@@ -141,6 +179,8 @@ class OdroidTests(unittest.TestCase):
         self.assertIn('--prefix=' + str(self.root / 'build-odroid-n2/ffmpeg'), result.stdout)
         self.assertIn('--enable-libsrt', result.stdout)
         self.assertIn('--enable-libx264', result.stdout)
+        self.assertIn('--enable-zlib', result.stdout)
+        self.assertIn('rawvideo,png,mpeg2video', result.stdout)
         commands = self.fixture.commands('make')
         self.assertEqual([row['args'] for row in commands], [['-j2'], ['install']])
         result = self.shell('git() { echo wrong-revision; }\nodroid_local_ffmpeg 2')

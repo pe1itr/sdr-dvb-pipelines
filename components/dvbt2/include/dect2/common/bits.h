@@ -3,7 +3,9 @@
 // MSB-first means the first element is the most significant bit of the field (the usual air order);
 // LSB-first is the opposite (BLE, 802.11ah, MAC). All functions are inline and header-only.
 #pragma once
+#if __has_include(<bit>)
 #include <bit>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -11,14 +13,19 @@
 namespace dect2 {
 namespace bits {
 
-// Number of set bits (Hamming weight); C++20 std::popcount.
+// Older GCC releases support the draft C++20 mode but lack std::popcount.
+#if defined(__cpp_lib_bitops)
 inline int popcount(uint32_t v) { return std::popcount(v); }
 inline int popcount(uint64_t v) { return std::popcount(v); }
+#else
+inline int popcount(uint32_t v) { return __builtin_popcount(v); }
+inline int popcount(uint64_t v) { return __builtin_popcountll(v); }
+#endif
 // Parity (xor of all bits): 1 when the number of set bits is odd.
-inline int parity(uint32_t v) { return std::popcount(v) & 1; }
-inline int parity(uint64_t v) { return std::popcount(v) & 1; }
+inline int parity(uint32_t v) { return popcount(v) & 1; }
+inline int parity(uint64_t v) { return popcount(v) & 1; }
 // Parity of the low n bits of v (n <= 32).
-inline int parityLow(uint32_t v, int n) { return std::popcount(n >= 32 ? v : (v & ((1u << n) - 1u))) & 1; }
+inline int parityLow(uint32_t v, int n) { return popcount(n >= 32 ? v : (v & ((1u << n) - 1u))) & 1; }
 
 // Binary-reflected Gray code of x (IEEE / ITU-T usage in LoRa, DVB constellations, GFSK).
 inline uint32_t gray(uint32_t x) { return x ^ (x >> 1); }

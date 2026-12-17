@@ -109,12 +109,37 @@ Voor deze machine is er een aparte native buildhelper:
 
 ```bash
 # Vanuit de uitgepakte bronmap / checkout op de Odroid, als gewone gebruiker:
-CC=gcc-10 CXX=g++-10 bash tools/build_odroid_n2.sh --install-deps
-# Met de bestaande statische FFmpeg-build van atv-mosaic:
-# CC=gcc-10 CXX=g++-10 bash tools/build_odroid_n2.sh --ffmpeg-build "$HOME/ffmpeg"
-# Voor de SRT-repeater met lokaal gebouwde FFmpeg:
-# CC=gcc-10 CXX=g++-10 bash tools/build_odroid_n2.sh --install-deps --build-ffmpeg
+bash tools/build_odroid_n2.sh
 ```
+
+Het script toont welke compilers het kiest. Als de standaard `g++` geen
+`gnu++20` accepteert, zoekt het naar de hoogste geïnstalleerde versie van
+`g++-N` die de optie accepteert en kiest zo mogelijk de bijbehorende `gcc-N`.
+Expliciete keuzes via `CC` en `CXX` blijven behouden. De bouwhelper kan ook
+`gnu++2a` gebruiken en heeft een alternatief voor ontbrekende `std::popcount`.
+
+Voor Scatterfix gebruikt het script eerst een eerder met `--build-ffmpeg`
+gebouwde lokale installatie. Anders zoekt het automatisch de statische
+FFmpeg-build in `$HOME/ffmpeg`. Het controleert de archieven en de
+pkg-config-bestanden in `doc/examples/pc-uninstalled`. Als die build ontbreekt
+of onvolledig is, gebruikt het de standaardzoekpaden van `pkg-config`.
+Met `--ffmpeg-build MAP` kies je zelf een bouwmap die voorrang krijgt.
+
+Voor een eerste installatie van de pakketten of een eigen FFmpeg met SRT:
+
+```bash
+bash tools/build_odroid_n2.sh --install-deps
+# Of inclusief een lokale FFmpeg-build:
+bash tools/build_odroid_n2.sh --install-deps --build-ffmpeg
+```
+
+Als de controle **FFmpeg scatterfix API** faalt met ontbrekende
+`AV_CODEC_ID_H264`, `avcodec_send_packet` of `codecpar`, kiest de compiler
+verouderde headers. Gebruik dan het commando met `--install-deps --build-ffmpeg`
+hierboven. Het script bouwt eerst FFmpeg en gebruikt de lokale headers en
+statische bibliotheken voor zowel de controle als de ontvanger. Ook volgende
+builds gebruiken deze lokale installatie. De optie `--ffmpeg PAD` wijzigt uitsluitend het
+programma voor SRT-uitvoer.
 
 Het script gebruikt `sudo apt-get` voor de Ubuntu/Debian-pakketten en bouwt
 vervolgens in **build-odroid-n2/**. Bij `--check` krijg je per ontbrekende

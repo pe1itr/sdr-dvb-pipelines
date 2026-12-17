@@ -4,7 +4,8 @@ CARGO ?= cargo
 DVBT2_SOURCES := $(filter-out $(DVBT2_DIR)/src/t2/t2gen.cpp,$(wildcard $(DVBT2_DIR)/src/t2/*.cpp)) $(wildcard $(DVBT2_DIR)/src/dsp/*.cpp $(DVBT2_DIR)/src/common/*.cpp $(DVBT2_DIR)/src/fec/*.cpp $(DVBT2_DIR)/src/tv/*.cpp)
 DVBT2_OBJECTS := $(patsubst $(DVBT2_DIR)/src/%.cpp,$(BUILD_DIR)/components/dvbt2/%.o,$(DVBT2_SOURCES))
 DVBT2_RUST := $(BUILD_DIR)/components/dvbt2/rust/release/liblinrad_t2_fec.a
-DVBT2_FLAGS := -std=gnu++20 -I$(DVBT2_DIR)/include -Isrc -pthread
+DVBT2_STD ?= gnu++20
+DVBT2_FLAGS := -std=$(DVBT2_STD) -I$(DVBT2_DIR)/include -Isrc -pthread
 DVBT2_LINK := $(DVBT2_OBJECTS) $(BUILD_DIR)/components/dvbt2/backend.o $(DVBT2_RUST)
 $(BUILD_DIR)/components/dvbt2/%.o: $(DVBT2_DIR)/src/%.cpp
 	mkdir -p $(@D)
