@@ -167,8 +167,14 @@ void dsmcc_messages_section(DsmccMessages *m, guint pid, const guint8 *bytes, gu
     json_tokener *tok=json_tokener_new();
     json_tokener_set_flags(tok,JSON_TOKENER_STRICT);
     json_object *msg=json_tokener_parse_ex(tok,(const char *)file.p,file.n);
+#if JSON_C_VERSION_NUM >= 0x000e00
+    size_t end=json_tokener_get_parse_end(tok);
+#else
+    /* json-c 0.13 exposes the parse offset directly. */
+    size_t end=(size_t)tok->char_offset;
+#endif
     if (json_tokener_get_error(tok)==json_tokener_success &&
-        json_tokener_get_parse_end(tok)==file.n && valid_message(msg)) record(m,pid,msg);
+        end==file.n && valid_message(msg)) record(m,pid,msg);
     json_object_put(msg);
     json_tokener_free(tok);
 }

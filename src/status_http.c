@@ -124,10 +124,11 @@ static void received(GObject *object,GAsyncResult *result,gpointer data) {
     else if (!strcmp(parts[1],"/docs")) {
         char port[6];
         g_snprintf(port, sizeof(port), "%u", (guint)c->server->tci_port(c->server->data));
-        GString *page = g_string_new(api_reference_html);
-        g_string_replace(page, "{{tci_port}}", port, 0);
-        respond_as(c, "200 OK", "text/html", page->str, "");
-        g_string_free(page, TRUE);
+        char **fragments = g_strsplit(api_reference_html, "{{tci_port}}", -1);
+        char *page = g_strjoinv(port, fragments);
+        g_strfreev(fragments);
+        respond_as(c, "200 OK", "text/html", page, "");
+        g_free(page);
     }
     else if (!strcmp(parts[1],"/openapi.json")) respond(c,"200 OK",api_openapi_json,"");
     else if (!strcmp(parts[1],"/dsmcc/messages") || g_str_has_prefix(parts[1],"/dsmcc/messages?")) {
