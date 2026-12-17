@@ -248,6 +248,58 @@ ontvangerinstellingen. Voeg bij systemd `--rtlsdr-serial 1002` toe aan
 `ExecStart`, of gebruik deze opgeslagen selectie. Gebruik daarbij het pad
 `build-odroid-n2/linrad_dvb` en `pi6ehv-odroid.ini` uit dit voorbeeld.
 
+#### Relais met systemd --user, lokale MPEG-TS en status voor teletekst
+
+Bouw zowel `linrad_dvb` als `sdr_to_stdout` opnieuw. Voeg bij een bestaande
+gebruikersservice deze opties toe aan de opdracht in `ExecStart`. Vervang
+daarbij een eventuele eerdere keuze met `--rtlsdr-serial`.
+
+```text
+--headless --rtlsdr-serial 1003 --rtlsdr-fallback-serial 1002 --udp-output 127.0.0.1:5001 --status-bind 127.0.0.1 --status-port 8877
+```
+
+De gebruikersservice stuurt de gedecodeerde MPEG-TS zonder transcodering via
+UDP naar **127.0.0.1:5001**. Laat het ontvangende programma op dat adres en
+die poort luisteren. Teletekst kan de JSON-status op dezelfde machine lezen
+met `curl --noproxy '*' -fsS http://127.0.0.1:8877/status`. De service bindt
+het HTTP-endpoint alleen aan IPv4-localhost.
+
+Kopieer je eigen INI als `pi6ehv-odroid.ini`. De ontvangstinstellingen zoals
+frequentie, gain, standaard, bandbreedte en FEC komen uit dat bestand.
+De opties van de service overschrijven de stickkeuze, renderer, UDP-bestemming
+en HTTP-instellingen voor deze start. Verwijder eventuele oude opties
+`--srt-output` of `--renderer srt` uit een bestaande opdracht.
+
+De helper opent eerst 1003. Als openen, instellen of starten mislukt, of als
+de driver drie seconden lang geen IQ-samples levert, probeert hij 1002.
+Ontbrekend DVB-signaal is geen reden om te wisselen. Zolang 1002 samples
+levert blijft die actief, ook als je 1003 weer aansluit. De keuze geldt
+alleen voor deze start en wijzigt de INI niet.
+
+Als beide pogingen mislukken, stopt de ontvanger met foutcode 1. Ook bij
+een leesfout of drie seconden zonder samples na de eerste ontvangst stopt
+de keten. Met `Restart=on-failure` en `RestartSec=10s` probeert de service
+na tien seconden opnieuw eerst 1003. Bij een vastgelopen driver die helemaal
+niet terugkeert uit een aanroep kan de helper de tijdslimiet niet bewaken.
+
+Voor een nieuwe gebruikersservice staat er een [voorbeeld voor de ODROID-N2](../examples/linrad-dvb.service).
+Het gaat uit van `~/sdr-dvb-pipelines` en een ingestelde `pi6ehv-odroid.ini`.
+Pas de paden aan de installatie aan. Controleer ook `[paths] sdr` in de INI.
+Voer vanuit de projectmap als de relaisgebruiker uit
+
+```bash
+install -Dm644 examples/linrad-dvb.service ~/.config/systemd/user/linrad-dvb.service
+systemctl --user daemon-reload
+systemctl --user enable --now linrad-dvb.service
+journalctl --user -u linrad-dvb.service -f
+```
+
+Bij een gewijzigde bestaande service gebruik je na `daemon-reload` ook
+`systemctl --user restart linrad-dvb.service`. Het journal meldt bijvoorbeeld
+`Receiving IQ from RTL-SDR serial=1002`. Om de gebruikersservice al bij
+het opstarten zonder login te laten draaien kan de beheerder voor de
+relaisgebruiker lingering inschakelen met `loginctl enable-linger GEBRUIKERSNAAM`.
+
 De Odroid-template houdt **1920×1080p25** aan met `[srt] x264_preset=ultrafast`,
 `video_threads=3` en `filter_threads=1`. `video_threads` geldt afzonderlijk
 voor de videodecoder en encoder, niet als totale CPU-limiet. Deze snellere

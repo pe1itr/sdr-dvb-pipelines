@@ -235,9 +235,52 @@ class RtlSerialTests(unittest.TestCase):
                 self.assertEqual(args[args.index("--args") + 1], "driver=rtlsdr,bufflen=8192,serial=" + serial)
             self.assertIn("serial=1001", path.read_text())  # CLI does not overwrite the saved file.
 
+    def test_repeater_udp_output(self):
+        cmd = [UI, "--config", EXAMPLE, "--print-pipeline", "--rtlsdr-serial", "1003",
+               "--rtlsdr-fallback-serial", "1002", "--status-bind", "127.0.0.1", "--status-port", "8877"]
+        output = subprocess.check_output([*cmd, "--udp-output", "127.0.0.1:5001"], text=True)
+        self.assertIn("UDP MPEG-TS -> 127.0.0.1:5001", output)
+        for args in (["127.0.0.1"], ["127.0.0.1:0"], ["127.0.0.1:65536"], ["bad:5001"],
+                     ["127.0.0.1:5001", "--renderer", "srt"],
+                     ["127.0.0.1:5001", "--srt-output", "srt://127.0.0.1:4001"]):
+            result = subprocess.run([*cmd, "--udp-output", *args], capture_output=True, timeout=3)
+            self.assertNotEqual(result.returncode, 0, args)
+
+    def test_headless_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp, "fake.so")
+            subprocess.run(["cc", "-shared", "-fPIC", ROOT / "tests/fake_rtlsdr.c",
+                            "-o", lib, "-lSoapySDR"], check=True)
+            cmd = [UI, "--config", EXAMPLE, "--rtlsdr-serial", "1003", "--rtlsdr-fallback-serial", "1002",
+                   "--standard", "DVB-T", "--sr", "250000", "--fec", "1/2", "--gi", "auto",
+                   "--srt-output", "srt://127.0.0.1:4001", "--status-port", "0"]
+            preview = subprocess.check_output([*cmd, "--print-pipeline"], text=True)
+            helper = shlex.split(preview.splitlines()[0])
+            for primary, backup, selected in (("ok", "ok", "1003"), ("missing", "ok", "1002"),
+                                              ("busy", "ok", "1002"), ("silent", "ok", "1002"),
+                                              ("missing", "missing", None)):
+                with self.subTest(primary=primary, backup=backup):
+                    env = {**os.environ, "LD_PRELOAD": str(lib), "1003": primary, "1002": backup}
+                    # The fake disconnects after one successful read. Only a
+                    # fresh pipeline may select another device after that.
+                    run = helper if selected else [*cmd, "--headless"]
+                    result = subprocess.run(run, env=env, stdin=subprocess.DEVNULL,
+                                            capture_output=True, timeout=10)
+                    log = result.stderr.decode()
+                    self.assertEqual(result.returncode, 1, log)
+                    opens = [line.split()[-1] for line in log.splitlines() if "mock open " in line]
+                    self.assertEqual(opens, ["1003"] if selected == "1003" else ["1003", "1002"], log)
+                    if selected:
+                        self.assertIn("Receiving IQ from RTL-SDR serial=" + selected, log)
+                    else:
+                        self.assertNotIn("Receiving IQ", log)
+
     def test_serial_rejects_conflicting_source_and_malformed_value(self):
         for extra in (("--source", "hackrf", "--rtlsdr-serial", "1002"),
                       ("--iq-file", "unused.iq", "--rtlsdr-serial", "1002"),
+                      ("--rtlsdr-fallback-serial", "1002"),
+                      ("--rtlsdr-serial", "1003", "--rtlsdr-fallback-serial", "1003"),
+                      ("--rtlsdr-serial", "1003", "--rtlsdr-fallback-serial", "1002,index=0"),
                       ("--rtlsdr-serial", ""), ("--rtlsdr-serial", "1002,rtl=0")):
             result = subprocess.run([UI, "--config", EXAMPLE, "--print-pipeline", *extra], capture_output=True, timeout=3)
             self.assertNotEqual(result.returncode, 0)

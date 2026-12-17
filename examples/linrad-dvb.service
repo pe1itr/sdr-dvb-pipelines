@@ -1,0 +1,15 @@
+[Unit]
+Description=PI6EHV headless MPEG-TS over UDP (RTL-SDR 1003 / 1002)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/sdr-dvb-pipelines
+ExecStart=%h/sdr-dvb-pipelines/build-odroid-n2/linrad_dvb --config %h/sdr-dvb-pipelines/pi6ehv-odroid.ini --headless \
+    --rtlsdr-serial 1003 --rtlsdr-fallback-serial 1002 \
+    --udp-output 127.0.0.1:5001 --status-bind 127.0.0.1 --status-port 8877
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=default.target

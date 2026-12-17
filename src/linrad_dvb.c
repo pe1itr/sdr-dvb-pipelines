@@ -158,6 +158,7 @@ typedef struct {
     GtkWidget *file_path, *file_format, *file_header, *file_center, *file_minute, *file_details;
     int renderer;
     int tune_fd;
+    char *rtlsdr_fallback;
     gboolean scatter, running, stopping, closing, headless, afedri_receiving;
     guint kill_timer, drain_timer;
     gboolean replay_eof;
@@ -368,11 +369,15 @@ static int integer_setting(App *a, const char *section, const char *key, int low
     g_free(s); return n;
 }
 
-static void select_rtlsdr_serial(App *a, const char *serial) {
+static void validate_rtlsdr_serial(const char *serial) {
     if (!*serial) fatal("RTL-SDR serial must not be empty");
     for (const char *p = serial; *p; ++p)
         if (!g_ascii_isalnum(*p) && *p != '-' && *p != '_' && *p != '.')
             fatal("RTL-SDR serial must contain only letters, digits, '.', '_' or '-'");
+}
+
+static void select_rtlsdr_serial(App *a, const char *serial) {
+    validate_rtlsdr_serial(serial);
     char *saved = setting(a, "rtlsdr", "args");
     char **parts = g_strsplit(saved, ",", -1);
     GString *selection = g_string_new("driver=rtlsdr");
@@ -855,6 +860,9 @@ static void build_iq_stages(App *a) {
         }
         const char *keys[] = {"frequency", "gain", "args", "images", "antenna"};
         const char *flags[] = {"--frequency", "--gain", "--args", "--images", "--antenna"};
+        if (a->source == SOURCE_RTLSDR && a->rtlsdr_fallback) {
+            add(s,"--rtlsdr-fallback-serial"); add(s,a->rtlsdr_fallback);
+        }
         const char *net_keys[] = {"frequency", "gain", "ip", "port", "bind"};
         const char *net_flags[] = {"--frequency", "--gain", "--ip", "--port", "--bind"};
         for (int i = 0; i < 5; ++i) {
@@ -8249,6 +8257,7 @@ int main(int argc, char **argv) {
         return dvbt2_backend_main(argc-1, argv+1);
     App a = {.standard = 0, .sr = 125000, .tune_fd = -1};
     char *source = NULL, *constellation = NULL, *renderer = NULL, *srt_url = NULL, *rtlsdr_serial = NULL;
+    char *udp_destination = NULL;
     char *avm_submode=NULL;
     char *config = NULL, *standard = NULL, *fec = NULL, *gi = NULL, *iq_file = NULL;
     gboolean start_usb = FALSE;
@@ -8261,7 +8270,9 @@ int main(int argc, char **argv) {
         {"status-port",0,0,G_OPTION_ARG_INT,&status_port,"Enable HTTP status endpoint on this TCP port (0 disables)","PORT"},
         {"status-bind",0,0,G_OPTION_ARG_STRING,&status_bind,"HTTP status listen address (default 127.0.0.1)","IP"},
         {"renderer",0,0,G_OPTION_ARG_STRING,&renderer,"embedded, udp, srt, cvlc, vlc, ffplay, custom or mpegts","OUTPUT"},
+        {"udp-output",0,0,G_OPTION_ARG_STRING,&udp_destination,"Send MPEG-TS over UDP","IPv4:PORT"},
         {"srt-output",0,0,G_OPTION_ARG_STRING,&srt_url,"Select gated 1920x1080 H.264/AAC SRT caller output","URL"},
+        {"rtlsdr-fallback-serial",0,0,G_OPTION_ARG_STRING,&a.rtlsdr_fallback,"Backup for --rtlsdr-serial at headless IQ startup","SERIAL"},
         {"rtlsdr-serial",0,0,G_OPTION_ARG_STRING,&rtlsdr_serial,"Select RTL-SDR by USB serial number (IQ by default, or --source rtl_dvbt)","SERIAL"},
         {"usb",0,0,G_OPTION_ARG_NONE,&start_usb,"Enable the USB audio and TCI monitor when the window opens",NULL},
         {"iq-file",0,0,G_OPTION_ARG_FILENAME,&iq_file,"Play an IQ file in real time (with JSON metadata)","FILE"},
@@ -8335,6 +8346,18 @@ int main(int argc, char **argv) {
     if (!g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS, &error)) fatal("%s: %s", a.config_path, error->message);
     source_defaults(&a);
     load_session(&a);
+    if (udp_destination) {
+        if (srt_url || (renderer && strcmp(renderer,"udp")))
+            fatal("--udp-output conflicts with other output selections");
+        char *port = strchr(udp_destination, ':');
+        if (!port || port == udp_destination || !port[1] || strspn(port+1,"0123456789") != strlen(port+1))
+            fatal("--udp-output requires IPv4:PORT");
+        *port++ = '\0';
+        g_key_file_set_string(a.config, "renderer", "udp_host", udp_destination);
+        g_key_file_set_string(a.config, "renderer", "udp_port", port);
+        g_free(udp_destination);
+        if (!renderer) renderer = g_strdup("udp");
+    }
     if (srt_url && renderer && strcmp(renderer, "srt")) fatal("--srt-output conflicts with --renderer %s", renderer);
     if (renderer) {
         a.renderer = choice(renderer, renderers, G_N_ELEMENTS(renderers), "renderer");
@@ -8373,6 +8396,12 @@ int main(int argc, char **argv) {
         if (standard && strcmp(standard,"DVB-T")) fatal("This hardware input supports DVB-T only");
         a.standard=2; a.constellation=0; a.fec=0; a.gi=3;
         a.sr=g_key_file_get_integer(a.config,sources[a.source],"bandwidth",NULL);
+    }
+    if (a.rtlsdr_fallback) {
+        if ((!run && !print) || !rtlsdr_serial || (source && a.source != SOURCE_RTLSDR))
+            fatal("--rtlsdr-fallback-serial requires --headless or --print-pipeline and --rtlsdr-serial with RTL-SDR IQ input");
+        validate_rtlsdr_serial(a.rtlsdr_fallback);
+        if (!strcmp(rtlsdr_serial,a.rtlsdr_fallback)) fatal("Choose two different RTL-SDR serials");
     }
     if (rtlsdr_serial) {
         if (iq_file || (source && a.source != SOURCE_RTLSDR && a.source != SOURCE_RTL_DVBT)) fatal("--rtlsdr-serial requires RTL-SDR input");
@@ -8470,5 +8499,6 @@ int main(int argc, char **argv) {
     clear_stages(&a); g_key_file_unref(a.config); g_free(a.config_path); g_free(a.directory);
     g_free(config); g_free(standard); g_free(fec); g_free(gi); g_option_context_free(context);
     dsmcc_messages_clear(&a.messages);
+    g_free(a.rtlsdr_fallback);
     return a.exit_code;
 }

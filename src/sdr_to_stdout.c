@@ -121,11 +121,10 @@ static int hackrf_gain_apply(SoapySDRDevice *dev, double requested, int mode, do
     return 0;
 }
 
-int main(int argc, char **argv) {
-#ifdef _WIN32
-    /* CRT argv uses the ANSI code page; control/snapshot paths are UTF-8. */
-    argv=g_win32_get_command_line();
-#endif
+static int receive_iq(int argc, char **argv, int backup, int *retry) {
+    const char *fallback = NULL;
+    SoapySDRKwargs rtl_selection = {0};
+    const char *serial = NULL;
     const char *source = "", *args = "", *images = "", *antenna = "", *format = "s16";
     double rate = 10000000, freq = 437000000, gain = 30, actual = 0;
     double bandwidth = 0, receiver_offset = 0, filter_center = 0, channel_bandwidth = 0;
@@ -144,7 +143,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--dab-lo-output")) {dab_lo=1;continue;}
         if (!strcmp(argv[i], "--control-stdin")) { control_stdin = 1; continue; }
         if (!strcmp(argv[i], "--help")) {
-            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|rsp2|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--hackrf-amp auto|off|on] [--pluto-buffer-samples N] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--clock-source internal|external] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
+            fprintf(stderr, "sdr_to_stdout --source hackrf|b210|sdriq|afedri|rtlsdr|fcdpp|lime|rsp1a|rsp1b|rsp2|airspyhf|airspyr2|pluto --sample-rate Hz --frequency Hz --gain dB --format s16|u8 [--ip IPv4 --port TCP_UDP_PORT --bind IPv4] [--args device_args] [--rtlsdr-fallback-serial SERIAL] [--hackrf-amp auto|off|on] [--pluto-buffer-samples N] [--images DIR] [--antenna TX/RX|RX2|AUTO|LNAW|LNAH] [--clock-source internal|external] [--b210-input TRX1|RX1|TRX2|RX2] [--dab-if Hz --dab-lo-output --dab-lo-port TRX1|TRX2] [--control-stdin] [--filter-bandwidth Hz] [--receiver-offset Hz --channel-bandwidth Hz]\nHackRF gain: LNA+VGA 12..64 dB, excluding AMP; LNA first, VGA base 12 and limit 24.\nPositive receiver offset selects above the SDR center; 0 bypasses mixing.\nControl stdin: frequency Hz, gain DB, bandwidth HZ (0 = bypass), record FREQUENCY_HZ BASENAME, or record-stop.\n"); return 0;
         }
         if (i + 1 == argc) { fprintf(stderr, "Missing option value\n"); return 2; }
         const char *key = argv[i++], *v = argv[i];
@@ -176,6 +175,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(key, "--ip")) ip = v;
         else if (!strcmp(key, "--bind")) bind_ip = v;
         else if (!strcmp(key, "--port")) port = number(v);
+        else if (!strcmp(key, "--rtlsdr-fallback-serial")) fallback = v;
         else if (!strcmp(key, "--args")) args = v;
         else if (!strcmp(key, "--images")) images = v;
         else if (!strcmp(key, "--antenna")) antenna = v;
@@ -206,6 +206,10 @@ int main(int argc, char **argv) {
     int fcdpp = !strcmp(source, "fcdpp");
     int afedri = !strcmp(source, "afedri");
     int rtlsdr = !strcmp(source, "rtlsdr");
+    if (fallback && (!rtlsdr || !*fallback)) {
+        fprintf(stderr, "Fallback requires RTL-SDR and a backup serial\n");
+        return 2;
+    }
     int sdriq = !strcmp(source, "sdriq");
     int hackrf = !strcmp(source, "hackrf"), u8 = !strcmp(format, "u8");
     int soapy = hackrf || sdriq || rtlsdr || rsp || airspyhf || airspyr2;
@@ -312,6 +316,23 @@ int main(int argc, char **argv) {
             SoapySDRKwargs_set(&selection,"driver",driver);
             dev=SoapySDRDevice_make(&selection);
             SoapySDRKwargs_clear(&selection);
+        } else if (fallback) {
+            rtl_selection = SoapySDRKwargs_fromString(args);
+            const char *driver = SoapySDRKwargs_get(&rtl_selection,"driver");
+            serial = SoapySDRKwargs_get(&rtl_selection,"serial");
+            if (!driver || strcmp(driver,"rtlsdr") || !serial || !*serial || !strcmp(serial,fallback) ||
+                SoapySDRKwargs_get(&rtl_selection,"rtl") || SoapySDRKwargs_get(&rtl_selection,"index")) {
+                fprintf(stderr,"Fallback requires driver=rtlsdr and a distinct primary serial without index\n");
+                goto done;
+            }
+            if (backup) {
+                SoapySDRKwargs_set(&rtl_selection,"serial",fallback);
+                serial = SoapySDRKwargs_get(&rtl_selection,"serial");
+                if (!serial || strcmp(serial,fallback)) goto done;
+            }
+            fprintf(stderr,"[SDR] Trying RTL-SDR serial=%s\n",serial);
+            *retry = !backup;
+            dev = SoapySDRDevice_make(&rtl_selection);
         } else dev = SoapySDRDevice_makeStrArgs(*args ? args :
             (rtlsdr ? "driver=rtlsdr" : sdriq ? "driver=rfspace,sdr-iq=/dev/ttyUSB0" : "driver=hackrf"));
         if (!dev) { fprintf(stderr, "%s: %s\n", source, SoapySDRDevice_lastError()); goto done; }
@@ -490,6 +511,8 @@ int main(int argc, char **argv) {
     }
     double last_report = monotonic_seconds();
     double last_rx_report = last_report;
+    double last_iq = last_report;
+    int seen_iq = 0;
     IQOutputStats previous = {0};
     capture.rate = actual;
     uint64_t dab_generation=0;
@@ -615,6 +638,21 @@ int main(int argc, char **argv) {
         } else if (soapy) {
             int flags = 0; long long time = 0;
             int n = SoapySDRDevice_readStream(dev, stream, buffers, block_samples, &flags, &time, 100000);
+            if (fallback) {
+                double now = monotonic_seconds();
+                if (n > 0) {
+                    if (!seen_iq) fprintf(stderr,"[SDR] Receiving IQ from RTL-SDR serial=%s\n",serial);
+                    seen_iq = 1;
+                    /* Never splice two receivers into a running decoder.
+                     * After the first samples let systemd restart the pipeline. */
+                    *retry = 0;
+                    last_iq = now;
+                } else if (now-last_iq >= 3.0) {
+                    fprintf(stderr,"[SDR] No IQ for 3 seconds from RTL-SDR serial=%s\n",serial);
+                    goto done;
+                }
+                if (!n) continue;
+            }
             if (n == SOAPY_SDR_TIMEOUT) continue;
             if (n == SOAPY_SDR_OVERFLOW) {
                 ++overflows;
@@ -727,9 +765,24 @@ done:
     if (started && rx) { uhd_stream_cmd_t cmd = {.stream_mode=UHD_STREAM_MODE_STOP_CONTINUOUS, .stream_now=true}; uhd_rx_streamer_issue_stream_cmd(rx, &cmd); }
     if (stream) SoapySDRDevice_closeStream(dev, stream);
     if (dev) SoapySDRDevice_unmake(dev);
+    if (fallback) SoapySDRKwargs_clear(&rtl_selection);
     if (md) uhd_rx_metadata_free(&md);
     if (rx) uhd_rx_streamer_free(&rx);
     b210_mixer_close(&mixer);
     if (usrp) uhd_usrp_free(&usrp);
     return stopped ? 0 : result;
+}
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    /* CRT argv uses the ANSI code page; control/snapshot paths are UTF-8. */
+    argv=g_win32_get_command_line();
+#endif
+    int retry = 0;
+    int result = receive_iq(argc,argv,0,&retry);
+    if (result && retry && !stopped) {
+        fprintf(stderr,"[SDR] Primary RTL-SDR unavailable, trying backup\n");
+        result = receive_iq(argc,argv,1,&retry);
+    }
+    return result;
 }
