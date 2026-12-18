@@ -350,8 +350,48 @@ static void check_local_pilot_channel(void)
     }
 }
 
+static void check_repeater_search(void)
+{
+    rbdvbt_config_t cfg = {.live_mode = 1, .symbol_rate = RBDVBT_SR_333K, .ts_out = "-"};
+    assert(live_timing_screen_enabled(&cfg));
+    assert(live_timing_skip_budget(&cfg) == 3);
+    cfg.live_mode = 0;
+    assert(!live_timing_screen_enabled(&cfg));
+    cfg.live_mode = 1;
+    cfg.cp_timing_out = "timing.csv";
+    assert(!live_timing_screen_enabled(&cfg));
+    cfg.cp_timing_out = NULL;
+    cfg.symbol_rate = RBDVBT_SR_250K;
+    assert(!live_timing_screen_enabled(&cfg));
+    cfg.symbol_rate = RBDVBT_SR_1000K;
+    assert(live_timing_screen_enabled(&cfg) && live_timing_skip_budget(&cfg) == 7);
+
+    /* 64 symbols at GI 1/32. Start halfway between timing grid points. */
+    enum { GI = FFT/32, LEN = FFT+GI, N = 64, OFFSET = GI/8 };
+    size_t count = N * LEN + OFFSET + 1;
+    complexf_t *samples = malloc(count * sizeof(*samples));
+    assert(samples);
+    uint32_t seed = 333;
+    for (size_t i = 0; i < count; ++i) {
+        seed = 1664525u * seed + 1013904223u;
+        samples[i] = (complexf_t){(seed & (1u<<31)) ? 1.f : -1.f,
+                                  (seed & (1u<<30)) ? 1.f : -1.f};
+    }
+    assert(!live_has_timing_peak(samples, count, FFT, GI, LEN, N));
+    /* A signal appearing partway through this block must trigger acquisition
+     * immediately, even with a phase rotation between prefix and tail. */
+    for (unsigned s = N/2; s < N; ++s) {
+        complexf_t *base = samples + OFFSET + s * LEN;
+        for (unsigned k = 0; k < GI; ++k)
+            base[k] = c_rotate(base[FFT+k], 1.4);
+    }
+    assert(live_has_timing_peak(samples, count, FFT, GI, LEN, N));
+    free(samples);
+}
+
 int main(void)
 {
+    check_repeater_search();
     check_local_pilot_channel();
     check_pilot_phase_outlier();
     check_pilot_phase_fallback_guard();

@@ -2536,9 +2536,17 @@ static double cp_score_at(const complexf_t *samples,
     return sqrt((double)c_abs2(corr)) / sqrt(p0 * p1);
 }
 
+static unsigned live_timing_skip_budget(const rbdvbt_config_t *cfg)
+{
+    /* At 333 kHz a 64-symbol GI 1/32 block spans 355 ms. Force a full
+     * search every fourth block even if the coarse CP check misses a peak. */
+    if (cfg->symbol_rate == RBDVBT_SR_333K) return 3u;
+    return cfg->symbol_rate >= RBDVBT_SR_1000K ? 7u : 0u;
+}
+
 static int live_timing_screen_enabled(const rbdvbt_config_t *cfg)
 {
-    return cfg->live_mode && cfg->symbol_rate >= RBDVBT_SR_1000K && cfg->ts_out &&
+    return cfg->live_mode && live_timing_skip_budget(cfg) && cfg->ts_out &&
            !(cfg->cp_timing_out || cfg->cp_timing_svg ||
              cfg->fine_timing_out || cfg->fine_timing_svg ||
              cfg->window_sweep_out || cfg->window_sweep_svg ||
@@ -8946,8 +8954,7 @@ static int write_dvbt2k_qpsk_constellation(const rbdvbt_config_t *cfg,
                 live_symbol_continuity_ok = 0;
                 if (avg_pilot_lock < LIVE_METADATA_PILOT_LOCK_MIN) {
                     live_frontend_cursor.valid = 0;
-                    /* Retry full acquisition at least once every eight blocks. */
-                    live_weak_timing_skips_left = 7u;
+                    live_weak_timing_skips_left = live_timing_skip_budget(cfg);
                 }
                 live_soft_dibit_fifo.count = 0u;
                 live_soft_dibit_fifo.symbol_count = 0u;
