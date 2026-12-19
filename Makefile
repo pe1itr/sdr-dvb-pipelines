@@ -585,3 +585,28 @@ $(BUILD_DIR)/amatv_worker: components/amatv/tools/main.c $(wildcard components/a
 .PHONY: test-amatv
 test-amatv: $(BUILD_DIR)/amatv_worker
 	OPENBLAS_NUM_THREADS=1 python3 components/amatv/tests/reception.py $<
+
+.PHONY: test-fmatv-sync
+test-fmatv-sync: $(BUILD_DIR)/test_fmatv_sync
+	./$<
+
+$(BUILD_DIR)/test_fmatv_sync: tests/fmatv_sync.c components/fmatv/analog/dsp.c components/fmatv/analog/pal.c $(wildcard components/fmatv/analog/*.h) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) -o $@ -lm
+
+.PHONY: test-fmatv-colour
+test-fmatv-colour: $(BUILD_DIR)/linrad_dvb
+	python3 tests/fmatv_colour.py $<
+
+.PHONY: test-fmatv-hybrid
+test-fmatv-hybrid: $(BUILD_DIR)/test_fmatv_hybrid
+	./$<
+
+$(BUILD_DIR)/test_fmatv_hybrid: tests/fmatv_hybrid.c components/fmatv/analog/dsp.c components/fmatv/analog/pal.c $(wildcard components/fmatv/analog/*.h) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) -o $@ -lm
+
+.PHONY: test-atv-stack
+test-atv-stack: $(BUILD_DIR)/test_atv_stack
+	./$<
+
+$(BUILD_DIR)/test_atv_stack: tests/atv_stack.c components/fmatv/analog/light_stack.c components/fmatv/analog/light_stack.h components/fmatv/fmatv.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) -o $@

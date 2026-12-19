@@ -360,6 +360,7 @@ static gboolean tick(gpointer data) {
 }
 
 void video_view_init(VideoView *v) {
+    v->stack_depth=FMATV_STACK_DEFAULT;
     g_mutex_init(&v->mutex); g_mutex_init(&v->output_mutex);
     v->fd = v->source_fd = v->video_fd = v->udp_fd = -1;
 }

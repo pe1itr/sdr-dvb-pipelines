@@ -273,12 +273,18 @@ class ReceiverControlTests(unittest.TestCase):
         saved.read(directory / 'test.ini')
         self.assertEqual(saved['session']['standard'], 'FM-ATV')
         self.assertEqual(self.get()[1]['fmatv_fmdetector'], 'fm0')
-        for detector in ('fm1', 'fm2', 'fm2', 'fm0'):
+        for detector in ('fm1', 'fm0', 'fm2', 'fm1', 'fm0'):
             put('fmatv/fmdetector/' + detector)
             self.assertEqual(self.get()[1]['fmatv_fmdetector'], detector)
         put('fmatv/fmdetector/fm3', 400)
         self.assertFalse(self.get()[1]['fmatv_framestack_enabled'])
-        put('fmatv/framestack/invalid', 400)
+        self.assertEqual(self.get()[1]['fmatv_framestack_fields'], 6)
+        for depth in ('invalid', '0', '31', '-1'):
+            put('fmatv/framestack/' + depth, 400)
+        for depth in (1, 30, 15, 6):
+            put('fmatv/framestack/' + str(depth))
+            self.assertEqual(self.get()[1]['fmatv_framestack_fields'], depth)
+            self.assertFalse(self.get()[1]['fmatv_framestack_enabled'])
         for action in ('on', 'on', 'off', 'off'):
             put('fmatv/framestack/' + action)
             self.assertEqual(self.get()[1]['fmatv_framestack_enabled'], action == 'on')

@@ -1,0 +1,203 @@
+{
+  "date": "2026-12-19",
+  "if_hz": 8000000,
+  "guide_hz": 3200000,
+  "deviation_hz": 4000000,
+  "notes": [
+    "Offline worker with field output replaced by counter logging. Last displayed field per file. Display counts vary with raster resets. Recent H/V includes coasting. Confirmations count accepted measurements, not independently verified picture quality.",
+    "December cs16_le at 16 MS/s. November cf32 rounded to cs16 at 20 MS/s, assumed for Nov 13 from line frequency, documented for Nov 23. Both Nov 23 excerpts are under 150 ms.",
+    "Phase-folded raw IQ shows a transition near the selected phase. The global 160 us minimum of unfiltered phase differences is elsewhere on both December recordings. No independent reference timing or live test."
+  ],
+  "results": {
+    "fm-atv-2387000000Hz-20261113T101304-481Z-000.cf32": {
+      "fm0": {
+        "displayed": 148,
+        "recent_h": 146,
+        "recent_v": 11,
+        "recent_both": 11,
+        "v_confirmations": 3,
+        "v_timing_resets": 132,
+        "v_epochs": 2
+      },
+      "fm1": {
+        "displayed": 146,
+        "recent_h": 141,
+        "recent_v": 73,
+        "recent_both": 73,
+        "v_confirmations": 31,
+        "v_timing_resets": 95,
+        "v_epochs": 4
+      },
+      "fm2": {
+        "displayed": 144,
+        "recent_h": 139,
+        "recent_v": 108,
+        "recent_both": 108,
+        "v_confirmations": 71,
+        "v_timing_resets": 53,
+        "v_epochs": 6
+      },
+      "fm3": {
+        "displayed": 149,
+        "recent_h": 142,
+        "recent_v": 140,
+        "recent_both": 138,
+        "v_confirmations": 133,
+        "v_timing_resets": 2,
+        "v_epochs": 1
+      }
+    },
+    "fm-atv-2387000000Hz-20261123T220534-628Z-000.cf32": {
+      "fm0": {
+        "displayed": 4,
+        "recent_h": 4,
+        "recent_v": 1,
+        "recent_both": 1,
+        "v_confirmations": 2,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      },
+      "fm1": {
+        "displayed": 4,
+        "recent_h": 4,
+        "recent_v": 1,
+        "recent_both": 1,
+        "v_confirmations": 2,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      },
+      "fm2": {
+        "displayed": 4,
+        "recent_h": 4,
+        "recent_v": 1,
+        "recent_both": 1,
+        "v_confirmations": 2,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      },
+      "fm3": {
+        "displayed": 4,
+        "recent_h": 4,
+        "recent_v": 1,
+        "recent_both": 1,
+        "v_confirmations": 2,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      }
+    },
+    "fm-atv-2387000000Hz-20261123T220545-937Z-000.cf32": {
+      "fm0": {
+        "displayed": 6,
+        "recent_h": 6,
+        "recent_v": 3,
+        "recent_both": 3,
+        "v_confirmations": 4,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      },
+      "fm1": {
+        "displayed": 6,
+        "recent_h": 6,
+        "recent_v": 3,
+        "recent_both": 3,
+        "v_confirmations": 4,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      },
+      "fm2": {
+        "displayed": 6,
+        "recent_h": 6,
+        "recent_v": 3,
+        "recent_both": 3,
+        "v_confirmations": 4,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      },
+      "fm3": {
+        "displayed": 6,
+        "recent_h": 6,
+        "recent_v": 3,
+        "recent_both": 3,
+        "v_confirmations": 4,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      }
+    },
+    "linrad-dvb-20261219T211037.568392Z-2335000000-16000000.iq": {
+      "fm0": {
+        "displayed": 972,
+        "recent_h": 970,
+        "recent_v": 934,
+        "recent_both": 934,
+        "v_confirmations": 715,
+        "v_timing_resets": 175,
+        "v_epochs": 3
+      },
+      "fm1": {
+        "displayed": 972,
+        "recent_h": 970,
+        "recent_v": 917,
+        "recent_both": 917,
+        "v_confirmations": 652,
+        "v_timing_resets": 214,
+        "v_epochs": 3
+      },
+      "fm2": {
+        "displayed": 958,
+        "recent_h": 956,
+        "recent_v": 932,
+        "recent_both": 932,
+        "v_confirmations": 755,
+        "v_timing_resets": 137,
+        "v_epochs": 17
+      },
+      "fm3": {
+        "displayed": 974,
+        "recent_h": 972,
+        "recent_v": 969,
+        "recent_both": 969,
+        "v_confirmations": 945,
+        "v_timing_resets": 0,
+        "v_epochs": 1
+      }
+    },
+    "linrad-dvb-20261219T212346.658428Z-1250000000-16000000.iq": {
+      "fm0": {
+        "displayed": 543,
+        "recent_h": 543,
+        "recent_v": 441,
+        "recent_both": 441,
+        "v_confirmations": 232,
+        "v_timing_resets": 210,
+        "v_epochs": 25
+      },
+      "fm1": {
+        "displayed": 551,
+        "recent_h": 551,
+        "recent_v": 491,
+        "recent_both": 491,
+        "v_confirmations": 313,
+        "v_timing_resets": 156,
+        "v_epochs": 9
+      },
+      "fm2": {
+        "displayed": 551,
+        "recent_h": 551,
+        "recent_v": 491,
+        "recent_both": 491,
+        "v_confirmations": 313,
+        "v_timing_resets": 156,
+        "v_epochs": 9
+      },
+      "fm3": {
+        "displayed": 555,
+        "recent_h": 555,
+        "recent_v": 550,
+        "recent_both": 550,
+        "v_confirmations": 551,
+        "v_timing_resets": 1,
+        "v_epochs": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "mode": "FM3, 14 MHz video IF, 3.2 MHz sync IF",
+  "inputs": "Same three long recordings as fmatv-colour-2026-12-19.json",
+  "iq_restarts_1250": {
+    "start_seconds": [0,2,3,4,5,6,7,8,9,10],
+    "window_seconds": 0.6,
+    "wrong_phase_before_seconds": [4,6,7],
+    "wrong_phase_after_seconds": [],
+    "false_edge_lead_us_approx": 5540
+  },
+  "vertical_detector_only": {
+    "method": "Replay overlapping 600 ms windows of recorded 8 us guide bins, stride 2483 bins. Assume H confirmed after two fields. Compare accepted onsets to the recurring 160 us group with a 200 us tolerance. These are correlated windows and estimated reference phases, not independent RF trials.",
+    "columns": ["MHz","reference_us","period_us","starts","any_wrong_before","any_wrong_after","wrong_at_end_before","wrong_at_end_after"],
+    "rows": [
+      [1250,4937,19998.746,530,191,0,191,0],
+      [2335,3278,19998.746,952,0,0,0,0],
+      [2387,-7577,20000.938,121,1,1,0,0]
+    ]
+  },
+  "linux_full_1250_after": {"fields":555,"sync_flag":552,"burst_flag":218,"fields_with_red_blue_difference":440},
+  "tests": "Repeated step test fails with previous DSP and passes with both flanks required. make test-fmatv-sync test-fmatv-colour pass."
+}

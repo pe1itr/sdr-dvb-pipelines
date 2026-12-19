@@ -60,16 +60,10 @@ typedef struct {
     uint64_t v_scans, v_candidates, v_timing_resets, v_confirmations;
 } SyncEvidence;
 
-typedef struct {
-    uint64_t onset;
-    double score;
-    unsigned fields;
-} VerticalPulse;
-
 typedef struct Decoder {
     SyncEvidence sync_evidence;
     double rate, deviation, line_hz;
-    int free_sync, vertical_shift, experimental_sync;
+    int free_sync, vertical_shift, adaptive_sync;
     int invert, previous_valid, low, have_field, have_line, row, column;
     uint64_t tick, pulse, line, field, fields, lines;
     unsigned complete_lines, stable_lines;
@@ -102,9 +96,10 @@ typedef struct Decoder {
     /* Full-field candidate selection, independent of raster phase. */
     uint64_t vsync_scan_tick, vsync_scan_peak;
     double vsync_scan_best;
-    int multi_candidate_sync;
-    VerticalPulse field_pulses[4], previous_pulses[4];
-    unsigned field_pulse_count, previous_pulse_count;
+    float sync_threshold;
+    /* 20 ms of broad-pulse evidence at 8 us per bin. */
+    float vertical_profile[2500];
+    unsigned vertical_bin;
     int vsync_scan_depth_seen, vsync_scan_contrast_seen;
     uint32_t pixels[WIDTH * HEIGHT];
     uint32_t guide_pixels[WIDTH * HEIGHT];

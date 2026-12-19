@@ -1,0 +1,74 @@
+{
+  "method": "16 MS/s. See tests/fmatv_hybrid.c for the two-tone FM test with complex Gaussian noise. Error is RMS in units of peak deviation. CPU and single tones follow fmatv-linrad-detectors-2026-12-19.json, one discriminator only. FM2 here is the experimental hybrid.",
+  "noise_rms_fm0_fm1_fm2_rmse": [
+    [
+      0.0,
+      0.0,
+      0.086842,
+      0.0
+    ],
+    [
+      0.25,
+      0.161483,
+      0.096029,
+      0.155928
+    ],
+    [
+      0.5,
+      0.351972,
+      0.123912,
+      0.266288
+    ],
+    [
+      1.0,
+      0.758814,
+      0.517883,
+      0.571293
+    ]
+  ],
+  "median_cpu_seconds_per_input_second": {
+    "0": 0.1879,
+    "1": 0.3147,
+    "2": 0.5207
+  },
+  "gain_at_4433618_75_Hz": {
+    "0": 1.0,
+    "1": 0.16292,
+    "2": 0.999999
+  },
+  "replay": "1250 MHz filtered IQ as in fmatv-linrad-detectors-2026-12-19.json. Burst flags sampled at field end, no reference picture for image quality.",
+  "columns": [
+    "mode",
+    "fields",
+    "sync",
+    "burst",
+    "timing_sha256",
+    "pixels_sha256"
+  ],
+  "results": [
+    [
+      "0",
+      "555",
+      "552",
+      "290",
+      "609ed09996bfd2b9060e17c883d77bf597653821ac24f7b719d749042c73421f",
+      "abf66a679e6f42e4ccaf28e434442c574832ed6e1e63909ede64215736df1bd6"
+    ],
+    [
+      "1",
+      "555",
+      "552",
+      "0",
+      "609ed09996bfd2b9060e17c883d77bf597653821ac24f7b719d749042c73421f",
+      "bd9c7bccbc4a13de11cd395b7e8fc62d384fd35000f04b174a1b06b5bccfe6f2"
+    ],
+    [
+      "2",
+      "555",
+      "552",
+      "286",
+      "609ed09996bfd2b9060e17c883d77bf597653821ac24f7b719d749042c73421f",
+      "970570088030d8a827a1b8551589642fbc3c95ff239652b800648e040e04756a"
+    ]
+  ]
+}

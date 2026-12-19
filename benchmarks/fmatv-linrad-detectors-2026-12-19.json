@@ -1,0 +1,152 @@
+{
+  "source": "Local linrad-src/fm.c (identical to lir05-02/fm.c), fft0.c, baseb_graph.c:4138-4149, sigdef.h:2-3. Built actual fmfix, make_window, init_fft and fftforward with GCC -O3. FM0 direct phase, FM1/2/3 use 8/16/32 points.",
+  "method": "16 MS/s complex unit carrier, single cosine FM at each frequency in Hz, 600 kHz peak deviation. 1048576 samples per run, discard first 128 for amplitude. Project discriminator alpha=1, stride=1. Gain is amplitude relative to ideal demodulation. CPU time per second for one discriminator only, excludes filtering and sync. Five short runs at different frequencies, no optimization of Linrad kernels. No RF sensitivity comparison.",
+  "linrad": {
+    "FM0": {
+      "gain": {
+        "100000.00": 1.000018,
+        "1000000.00": 1.0,
+        "2500000.00": 1.0,
+        "4433618.75": 1.0,
+        "6000000.00": 1.0
+      },
+      "cpu_s_per_input_s": [
+        0.2473,
+        0.2114,
+        0.2042,
+        0.2045,
+        0.1984
+      ],
+      "median_cpu_s_per_input_s": 0.2045
+    },
+    "FM1": {
+      "gain": {
+        "100000.00": 0.999338,
+        "1000000.00": 0.93384,
+        "2500000.00": 0.629658,
+        "4433618.75": 0.16292,
+        "6000000.00": 1e-06
+      },
+      "cpu_s_per_input_s": [
+        1.1418,
+        1.1506,
+        1.1239,
+        1.0885,
+        1.0942
+      ],
+      "median_cpu_s_per_input_s": 1.1239
+    },
+    "FM2": {
+      "gain": {
+        "100000.00": 0.997347,
+        "1000000.00": 0.754388,
+        "2500000.00": 0.077351,
+        "4433618.75": 0.003237,
+        "6000000.00": 1e-06
+      },
+      "cpu_s_per_input_s": [
+        1.9381,
+        1.9012,
+        1.7863,
+        1.7752,
+        1.8062
+      ],
+      "median_cpu_s_per_input_s": 1.8062
+    },
+    "FM3": {
+      "gain": {
+        "100000.00": 0.989336,
+        "1000000.00": 0.260513,
+        "2500000.00": 0.0,
+        "4433618.75": 0.000104,
+        "6000000.00": 0.0
+      },
+      "cpu_s_per_input_s": [
+        3.3287,
+        3.2106,
+        3.1623,
+        3.1455,
+        3.1764
+      ],
+      "median_cpu_s_per_input_s": 3.1764
+    }
+  },
+  "project": {
+    "FM0": {
+      "gain": {
+        "100000.00": 1.000018,
+        "1000000.00": 1.0,
+        "2500000.00": 1.0,
+        "4433618.75": 1.0,
+        "6000000.00": 1.0
+      },
+      "cpu_s_per_input_s": [
+        0.2109,
+        0.1725,
+        0.177,
+        0.1823,
+        0.1644
+      ],
+      "median_cpu_s_per_input_s": 0.177
+    },
+    "FM1": {
+      "gain": {
+        "100000.00": 0.999338,
+        "1000000.00": 0.93384,
+        "2500000.00": 0.629658,
+        "4433618.75": 0.16292,
+        "6000000.00": 0.0
+      },
+      "cpu_s_per_input_s": [
+        0.2944,
+        0.2888,
+        0.288,
+        0.299,
+        0.2777
+      ],
+      "median_cpu_s_per_input_s": 0.2888
+    }
+  },
+  "local_harness": "build/digi204/standard",
+  "replay": {
+    "input": "1250 MHz recording, 16 MS/s, 10874327 Hz IQ filter and video IF",
+    "columns": [
+      "binary",
+      "mode",
+      "fields",
+      "sync",
+      "burst",
+      "timing_sha256",
+      "pixels_sha256"
+    ],
+    "rows": [
+      [
+        "build/digi204/standard/old",
+        "3",
+        "555",
+        "552",
+        "290",
+        "609ed09996bfd2b9060e17c883d77bf597653821ac24f7b719d749042c73421f",
+        "abf66a679e6f42e4ccaf28e434442c574832ed6e1e63909ede64215736df1bd6"
+      ],
+      [
+        "build/linrad_dvb",
+        "0",
+        "555",
+        "552",
+        "290",
+        "609ed09996bfd2b9060e17c883d77bf597653821ac24f7b719d749042c73421f",
+        "abf66a679e6f42e4ccaf28e434442c574832ed6e1e63909ede64215736df1bd6"
+      ],
+      [
+        "build/linrad_dvb",
+        "1",
+        "555",
+        "552",
+        "0",
+        "609ed09996bfd2b9060e17c883d77bf597653821ac24f7b719d749042c73421f",
+        "bd9c7bccbc4a13de11cd395b7e8fc62d384fd35000f04b174a1b06b5bccfe6f2"
+      ]
+    ]
+  }
+}

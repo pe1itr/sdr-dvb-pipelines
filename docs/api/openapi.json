@@ -383,7 +383,7 @@
       "put": {
         "tags": ["Receiver control"],
         "summary": "Select the FM-ATV detector",
-        "description": "Select before starting or during FM-ATV reception. The selection lasts for this application session and defaults to fm0. GET /status reports the selection in fmatv_fmdetector.",
+        "description": "Select before starting or during FM-ATV reception. The selection lasts for this application session and defaults to fm0. FM2 selects the experimental hybrid video detector. GET /status reports the selection in fmatv_fmdetector.",
         "parameters": [{ "name": "mode", "in": "path", "required": true, "example": "fm1", "description": "FM detector mode.", "schema": { "type": "string", "enum": ["fm0", "fm1", "fm2"] } }],
         "responses": {
           "200": { "$ref": "#/components/responses/200" },
@@ -412,9 +412,9 @@
     "/control/fmatv/framestack/{action}": {
       "put": {
         "tags": ["Receiver control"],
-        "summary": "Switch six-field analog TV frame stacking on or off",
-        "description": "Operates the Frame stacking button in AM-ATV or FM-ATV above 10 MS/s. Internal and HDMI video use the same rolling six-field RGB average. GET /status reports fmatv_framestack_enabled.",
-        "parameters": [{ "name": "action", "in": "path", "required": true, "description": "Choose the stacking state.", "example": "on", "schema": { "type": "string", "enum": ["on", "off"] } }],
+        "summary": "Set analog TV frame stacking or its field count",
+        "description": "Operates the Frame stacking button in AM-ATV or FM-ATV above 10 MS/s. A number sets the rolling RGB average length without toggling stacking. GET /status reports fmatv_framestack_enabled and fmatv_framestack_fields.",
+        "parameters": [{ "name": "action", "in": "path", "required": true, "description": "Choose on, off or 1 to 30 fields.", "example": "on", "schema": { "type": "string", "pattern": "^(on|off|[1-9]|[12][0-9]|30)$" } }],
         "responses": {
           "200": { "$ref": "#/components/responses/200" },
           "400": { "$ref": "#/components/responses/400" },
@@ -865,6 +865,7 @@
           "hdmi_osd": { "type": "string", "enum": ["left", "right", "off"] },
           "wbfm_fmdetector": { "type": "string", "enum": ["fm0", "fm1"] },
           "fmatv_fmdetector": { "type": "string", "enum": ["fm0", "fm1", "fm2"] },
+          "fmatv_framestack_fields": { "type": "integer", "minimum": 1, "maximum": 30, "default": 6 },
           "fmatv_framestack_enabled": { "type": "boolean" },
           "tsscatterfix_enabled": { "type": "boolean" },
           "monitor_mode": { "type": "string", "enum": ["off", "usb", "fm", "fm-data"] },

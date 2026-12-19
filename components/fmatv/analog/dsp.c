@@ -16,7 +16,7 @@ static inline float video_clip(float v) { return !(v>0)?0:v>1?1:v; }
  * After three missed fields ordinary acquisition can select a new path. */
 static int echo_tracking(const Decoder *d)
 {
-    return d->experimental_sync && d->hsync_updates>=4 &&
+    return d->adaptive_sync && d->hsync_updates>=4 &&
         d->fields-d->hsync_field<=3 && d->free_period>0;
 }
 
@@ -26,7 +26,7 @@ static int echo_tracking(const Decoder *d)
 static void horizontal_clock(Decoder *d, double origin, double period)
 {
     if(echo_tracking(d) &&
-       fabs(remainder(origin-d->free_origin,d->free_period))>=d->rate*2e-6) {
+       fabs(remainder(origin-d->free_origin,d->free_period))>=d->rate*5e-6) {
         d->sync_evidence.h_result="echo_phase_rejected";
         return;
     }
@@ -36,8 +36,16 @@ static void horizontal_clock(Decoder *d, double origin, double period)
          * line. Smooth that innovation too, and average its much noisier rate
          * estimate over more fields so it cannot drive the raster sideways. */
         if(fabs(error)<d->rate*8e-6) {
-            origin=origin-error+.2*error;
-            period=d->free_period+.02*(period-d->free_period);
+            if(d->adaptive_sync && d->color) {
+                /* A small persistent rate bias can walk the 2 us PAL burst
+                 * gate off the back porch. Correct the line period from
+                 * accumulated field phase error (312.5 lines per field). */
+                origin=origin-error+.5*error;
+                period=d->free_period+.005*(period-d->free_period)+.06*error/312.5;
+            } else {
+                origin=origin-error+.2*error;
+                period=d->free_period+.02*(period-d->free_period);
+            }
         }
     }
     d->free_origin=origin;
@@ -118,6 +126,30 @@ static void folded_horizontal(Decoder *d, double period)
     horizontal_clock(d,origin,next_period);
 }
 
+static void update_sync_threshold(Decoder *d, double period)
+{
+    /* Average the middle of the sync tip and the back porch over the field.
+     * Only use confirmed line timing and keep hysteresis clear of black. */
+    if(!d->hsync_updates || d->fields-d->hsync_field>3) {
+        d->sync_threshold=-.15f;
+        return;
+    }
+    int start=(int)floor(fmod(d->free_origin,period)*128/period);
+    double tip=0, porch=0;
+    unsigned nt=0, np=0;
+    for(int part=0;part<3;++part) for(int i=2;i<=6;++i) {
+        int a=(start+i+128)%128, b=(a+12)%128;
+        tip+=d->hsync_sum[part][a]; nt+=d->hsync_samples[part][a];
+        porch+=d->hsync_sum[part][b]; np+=d->hsync_samples[part][b];
+    }
+    if(!nt || !np) return;
+    tip/=nt; porch/=np;
+    if(porch-tip>.06 && tip<-.05) {
+        double target=fmax(-.35,fmin(-.04,(tip+porch)*.5));
+        d->sync_threshold+=.2*(target-d->sync_threshold);
+    }
+}
+
 /* Recover horizontal phase and rate from a field's consensus of sync pulses.
  * Isolated edges must not move the raster; absent consensus, coast through fades.
  * Work on pulse timing before clipping sync/blanking out of the displayed image. */
@@ -125,6 +157,7 @@ static void free_horizontal(Decoder *d)
 {
     unsigned updates=d->hsync_updates;
     double period = d->free_period ? d->free_period : d->rate/d->line_hz;
+    if(d->adaptive_sync) update_sync_threshold(d,period);
     unsigned bins[128] = {0}, best = 0;
     int centre = 0;
     for (unsigned j=0;j<d->hsync_count;++j)
@@ -197,6 +230,13 @@ static void vertical_candidate(Decoder *d, uint64_t onset)
     int consistent=d->vsync_count && steps>=1 && steps<=100 &&
         fabs(interval-steps*period)<d->rate*80e-6;
     ++d->sync_evidence.v_candidates;
+    /* Coast through isolated outliers without replacing the last good
+     * measurement. After a sustained loss allow a new phase to acquire. */
+    if(d->adaptive_sync && d->vsync_updates && !consistent &&
+       d->tick-d->vsync_confirmed<d->rate*.1) {
+        d->sync_evidence.v_result="outside_tracking_window";
+        return;
+    }
     int reset=d->vsync_count && (!consistent || (!d->vsync_updates && steps!=1));
     if(reset) {
         ++d->sync_evidence.v_timing_resets;
@@ -254,44 +294,6 @@ static void vertical_candidate(Decoder *d, uint64_t onset)
     d->sync_evidence.v_result="confirmed";
 }
 
-/* Retain only the strongest separated groups within a scan. Match measured
- * onsets across adjacent scans; coasting alone cannot create a candidate. */
-static void retain_vertical_pulse(Decoder *d)
-{
-    unsigned slot=d->field_pulse_count;
-    if(slot<4) ++d->field_pulse_count;
-    else {
-        slot=0;
-        for(unsigned i=1;i<4;++i)
-            if(d->field_pulses[i].score<d->field_pulses[slot].score) slot=i;
-        if(d->vsync_best<=d->field_pulses[slot].score) return;
-    }
-    d->field_pulses[slot]=(VerticalPulse){d->vsync_peak,d->vsync_best,1};
-}
-
-static void select_repeating_pulse(Decoder *d, double period)
-{
-    VerticalPulse best={0};
-    for(unsigned i=0;i<d->field_pulse_count;++i) {
-        VerticalPulse *pulse=&d->field_pulses[i];
-        for(unsigned j=0;j<d->previous_pulse_count;++j) {
-            const VerticalPulse *previous=&d->previous_pulses[j];
-            double interval=(double)pulse->onset-previous->onset;
-            if(fabs(interval-period)<d->rate*80e-6) {
-                unsigned fields=previous->fields<3?previous->fields+1:3;
-                if(fields>pulse->fields) pulse->fields=fields;
-            }
-        }
-        if(pulse->fields>best.fields || (pulse->fields==best.fields && pulse->score>best.score))
-            best=*pulse;
-    }
-    memcpy(d->previous_pulses,d->field_pulses,d->field_pulse_count*sizeof(VerticalPulse));
-    d->previous_pulse_count=d->field_pulse_count;
-    d->field_pulse_count=0;
-    d->vsync_scan_peak=best.onset;
-    d->vsync_scan_best=best.score;
-}
-
 /* Average the broad PAL sync group before thresholding, so fragmented pulses
  * can still establish field timing. Compare 160 us with both surrounding
  * porches; horizontal sync alone cannot satisfy this long negative trough. */
@@ -304,7 +306,6 @@ static void vertical_sample(Decoder *d, float v)
          * let that first candidate suppress the rest of the field. Keep the
          * three-field timing confirmation in vertical_candidate afterwards. */
         ++d->sync_evidence.v_scans;
-        if(d->multi_candidate_sync) select_repeating_pulse(d,period);
         if(d->vsync_scan_best) vertical_candidate(d,d->vsync_scan_peak);
         else if(!d->vsync_scan_depth_seen) d->sync_evidence.v_result="broad_pulse_too_shallow";
         else if(!d->vsync_scan_contrast_seen) d->sync_evidence.v_result="broad_pulse_low_contrast";
@@ -319,6 +320,8 @@ static void vertical_sample(Decoder *d, float v)
     d->vsync_pos=(d->vsync_pos+1)%64;
     d->vsync_sum=0; d->vsync_samples=0;
     if(d->vsync_filled<64) ++d->vsync_filled;
+    unsigned bin=d->vertical_bin;
+    if(d->adaptive_sync) d->vertical_bin=(bin+1)%2500;
     if(d->vsync_filled<36) return;
     double middle=0,sides=0;
     for(int k=0;k<36;++k) {
@@ -331,6 +334,30 @@ static void vertical_sample(Decoder *d, float v)
      * Once line timing is independently confirmed, accept a smaller contrast;
      * retain the negative-level test and three-field timing confirmation. */
     double threshold=d->hsync_updates && d->fields-d->hsync_field<=2 ? .035 : .06;
+    if(d->adaptive_sync) {
+        /* A persistent step can have the same depth and mean contrast as
+         * the 160 us sync group. Score the weaker of the two 64 us flanks
+         * so that a single edge cannot dominate the field history. */
+        double after=0;
+        for(int k=0;k<8;++k)
+            after+=d->vsync_bins[(d->vsync_pos+63-k)%64]/8;
+        double weaker=score-fabs(after-sides);
+        double evidence=.5*(weaker-middle);
+        d->vertical_profile[bin]+=.25*(evidence-d->vertical_profile[bin]);
+        if(middle>=-.04) return;
+        d->vsync_scan_depth_seen=1;
+        if(score<threshold || weaker<.25*threshold) return;
+        d->vsync_scan_contrast_seen=1;
+        uint64_t onset=d->tick-(uint64_t)llround(d->rate*224e-6);
+        if(d->vsync_updates && d->tick-d->vsync_confirmed<d->rate*.1 &&
+           fabs(remainder((double)onset-d->vsync_confirmed,period))>=d->rate*80e-6) return;
+        double rank=d->vertical_profile[bin];
+        if(rank>d->vsync_scan_best) {
+            d->vsync_scan_best=rank;
+            d->vsync_scan_peak=onset;
+        }
+        return;
+    }
     if(middle<-.06) {
         d->vsync_scan_depth_seen=1;
         if(score>threshold) {
@@ -342,8 +369,7 @@ static void vertical_sample(Decoder *d, float v)
         }
     }
     if(d->vsync_best && d->tick-d->vsync_peak>d->rate*400e-6) {
-        if(d->multi_candidate_sync) retain_vertical_pulse(d);
-        else if(d->vsync_best>d->vsync_scan_best) {
+        if(d->vsync_best>d->vsync_scan_best) {
             d->vsync_scan_best=d->vsync_best;
             d->vsync_scan_peak=d->vsync_peak;
         }
@@ -454,7 +480,7 @@ void fm_demod_init(FMDemod *d, double rate, double deviation, int invert, unsign
 /* Eight-point windowed FFT phase detector following Linrad fmfix().
  * The common positive power multiplier in Linrad's atan2 cancels.
  * Unnormalised sin^2 window: its common gain likewise cancels.
- * Both receiver paths run FM1 at full rate, with identical window delay. */
+ * The sync path always runs FM1 at full rate. FM2 also uses this estimate for video. */
 static inline IQ iq_add(IQ a, IQ b) { return (IQ){a.i+b.i,a.q+b.q}; }
 static inline IQ iq_sub(IQ a, IQ b) { return (IQ){a.i-b.i,a.q-b.q}; }
 static inline IQ iq_scale(IQ a, float w) { return (IQ){a.i*w,a.q*w}; }
@@ -548,7 +574,7 @@ static void fm1_phase4(const IQ *history,IQ *phase)
 #endif
 /* FM1 receiver paths always use stride one. Handle startup once per block
  * and keep discriminator/filter state in locals throughout the hot loop. */
-static void fm1_process_full_rate(FMDemod *d, const IQ *iq, float *video, size_t n)
+static void fm1_process_full_rate(FMDemod *d, const IQ *iq, float *video, size_t n, float alpha)
 {
     size_t j=0;
     while(j<n && d->history_count<8) {
@@ -565,7 +591,7 @@ static void fm1_process_full_rate(FMDemod *d, const IQ *iq, float *video, size_t
         video[j++]=d->filtered;
     }
     float pi=d->pi,pq=d->pq,filtered=d->filtered;
-    const float scale=d->scale,alpha=d->alpha;
+    const float scale=d->scale;
     if(j<n) { d->tick+=n-j; d->previous_tick=d->tick-1; }
 #if defined(__SSE2__) && !defined(FM1_NO_SIMD)
     /* Only the first windows can cross the input block boundary. Assemble
@@ -614,9 +640,40 @@ static void fm1_process_full_rate(FMDemod *d, const IQ *iq, float *video, size_t
     }
     d->pi=pi; d->pq=pq; d->filtered=filtered;
 }
+/* FM2 uses the FFT frequency estimate as a reference. Pass normal
+ * wideband phase changes (including the PAL burst) unchanged. Taper
+ * unusually large departures back to the estimate during noise spikes.
+ * The FFT window [t-8,t-1] is centred at t-4, so compare the same
+ * interval [t-5,t-4] in both discriminators, even across block edges. */
+static void fm2_process_full_rate(FMDemod *d, const IQ *iq, float *video, size_t n)
+{
+    uint64_t start=d->tick;
+    fm1_process_full_rate(d,iq,video,n,1.f);
+    unsigned pos=d->direct_pos;
+    float filtered=d->hybrid_filtered;
+    for(size_t j=0;j<n;++j) {
+        IQ a=d->direct_delay[pos];
+        d->direct_delay[pos]=iq[j];
+        pos=(pos+1)%5;
+        IQ b=d->direct_delay[pos];
+        if(start+j<9) continue;
+        float direct=fm_atan2f(b.q*a.i-b.i*a.q,b.i*a.i+b.q*a.q)*d->scale;
+        float residual=direct-video[j];
+        /* Units are fractions of the configured peak FM deviation. */
+        float weight=(fabsf(residual)-.30f)*1.25f;
+        weight=weight<0 ? 0 : weight>1 ? 1 : weight;
+        float value=direct-weight*residual;
+        filtered+=d->alpha*(value-filtered);
+        video[j]=filtered;
+    }
+    d->direct_pos=pos;
+    d->hybrid_filtered=filtered;
+}
+
 void fm_demod_process(FMDemod *d, const IQ *iq, float *video, size_t n)
 {
-    if(d->mode && d->stride==1) { fm1_process_full_rate(d,iq,video,n); return; }
+    if(d->mode==2 && d->stride==1) { fm2_process_full_rate(d,iq,video,n); return; }
+    if(d->mode && d->stride==1) { fm1_process_full_rate(d,iq,video,n,d->alpha); return; }
     for(size_t j=0;j<n;++j,++d->tick) {
         IQ sample=iq[j];
         if(d->mode) {
@@ -731,7 +788,9 @@ static void process(Decoder *d, const IQ *iq, const IQ *guide,
                 }
             }
         }
-        int low = d->sync_filtered < (d->low ? -0.13f : -0.17f);
+        float level=d->adaptive_sync ? d->sync_threshold+(d->low?.02f:-.02f)
+                                     : (d->low ? -0.13f : -0.17f);
+        int low = d->sync_filtered < level;
         if (d->free_sync) {
             if(low && !d->low) d->pulse=d->tick;
             if(!low && d->low) {

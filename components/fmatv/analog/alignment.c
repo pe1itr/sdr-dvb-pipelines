@@ -129,7 +129,7 @@ void alignment_set_dc_block(Alignment *a,int enabled)
 void alignment_set_fm_mode(Alignment *a, int mode, int invert)
 {
     alignment_wait(a);
-    a->fm_mode=mode!=0;
+    a->fm_mode=mode;
     alignment_reset(a,invert);
 }
 static Alignment *create(double rate, double bandwidth, double deviation, int invert, size_t capacity, int video_mode)

@@ -1,0 +1,8 @@
+{
+  "input": "First 149 FM0 fields, 1250 MHz recording at 16 MS/s, 10874327 Hz IQ filter and video IF. Offline RGB output, 640x288.",
+  "method": "Compare the adaptive stack against plain rolling RGB averages at the same depths. Recompute the reliable mask from integer luma sums and sums of squares, including all pixels during warmup below 15. Motion test uses a bar moving four pixels per field in tests/atv_stack.c.",
+  "metrics": "Mean temporal luma SD per pixel in the green patch x=268..306 y=95..141, and correlation of the ticker area x=120..519 y=215..244 to the newest noisy input. Fields 40..149. Correlation is a tracking proxy, not a clean video quality score. Single CPU timing for the complete stack on Linux Ryzen 7 5800H, GCC -O3.",
+  "columns": ["fields","unchanged_required","changed_in_reliable_mask","green_sd_plain","green_sd_adaptive","ticker_corr_plain","ticker_corr_adaptive","ms_per_field"],
+  "rows": [[15,15963571,0,11.473,10.478,0.458,0.690,3.791],[30,13640189,0,7.498,7.331,0.412,0.662,3.631]],
+  "local_artifacts": "build/digi204/noise/"
+}

@@ -13,6 +13,9 @@ typedef struct {
     int valid, mode;
     IQ history[8];
     unsigned history_pos, history_count;
+    IQ direct_delay[5];
+    unsigned direct_pos;
+    float hybrid_filtered;
 } FMDemod;
 void fm_demod_init(FMDemod *d, double rate, double deviation, int invert, unsigned stride);
 void fm_demod_process(FMDemod *d, const IQ *iq, float *video, size_t n);

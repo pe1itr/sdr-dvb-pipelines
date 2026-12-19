@@ -80,8 +80,10 @@ static int receive_band(int rate,Settings *settings,int u8,int hackrf,const char
         fprintf(stderr,"[fm-atv] Cannot initialize PAL receiver\n");
         goto done;
     }
+    /* The selector affects only the wide video channel. Use full-rate
+     * FFT demodulation for the narrow timing reference in every mode. */
     alignment_set_fm_mode(video,mode,0);
-    alignment_set_fm_mode(guide,mode,0);
+    alignment_set_fm_mode(guide,1,0);
     alignment_set_dc_block(video,hackrf);
     alignment_set_dc_block(guide,hackrf);
     if (enabled & FMATV_MONO) {
@@ -92,7 +94,8 @@ static int receive_band(int rate,Settings *settings,int u8,int hackrf,const char
     }
     video_quality_init(&rx.quality,rate);
     decoder_init(d,rate,deviation,0,field,&rx);
-    d->multi_candidate_sync = mode==2;
+    d->adaptive_sync = 1;
+    d->sync_threshold = -.15f;
     d->free_sync = 1; /* Adaptive H/V clock, with no independent free-run preview. */
     d->guide_stride = (unsigned)fmax(1,floor(rate/fmax(4e6,2*guide_bw)));
     d->no_guide_raster = 1;

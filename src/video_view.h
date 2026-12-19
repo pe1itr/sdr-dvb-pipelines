@@ -23,7 +23,7 @@ typedef struct {
     gboolean framestack_enabled, framestack_reset; /* Protected by mutex. */
     FmatvFieldInfo analog_info;
     guint64 analog_fields;
-    unsigned stack_fields; /* Last PAL field, protected by mutex. */
+    unsigned stack_fields, stack_depth; /* Last PAL field, protected by mutex. */
     gboolean volume_initialized;
     GThread *relay;
     gint stopping, relay_failed;

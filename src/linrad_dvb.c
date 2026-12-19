@@ -166,7 +166,7 @@ typedef struct {
     Stage stages[4];
     int stage_count;
     GtkWidget *window, *controls, *standard_box, *sr_box, *fec_box, *gi_box, *gi_label, *constellation_box;
-    GtkWidget *scatter_box, *framestack_box, *power_button, *power_label, *status, *preview, *log;
+    GtkWidget *scatter_box, *framestack_box, *framestack_depth, *power_button, *power_label, *status, *preview, *log;
     GtkWidget *record_button, *reception_button, *reception_dialog;
     GtkWidget *moon_item, *moon_dialog, *moon_dx, *moon_enable, *moon_shift, *moon_time, *moon_echo, *moon_mixer, *moon_cfo, *moon_hint;
     MoonStationRow moon_rows[2];
@@ -1557,12 +1557,15 @@ static gboolean framestack_available(App *a) {
         g_key_file_get_double(a->config,sources[a->source],"sample_rate",NULL)>10000000;
 }
 
-static void framestack_changed(GtkToggleButton *button, gpointer data) {
+static void framestack_changed(GtkWidget *widget, gpointer data) {
+    (void)widget;
     App *a=data;
-    gboolean enabled=gtk_toggle_button_get_active(button);
+    gboolean enabled=gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a->framestack_box));
+    unsigned depth=a->framestack_depth ? gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(a->framestack_depth)) : FMATV_STACK_DEFAULT;
     VideoView *v=&a->video_view;
     g_mutex_lock(&v->mutex);
     v->framestack_enabled=enabled;
+    v->stack_depth=depth;
     v->framestack_reset=TRUE;
     g_mutex_unlock(&v->mutex);
 }
@@ -1628,6 +1631,10 @@ static void scatter_refresh(App *a) {
         gboolean available=framestack_available(a);
         if (!available) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->framestack_box),FALSE);
         gtk_widget_set_visible(a->framestack_box,fmatv);
+        if (a->framestack_depth) {
+            gtk_widget_set_visible(gtk_widget_get_parent(a->framestack_depth),fmatv);
+            gtk_widget_set_sensitive(a->framestack_depth,available && !a->stopping);
+        }
         gtk_widget_set_sensitive(a->framestack_box,available && !a->stopping);
     }
     if (a->video_frame) {
@@ -3526,6 +3533,16 @@ static gboolean tuning_key(GtkWidget *widget, GdkEventKey *event, gpointer data)
         }
     }
     switch (gdk_keyval_to_lower(event->keyval)) {
+    case GDK_KEY_minus: case GDK_KEY_KP_Subtract:
+    case GDK_KEY_plus: case GDK_KEY_equal: case GDK_KEY_KP_Add: {
+        if (!a->framestack_depth || a->stopping || !framestack_available(a)) return FALSE;
+        GtkWidget *focus=gtk_window_get_focus(GTK_WINDOW(a->window));
+        if (GTK_IS_EDITABLE(focus) || GTK_IS_TEXT_VIEW(focus)) return FALSE;
+        int step=event->keyval==GDK_KEY_minus || event->keyval==GDK_KEY_KP_Subtract ? -1 : 1;
+        GtkSpinButton *spin=GTK_SPIN_BUTTON(a->framestack_depth);
+        gtk_spin_button_set_value(spin,gtk_spin_button_get_value_as_int(spin)+step);
+        return TRUE;
+    }
     case GDK_KEY_Page_Up: case GDK_KEY_KP_Page_Up:
         usb_tune_step(a,-1); return TRUE;
     case GDK_KEY_Page_Down: case GDK_KEY_KP_Page_Down:
@@ -4362,6 +4379,7 @@ static gboolean decoder_tick(gpointer data) {
         FmatvFieldInfo info=v->analog_info;
         guint64 fields=v->analog_fields;
         gboolean stacking=v->framestack_enabled;
+        unsigned depth=v->stack_depth;
         unsigned stacked=stacking && !v->framestack_reset ? v->stack_fields : 0;
         unsigned flags=info.detected;
         g_mutex_unlock(&v->mutex);
@@ -4383,7 +4401,7 @@ static gboolean decoder_tick(gpointer data) {
             a->analog_service.sound_hz=hz;
             a->analog_service.secam=hz && amatv_secam(a);
             fmatv_service_update(&a->analog_service,running ? enabled | (stacking ? FMATV_STACK : 0) : 0,
-                fresh ? flags : 0,fresh ? &info : NULL,running ? fields : 0,running ? stacked : 0);
+                fresh ? flags : 0,fresh ? &info : NULL,running ? fields : 0,running ? stacked : 0,depth);
         }
         video_view_hdmi_update(v,fresh,fresh);
         gint64 second=g_get_real_time()/G_USEC_PER_SEC;
@@ -6560,6 +6578,18 @@ static void create_mode_renderer(App *a) {
     g_signal_connect(a->amatv_detector_box,"changed",G_CALLBACK(amatv_option_changed),a);
     gtk_widget_show_all(a->amatv_controls);
     gtk_widget_set_no_show_all(a->amatv_controls,TRUE);
+    GtkWidget *stack_controls=gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(stack_controls),12);
+    gtk_container_set_border_width(GTK_CONTAINER(stack_controls),12);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(a->mode_dialog))),
+        stack_controls,FALSE,FALSE,0);
+    a->framestack_depth=spin(stack_controls,"Frame Stack fields (− / +)",0,1,FMATV_STACK_MAX,1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->framestack_depth),a->video_view.stack_depth);
+    gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(a->framestack_depth),TRUE);
+    gtk_widget_set_tooltip_text(a->framestack_depth,"Average 1–30 fields. From 15 fields, filter uncertain pixels and follow local motion.");
+    g_signal_connect(a->framestack_depth,"value-changed",G_CALLBACK(framestack_changed),a);
+    gtk_widget_show_all(stack_controls);
+    gtk_widget_set_no_show_all(stack_controls,TRUE);
     a->standard_box = combo(a->controls,"Mode",0,NULL,0,-1);
     GtkComboBoxText *modes=GTK_COMBO_BOX_TEXT(a->standard_box);
     gtk_combo_box_text_append(modes,NULL,"Video Modes");
@@ -7062,7 +7092,7 @@ static void gui(App *a, gboolean start_usb) {
     gtk_box_pack_start(GTK_BOX(a->iq_view.filter_controls),a->scatter_box,FALSE,FALSE,0);
     a->framestack_box=gtk_toggle_button_new_with_label("Frame Stack");
     gtk_widget_set_name(a->framestack_box,"spectrum-scatter");
-    gtk_widget_set_tooltip_text(a->framestack_box,"Average the last six PAL fields above 10 MS/s.");
+    gtk_widget_set_tooltip_text(a->framestack_box,"Average video fields above 10 MS/s. Change the count in Mode or with − and +.");
     gtk_box_pack_start(GTK_BOX(a->iq_view.filter_controls),a->framestack_box,FALSE,FALSE,0);
     g_signal_connect(a->framestack_box,"toggled",G_CALLBACK(framestack_changed),a);
     ts_info_view_create(&a->information, GTK_WINDOW(a->window), a->iq_view.filter_controls, pmt_item);
@@ -7756,11 +7786,14 @@ static const char *network_control(gpointer data,const char *command,const char 
     }
     if (g_str_has_prefix(command,"fmatv/framestack/")) {
         const char *action=command+strlen("fmatv/framestack/");
-        if (strcmp(action,"on") && strcmp(action,"off"))
-            return control_failure(error,bad,"Expected on or off");
+        guint64 depth=0;
+        if (strcmp(action,"on") && strcmp(action,"off") &&
+            !g_ascii_string_to_unsigned(action,10,1,FMATV_STACK_MAX,&depth,NULL))
+            return control_failure(error,bad,"Expected on, off or a field count from 1 to 30");
         if (!a->framestack_box || !framestack_available(a))
             return control_failure(error,conflict,"Frame stacking requires analog TV above 10 MS/s");
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->framestack_box),!strcmp(action,"on"));
+        if (depth) gtk_spin_button_set_value(GTK_SPIN_BUTTON(a->framestack_depth),depth);
+        else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(a->framestack_box),!strcmp(action,"on"));
         return "200 OK";
     }
     if (g_str_has_prefix(command,"tsscatterfix/")) {
@@ -8029,7 +8062,9 @@ static char *network_status(gpointer data) {
     gboolean hdmi_text=a->information.hdmi_page && gtk_widget_get_visible(a->information.hdmi_page);
     BOOL(root,"tsscatterfix_enabled",use_scatter(a));
     STR(root,"wbfm_fmdetector",wbfm_fft_detector(a) ? "fm1" : "fm0");
-    STR(root,"fmatv_fmdetector",a->fmatv_detector==2 ? "fm2" : a->fmatv_detector==1 ? "fm1" : "fm0");
+    STR(root,"fmatv_fmdetector",a->fmatv_detector==2 ? "fm2" : a->fmatv_detector ? "fm1" : "fm0");
+    NUM(root,"fmatv_framestack_fields",a->framestack_depth ?
+        gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(a->framestack_depth)) : FMATV_STACK_DEFAULT);
     BOOL(root,"fmatv_framestack_enabled",a->framestack_box && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(a->framestack_box)));
     gboolean monitor_on=usb_receiver_running(a->usb_receiver);
     STR(root,"monitor_mode",monitor_on ? monitor_api_modes[usb_receiver_mode(a->usb_receiver)] : "off");

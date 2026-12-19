@@ -4,6 +4,8 @@
 #define FMATV_MIN_BANDWIDTH_HZ 250000
 #define FMATV_WIDTH 640
 #define FMATV_HEIGHT 288
+#define FMATV_STACK_DEFAULT 6
+#define FMATV_STACK_MAX 30
 /* The worker and display in the same executable exchange one native header
  * followed by WIDTH x HEIGHT RGB32 pixels per analog television field. */
 #include <stdint.h>

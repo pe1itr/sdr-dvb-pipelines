@@ -32,8 +32,8 @@ static gpointer receive_fields(gpointer opaque) {
         g_mutex_lock(&v->mutex);
         if (v->framestack_enabled) {
             if (!stack) stack = g_new0(LightStack,1);
-            if (v->framestack_reset || storage->format_id!=v->analog_info.format_id ||
-                ((storage->enabled^v->analog_info.enabled)&(AMATV_CARRIER|AMATV_HYBRID))) light_stack_reset(stack);
+            if (v->framestack_reset || stack->depth!=v->stack_depth || storage->format_id!=v->analog_info.format_id ||
+                ((storage->enabled^v->analog_info.enabled)&(AMATV_CARRIER|AMATV_HYBRID))) light_stack_reset(stack,v->stack_depth);
             light_stack_add(stack,pixels,(uint32_t *)v->frame);
         } else {
             memcpy(v->frame,pixels,size);
@@ -102,7 +102,7 @@ void fmatv_service_create(FmatvService *service,GtkWidget *frame) {
         gtk_label_set_xalign(GTK_LABEL(lamp),0);
         gtk_grid_attach(GTK_GRID(grid),lamp,i%3,i/3,1,1);
     }
-    gtk_widget_set_tooltip_text(service->lamps[2],"Green after six video fields have entered the rolling stack");
+    gtk_widget_set_tooltip_text(service->lamps[2],"Green once the selected number of video fields is buffered");
     gtk_widget_set_tooltip_text(service->lamps[6],"Green on validated NICAM frame lock at 6.552 MHz");
     const char *names[]={"Video SNR","Line frequency","Raster frequency","Frame count"};
     for (unsigned i=0;i<G_N_ELEMENTS(names);++i) {
@@ -120,12 +120,12 @@ void fmatv_service_create(FmatvService *service,GtkWidget *frame) {
     GtkWidget *detector=service->detector=gtk_label_new("FM0");
     gtk_label_set_xalign(GTK_LABEL(detector),0);
     gtk_grid_attach(GTK_GRID(grid),detector,1,7,2,1);
-    fmatv_service_update(service,0,0,NULL,0,0);
+    fmatv_service_update(service,0,0,NULL,0,0,FMATV_STACK_DEFAULT);
 }
 
 void fmatv_service_update(FmatvService *service,unsigned enabled,unsigned detected,
-                          const FmatvFieldInfo *field,guint64 count,unsigned stacked) {
-    if (field && stacked==LIGHT_STACK_FRAMES) detected|=FMATV_STACK;
+                          const FmatvFieldInfo *field,guint64 count,unsigned stacked,unsigned depth) {
+    if (field && stacked==depth) detected|=FMATV_STACK;
     for (unsigned i=0;i<G_N_ELEMENTS(lamp_names);++i) {
         const char *color=!(enabled & lamp_flags[i]) ? "#888888" :
             (detected & lamp_flags[i]) ? "#36d866" : "#4098ef";
@@ -139,7 +139,7 @@ void fmatv_service_update(FmatvService *service,unsigned enabled,unsigned detect
         g_snprintf(markup,sizeof(markup),"<span foreground=\"%s\">●</span> %s",color,name);
         if (lamp_flags[i]==FMATV_STACK) {
             size_t used=strlen(markup);
-            g_snprintf(markup+used,sizeof(markup)-used," %u/%u",stacked,(unsigned)LIGHT_STACK_FRAMES);
+            g_snprintf(markup+used,sizeof(markup)-used," %u/%u",stacked,depth);
         }
         GtkLabel *label=GTK_LABEL(service->lamps[i]);
         if (strcmp(gtk_label_get_label(label),markup)) gtk_label_set_markup(label,markup);

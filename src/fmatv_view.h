@@ -10,6 +10,6 @@ typedef struct {
 } FmatvService;
 void fmatv_service_create(FmatvService *service, GtkWidget *frame);
 void fmatv_service_update(FmatvService *service, unsigned enabled, unsigned detected,
-                          const FmatvFieldInfo *field, guint64 count, unsigned stacked);
+                          const FmatvFieldInfo *field, guint64 count, unsigned stacked, unsigned depth);
 gboolean fmatv_view_start(VideoView *v, int fd, GError **error);
 #endif
