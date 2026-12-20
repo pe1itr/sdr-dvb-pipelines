@@ -11,4 +11,5 @@ typedef struct {
     void (*metadata)(void *, int ad); /* Good AD word, or -1 on discontinuity. */
 } NicamCoreIO;
 int nicam_core_run(NicamCoreIO *io);
+int nicam_core_run_fmatv(NicamCoreIO *io);
 #endif

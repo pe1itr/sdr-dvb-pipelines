@@ -18,12 +18,13 @@ struct Alignment {
     SDL_cond *changed;
     SDL_Thread *thread;
     IFFilter *filter, *deemphasis;
-    FMDemod demod;
+    FMDemod demod, audio_demod;
     FilterBlock blocks[2];
     uint64_t submitted, completed;
     size_t capacity;
     double rate, bandwidth, deviation;
-    double if_power_dbfs;
+    double if_power_dbfs, rf_snr_db;
+    FmMoments moments;
     uint32_t power_tick;
     uint64_t power_countdown;
     int stop, video_mode, fm_mode;
@@ -40,6 +41,7 @@ static int run(void *opaque)
         while(a->completed==a->submitted && !a->stop) SDL_CondWait(a->changed,a->mutex);
         if(a->stop) break;
         FilterBlock *block=&a->blocks[a->completed%2];
+        double snr=a->rf_snr_db;
         SDL_UnlockMutex(a->mutex);
         if_filter_process(a->filter,block->iq,block->n);
         /* Sample one block about 25 times/s, only on the video branch.
@@ -56,10 +58,20 @@ static int run(void *opaque)
         /* FM correction is independent of the DC-excluding power estimate.
          * Raw clipping and recordings are unaffected by this DSP step. */
         if(a->dc_block_enabled) iq_dc_block_process(&a->dc_block,block->iq,block->n);
+        if(a->video_mode) snr=fm_rf_snr(&a->moments,block->iq,block->n,a->rate,snr);
+        /* FM1 can suppress high subcarriers. Feed the synchronous audio
+         * consumer from full-rate FM0, reusing the video buffer before
+         * the selected detector overwrites it. FM0 video needs one pass. */
+        int separate=a->consume && (a->fm_mode || a->video_mode!=2);
+        if(separate) {
+            fm_demod_process(&a->audio_demod,block->iq,block->video,block->n);
+            a->consume(a->consumer,block->video,block->n);
+        }
         fm_demod_process(&a->demod,block->iq,block->video,block->n);
-        if(a->consume) a->consume(a->consumer,block->video,block->n);
+        if(a->consume && !separate) a->consume(a->consumer,block->video,block->n);
         if(a->deemphasis) video_deemphasis_process(a->deemphasis,block->video,block->n);
         SDL_LockMutex(a->mutex);
+        a->rf_snr_db=snr;
         block->power=a->if_power_dbfs;
         block->power_tick=a->power_tick;
         ++a->completed;
@@ -88,6 +100,13 @@ const float *alignment_wait(Alignment *a)
     if(!a->submitted) return a->blocks[0].video;
     return result(a,0,NULL,NULL);
 }
+double alignment_rf_snr(Alignment *a)
+{
+    SDL_LockMutex(a->mutex);
+    double snr=a->rf_snr_db;
+    SDL_UnlockMutex(a->mutex);
+    return snr;
+}
 double alignment_if_power(Alignment *a, uint32_t *measured_at)
 {
     alignment_wait(a);
@@ -111,12 +130,15 @@ void alignment_reset(Alignment *a, int invert)
 {
     alignment_wait(a);
     /* Worker is idle until this sole caller submits another block. */
+    a->moments=(FmMoments){0}; a->rf_snr_db=NAN;
     a->if_power_dbfs=NAN; a->power_countdown=0; a->power_tick=0;
     if_filter_reset(a->filter);
     if(a->deemphasis) if_filter_reset(a->deemphasis);
     iq_dc_block_reset(&a->dc_block,a->rate);
     unsigned stride=(a->video_mode || a->fm_mode)?1:(unsigned)fmax(1,floor(a->rate/fmax(4e6,2*a->bandwidth)));
     fm_demod_init(&a->demod,a->rate,a->deviation,invert,stride);
+    fm_demod_init(&a->audio_demod,a->rate,a->deviation,invert,1);
+    a->audio_demod.alpha=1;
     a->demod.mode=a->fm_mode;
     if(a->video_mode==2) a->demod.alpha=1;
 }

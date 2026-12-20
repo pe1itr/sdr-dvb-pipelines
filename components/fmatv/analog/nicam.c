@@ -90,7 +90,7 @@ static int decode(void *opaque)
 {
     Nicam *n=opaque;
     NicamCoreIO io={read_iq,output_pcm,quality,n,discard_bits,NULL};
-    int result=nicam_core_run(&io);
+    int result=nicam_core_run_fmatv(&io);
     SDL_LockMutex(n->mutex); n->stop=1; SDL_UnlockMutex(n->mutex);
     return result;
 }

@@ -4,6 +4,7 @@
 #include "video_view.h"
 typedef struct {
     GtkWidget *stack, *lamps[9], *values[4], *caption, *detector;
+    GtkWidget *reading, *rf_name, *rf_value;
     gint64 caption_second;
     int sound_hz;
     gboolean secam;

@@ -9,9 +9,14 @@ Local changes:
   acquisition reset (the upstream early continue skipped that cleanup).
 - The scrambler table is thread-local to allow independent receiver instances.
 - Live mode uses silence concealment instead of deferred interpolation.
-- Receiver carrier/timing gains are 0.04/0.05 (upstream 0.15/automatic 0.11
+- Direct NICAM carrier/timing gains are 0.04/0.05 (upstream 0.15/automatic 0.11
   at four samples/symbol), reducing noise-driven tracking jitter. Frame
   validation thresholds are unchanged. Covered by test_nicam_sensitivity.c.
+- FM-ATV uses a separate entry point with matched roll-off 0.7 and
+  carrier/timing gains 0.02/0.015 for the translated 6.552 MHz subcarrier.
+  FM-ATV also compensates band-edge attenuation in the RRC coefficients
+  with a symmetric [-0.25, 1.5, -0.25] filter, retaining the original delay.
+  Both paths use the same frame validation. See tests/fmatv_nicam.py.
 - The adaptive interpolator preserves the final IQ sample across input blocks;
   tracking state and decoded bits are invariant to block boundaries.
 The original CLI entry point is private and unused.

@@ -14,11 +14,14 @@ int alignment_submit(Alignment *a, const IQ *iq, size_t n);
 int alignment_queue(Alignment *a, const IQ *iq, size_t n);
 const float *alignment_previous(Alignment *a, double *power, uint32_t *measured_at);
 const float *alignment_wait(Alignment *a);
+/* Latest 250 ms RF SNR estimate inside the video IF, before FM detection. */
+double alignment_rf_snr(Alignment *a);
 /* IQ power after the bandwidth filter, excluding DC, before FM;
  * NaN until first measurement. Independent of the FM DC-blocker setting.
  * Same single caller as submit/wait; waits for the outstanding block. */
 double alignment_if_power(Alignment *a, uint32_t *measured_at);
-/* Optional consumer of full-rate demodulated samples, on the video worker.
+/* Optional consumer of full-rate FM0 audio baseband on the video worker.
+ * Samples are valid only during the callback, before video de-emphasis.
  * Set only from the submitting thread; waits for any outstanding block. */
 void alignment_set_consumer(Alignment *a, void (*consume)(void *, const float *, size_t), void *opaque);
 /* Enable linear-phase video correction after the raw audio consumer. */

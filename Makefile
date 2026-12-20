@@ -593,6 +593,13 @@ test-fmatv-sync: $(BUILD_DIR)/test_fmatv_sync
 $(BUILD_DIR)/test_fmatv_sync: tests/fmatv_sync.c components/fmatv/analog/dsp.c components/fmatv/analog/pal.c $(wildcard components/fmatv/analog/*.h) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) -o $@ -lm
 
+.PHONY: test-fmatv-rf-snr
+test-fmatv-rf-snr: $(BUILD_DIR)/test_fmatv_rf_snr
+	./$<
+
+$(BUILD_DIR)/test_fmatv_rf_snr: tests/fmatv_rf_snr.c $(wildcard components/fmatv/analog/*.h) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< -o $@ -lm
+
 .PHONY: test-fmatv-colour
 test-fmatv-colour: $(BUILD_DIR)/linrad_dvb
 	python3 tests/fmatv_colour.py $<

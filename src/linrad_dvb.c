@@ -130,7 +130,8 @@ typedef struct {
     GtkWidget *bonding_box, *bonding_button, *local_pilot_box;
     char *bond_control, *bond_json, *fmatv_control;
     GtkWidget *amatv_controls, *amatv_detector_box, *amatv_norm_box, *amatv_sound_box, *fmatv_controls, *fmatv_detector_box;
-    int fmatv_detector;
+    GtkWidget *fmatv_audio_box;
+    int fmatv_detector, fmatv_audio;
     GtkWidget *pzn_controls, *pzn_service, *pzn_lamps[2], *pzn_values[8];
     int pzn_selection, pzn_detected, pzn_sync;
     unsigned pzn_good, pzn_bad, pzn_sequence, pzn_aux;
@@ -212,6 +213,10 @@ static const int avm_bandwidth[]={10000,20000,40000,80000,160000,250000,10000,20
 static gboolean broadcast_radio(const App *a) { return a->standard==STANDARD_WBFM || a->standard==STANDARD_WBFM_OIRT; }
 static gboolean direct_audio(const App *a) { return broadcast_radio(a) || a->standard==STANDARD_NICAM || a->standard==STANDARD_DIGINICAM; }
 static gboolean analog_tv(const App *a) { return a->standard==STANDARD_FMATV || a->standard==STANDARD_AMATV; }
+static const char *fmatv_audio_names[]={
+    "6.00 MHz mono","NICAM 6.552 MHz",
+    "Stereo 1 · 7.02 L / 7.22 R MHz","Stereo 2 · 7.38 L / 7.56 R MHz","Off"
+};
 static const char *fmatv_detector_names[]={"FM0","FM1","FM2"};
 static const char *standards[] = {"DVB-S", "DVB-S2", "DVB-T", "DVB-T2", "DAB", [STANDARD_FMATV] = FMATV_NAME, [STANDARD_WBFM] = "WBFM-CCIR", [STANDARD_WBFM_OIRT] = "WBFM-OIRT", [STANDARD_AMATV] = "AM-ATV", [STANDARD_NICAM] = "NICAM-728", [STANDARD_DIGINICAM] = "digiNICAM", [STANDARD_AVM] = "AVM"};
 static const int deemphasis_values[]={0,50,75};
@@ -925,7 +930,7 @@ static void build_iq_stages(App *a) {
             if (a->standard==STANDARD_AMATV) {
                 add_number(s,NULL,amatv_sound_hz(a)); add(s,amatv_secam(a) ? "secam" : "pal");
                 add(s,amatv_detector_ids[amatv_detector(a)]);
-            } else { add(s,filter_section); add_number(s,NULL,a->fmatv_detector); }
+            } else { add(s,filter_section); add_number(s,NULL,a->fmatv_detector); add_number(s,NULL,a->fmatv_audio); }
         }
         g_free(format); g_free(ip);
         return;
@@ -1202,7 +1207,7 @@ static char *describe(App *a) {
         }
     }
     if (a->standard==STANDARD_AMATV) g_string_append_printf(text,"\n  | AM - C3F · %s · FM audio +%.1f MHz",amatv_secam(a) ? "SECAM D/K" : "PAL",amatv_sound_hz(a)/1e6);
-    else if (analog_tv(a)) g_string_append_printf(text,"\n  | FM%d · synchronized PAL · internal video / HDMI",a->fmatv_detector);
+    else if (analog_tv(a)) g_string_append_printf(text,"\n  | FM%d · synchronized PAL · internal video / HDMI · audio %s",a->fmatv_detector,fmatv_audio_names[a->fmatv_audio]);
     if (internal_player(a)) {
         g_string_append(text, "\n  | ");
         g_string_append(text, a->renderer == RENDER_UDP ? "UDP output" : "embedded video panel");
@@ -1996,7 +2001,7 @@ static void start_pipeline(App *a) {
             status(a,error->message); g_error_free(error); a->exit_code=1; goto pipe_error;
         }
     }
-    if ((direct_audio(a) || a->standard==STANDARD_AMATV) && a->window) {
+    if ((direct_audio(a) || analog_tv(a)) && a->window) {
         GError *error=NULL;
         int fd=g_file_open_tmp("linrad-mute-XXXXXX",&a->wbfm_mute,&error);
         if (fd>=0) close(fd);
@@ -2139,7 +2144,10 @@ static void start_pipeline(App *a) {
         env = g_environ_unsetenv(env,"LINRAD_WBFM_MUTE");
         env = g_environ_unsetenv(env,"LINRAD_NICAM_MUTE");
         env = g_environ_unsetenv(env,"LINRAD_AMATV_MUTE");
-        if (i==1 && a->wbfm_mute) env=g_environ_setenv(env,a->standard==STANDARD_AMATV ? "LINRAD_AMATV_MUTE" : (a->standard==STANDARD_NICAM || a->standard==STANDARD_DIGINICAM) ? "LINRAD_NICAM_MUTE" : "LINRAD_WBFM_MUTE",a->wbfm_mute,TRUE);
+        env = g_environ_unsetenv(env,"LINRAD_FMATV_MUTE");
+        if (i==1 && a->wbfm_mute) env=g_environ_setenv(env,
+            a->standard==STANDARD_FMATV ? "LINRAD_FMATV_MUTE" :
+            a->standard==STANDARD_AMATV ? "LINRAD_AMATV_MUTE" : (a->standard==STANDARD_NICAM || a->standard==STANDARD_DIGINICAM) ? "LINRAD_NICAM_MUTE" : "LINRAD_WBFM_MUTE",a->wbfm_mute,TRUE);
         env = g_environ_unsetenv(env, "LINRAD_FMATV_CONTROL");
         env = g_environ_unsetenv(env,"LINRAD_AMATV_CONTROL");
         if (i==1 && a->fmatv_control) env=g_environ_setenv(env,a->standard==STANDARD_AMATV ? "LINRAD_AMATV_CONTROL" : "LINRAD_FMATV_CONTROL",a->fmatv_control,TRUE);
@@ -2588,7 +2596,7 @@ static gboolean fmatv_write_settings(App *a,int mode,GError **error) {
     char settings[32];
     if (a->standard==STANDARD_AMATV)
         g_snprintf(settings,sizeof(settings),"%.0f %d %d %d",fmatv_bandwidth(a),mode,amatv_secam(a),amatv_detector(a));
-    else g_snprintf(settings,sizeof(settings),"%.0f %d",fmatv_bandwidth(a),mode);
+    else g_snprintf(settings,sizeof(settings),"%.0f %d %d",fmatv_bandwidth(a),mode,a->fmatv_audio);
     return g_file_set_contents(a->fmatv_control,settings,-1,error);
 }
 
@@ -2600,6 +2608,23 @@ static gboolean fmatv_set_detector(App *a,int mode) {
         gtk_combo_box_set_active(GTK_COMBO_BOX(a->fmatv_detector_box),mode);
     if (!a->running && a->preview) refresh_preview(a);
     return TRUE;
+}
+
+static void fmatv_audio_changed(GtkComboBox *box,gpointer data) {
+    App *a=data;
+    int source=gtk_combo_box_get_active(box), previous=a->fmatv_audio;
+    if (source<0 || source>FM_SOUND_OFF || source==previous) return;
+    a->fmatv_audio=source;
+    if (a->running && (!a->fmatv_control || !fmatv_write_settings(a,a->fmatv_detector,NULL))) {
+        a->fmatv_audio=previous;
+        gtk_combo_box_set_active(box,previous);
+        status(a,"Cannot update FM-ATV audio source");
+        return;
+    }
+    if (!a->running) refresh_preview(a);
+    if (source!=FM_SOUND_OFF && fmatv_bandwidth(a)<(source<=FM_SOUND_NICAM ? 14e6 : 16e6))
+        status(a,source<=FM_SOUND_NICAM ? "FM-ATV audio requires 14 MHz video IF or wider" :
+                                         "7 MHz audio requires 16 MHz video IF or wider");
 }
 
 static void fmatv_detector_changed(GtkComboBox *box,gpointer data) {
@@ -2709,6 +2734,7 @@ static void filter_step(App *a, int direction) {
 }
 
 static void collect_settings(App *a, gboolean commit_fields) {
+    g_key_file_set_integer(a->config,"fmatv","audio_source",a->fmatv_audio);
     /* Commit any numeric text still being edited before serializing. */
     if (a->window) {
         GtkWidget *fields[] = {a->offset_box, a->receiver_offset_box, a->step_box, a->frequency_box,
@@ -6559,6 +6585,11 @@ static void create_mode_renderer(App *a) {
     a->fmatv_detector_box=combo(a->fmatv_controls,"FM detector",0,
         fmatv_detector_names,G_N_ELEMENTS(fmatv_detector_names),a->fmatv_detector);
     g_signal_connect(a->fmatv_detector_box,"changed",G_CALLBACK(fmatv_detector_changed),a);
+    a->fmatv_audio_box=combo(a->fmatv_controls,"Audio",1,fmatv_audio_names,
+        G_N_ELEMENTS(fmatv_audio_names),a->fmatv_audio);
+    gtk_widget_set_tooltip_text(a->fmatv_audio_box,"Speaker output only. 6 MHz and NICAM require 14 MHz IF. "
+        "7 MHz carriers require 16 MHz IF. Press M to mute.");
+    g_signal_connect(a->fmatv_audio_box,"changed",G_CALLBACK(fmatv_audio_changed),a);
     gtk_widget_show_all(a->fmatv_controls);
     gtk_widget_set_no_show_all(a->fmatv_controls,TRUE);
     a->amatv_controls=gtk_grid_new();
@@ -7356,6 +7387,8 @@ static void gui(App *a, gboolean start_usb) {
 }
 
 static void load_session(App *a) {
+    int audio=g_key_file_get_integer(a->config,"fmatv","audio_source",NULL);
+    a->fmatv_audio=audio>=FM_SOUND_6 && audio<=FM_SOUND_OFF ? audio : FM_SOUND_6;
     char *avm=g_key_file_get_string(a->config,"avm","submode",NULL);
     a->avm_profile=choice(avm ? avm : "VU80",avm_profiles,G_N_ELEMENTS(avm_profiles),"AVM submode");
     g_free(avm);
@@ -8115,9 +8148,17 @@ static char *network_status(gpointer data) {
     }
     json_object_object_add(root,"presets",slots);
     gint64 stamp=a->standard==4 ? a->dab.snapshot_time : a->decoder_view.status_time;
+    FmatvFieldInfo fm_info={0};
+    if (a->standard==STANDARD_FMATV) {
+        VideoView *v=&a->video_view;
+        g_mutex_lock(&v->mutex);
+        stamp=v->ready && v->analog ? v->frame_time : 0;
+        fm_info=v->analog_info;
+        g_mutex_unlock(&v->mutex);
+    }
     double age=stamp ? (g_get_monotonic_time()-stamp)/1000.0 : NAN;
     NUM(root,"telemetry_age_ms",age);
-    BOOL(root,"telemetry_fresh",a->running && !a->stopping && isfinite(age) && age<2000);
+    BOOL(root,"telemetry_fresh",a->running && !a->stopping && isfinite(age) && age<(a->standard==STANDARD_FMATV ? 500 : 2000));
     NUM(root,"configured_frequency_hz",configured_channel_hz(a));
     if (a->config && shift_section(a)) {
         double center=g_key_file_has_key(a->config,sources[a->source],"frequency",NULL) ? moon_center(a) : NAN;
@@ -8202,7 +8243,18 @@ static char *network_status(gpointer data) {
         NUM(sdr,"monitor_max_ms",s->monitor_max_ms);NUM(sdr,"output_push_max_ms",s->output_max_ms);
     }
     json_object_object_add(root,"sdr",sdr);
-    if (a->standard==4) json_object_object_add(root,"dab",json_object_get(a->dab.snapshot));
+    if (a->standard==STANDARD_FMATV) {
+        json_object *d=json_object_new_object();
+        gboolean fresh=a->running && !a->stopping && stamp && age<500;
+        STR(d,"audio_source",fmatv_audio_names[a->fmatv_audio]);
+        NUM(d,"rf_snr_db",fresh ? fm_info.rf_snr_db : NAN);
+        NUM(d,"video_snr_db",fresh ? fm_info.snr_db : NAN);
+        NUM(d,"lf_deviation_hz",fresh ? fm_info.lf_deviation_hz : NAN);
+        NUM(d,"nicam_valid_percent",fresh ? fm_info.nicam_valid_percent : NAN);
+        BOOL(d,"nicam_enabled",fresh && (fm_info.enabled&FMATV_NICAM));
+        BOOL(d,"nicam_locked",fresh && (fm_info.detected&FMATV_NICAM));
+        json_object_object_add(root,"decoder",d);
+    } else if (a->standard==4) json_object_object_add(root,"dab",json_object_get(a->dab.snapshot));
     else {
         json_object *d=NULL;
         if (stamp) {

@@ -103,23 +103,40 @@ void fmatv_service_create(FmatvService *service,GtkWidget *frame) {
         gtk_grid_attach(GTK_GRID(grid),lamp,i%3,i/3,1,1);
     }
     gtk_widget_set_tooltip_text(service->lamps[2],"Green once the selected number of video fields is buffered");
-    gtk_widget_set_tooltip_text(service->lamps[6],"Green on validated NICAM frame lock at 6.552 MHz");
+    gtk_widget_set_tooltip_text(service->lamps[3],"6 MHz mono requires at least 14 MHz video IF. Select audio in Mode.");
+    gtk_widget_set_tooltip_text(service->lamps[6],"NICAM 6.552 MHz requires at least 14 MHz video IF. Green confirms frame lock. Select NICAM in Mode for the percentage of valid frames among checked frames.");
+    service->rf_name=gtk_label_new("RF SNR");
+    service->rf_value=gtk_label_new("—");
+    gtk_label_set_xalign(GTK_LABEL(service->rf_name),0);
+    gtk_label_set_xalign(GTK_LABEL(service->rf_value),0);
+    gtk_grid_attach(GTK_GRID(grid),service->rf_name,0,3,1,1);
+    gtk_grid_attach(GTK_GRID(grid),service->rf_value,1,3,2,1);
+    gtk_widget_set_no_show_all(service->rf_name,TRUE);
+    gtk_widget_set_no_show_all(service->rf_value,TRUE);
+    gtk_widget_set_tooltip_text(service->rf_value,"Estimated from IQ amplitude before FM detection over 250 ms. "
+        "Compare at fixed IF bandwidth. Fading, clipping and interference can bias the estimate.");
     const char *names[]={"Video SNR","Line frequency","Raster frequency","Frame count"};
     for (unsigned i=0;i<G_N_ELEMENTS(names);++i) {
         GtkWidget *name=gtk_label_new(names[i]);
         gtk_label_set_xalign(GTK_LABEL(name),0);
-        gtk_grid_attach(GTK_GRID(grid),name,0,3+i,1,1);
+        gtk_grid_attach(GTK_GRID(grid),name,0,4+i,1,1);
         GtkWidget *value=service->values[i]=gtk_label_new(NULL);
         gtk_label_set_xalign(GTK_LABEL(value),0);
-        gtk_grid_attach(GTK_GRID(grid),value,1,3+i,2,1);
+        gtk_grid_attach(GTK_GRID(grid),value,1,4+i,2,1);
     }
     gtk_widget_set_tooltip_text(service->values[3],"Received video fields since the receiver started");
     GtkWidget *mode=gtk_label_new("Video detector");
     gtk_label_set_xalign(GTK_LABEL(mode),0);
-    gtk_grid_attach(GTK_GRID(grid),mode,0,7,1,1);
+    gtk_grid_attach(GTK_GRID(grid),mode,0,8,1,1);
     GtkWidget *detector=service->detector=gtk_label_new("FM0");
     gtk_label_set_xalign(GTK_LABEL(detector),0);
-    gtk_grid_attach(GTK_GRID(grid),detector,1,7,2,1);
+    gtk_grid_attach(GTK_GRID(grid),detector,1,8,2,1);
+    GtkWidget *reading=service->reading=gtk_label_new(NULL);
+    gtk_label_set_xalign(GTK_LABEL(reading),0);
+    gtk_grid_attach(GTK_GRID(grid),reading,0,9,3,1);
+    gtk_widget_set_tooltip_text(reading,"Estimated low-frequency video swing from PAL sync, assuming matched pre-emphasis. "
+        "Indicative reference: 1.40 MHz p-p ±10%. No peak or bandwidth check.");
+    gtk_widget_set_no_show_all(reading,TRUE);
     fmatv_service_update(service,0,0,NULL,0,0,FMATV_STACK_DEFAULT);
 }
 
@@ -131,6 +148,11 @@ void fmatv_service_update(FmatvService *service,unsigned enabled,unsigned detect
             (detected & lamp_flags[i]) ? "#36d866" : "#4098ef";
         char audio[32], markup[128];
         const char *name=service->secam && lamp_flags[i]==FMATV_BURST ? "Colour ident" : lamp_names[i];
+        if (!service->sound_hz && lamp_flags[i]==FMATV_NICAM && (enabled&FMATV_NICAM) &&
+            field && isfinite(field->nicam_valid_percent)) {
+            g_snprintf(audio,sizeof(audio),"NICAM %.1f%%",field->nicam_valid_percent);
+            name=audio;
+        }
         if (service->sound_hz && lamp_flags[i]==FMATV_MONO) {
             g_snprintf(audio,sizeof(audio),"Audio %.1f MHz",service->sound_hz/1e6);
             name=audio;
@@ -143,6 +165,28 @@ void fmatv_service_update(FmatvService *service,unsigned enabled,unsigned detect
         }
         GtkLabel *label=GTK_LABEL(service->lamps[i]);
         if (strcmp(gtk_label_get_label(label),markup)) gtk_label_set_markup(label,markup);
+    }
+    gtk_widget_set_visible(service->rf_name,!service->sound_hz);
+    gtk_widget_set_visible(service->rf_value,!service->sound_hz);
+    gtk_widget_set_visible(service->reading,!service->sound_hz);
+    if (!service->sound_hz) {
+        char rf[40]="—";
+        if (field && isfinite(field->rf_snr_db))
+            g_snprintf(rf,sizeof(rf),"~%.1f dB",field->rf_snr_db);
+        GtkLabel *rf_label=GTK_LABEL(service->rf_value);
+        if (strcmp(gtk_label_get_text(rf_label),rf)) gtk_label_set_text(rf_label,rf);
+        const double low=1.26, high=1.54;
+        char value[48]="—",text[192];
+        const char *status="",*color="#888888";
+        if (field && (detected&FMATV_SYNC) && isfinite(field->lf_deviation_hz) && field->lf_deviation_hz>0) {
+            double mhz=field->lf_deviation_hz/1e6;
+            g_snprintf(value,sizeof(value),"~%.2f MHz p-p",mhz);
+            status=mhz<low ? "LOW" : mhz>high ? "HIGH" : "OK";
+            color=mhz<low ? "#ffb347" : mhz>high ? "#ff6565" : "#36d866";
+        }
+        g_snprintf(text,sizeof(text),"<span foreground='%s'>●</span> FM deviation  %s  %s",color,status,value);
+        GtkLabel *reading=GTK_LABEL(service->reading);
+        if (strcmp(gtk_label_get_label(reading),text)) gtk_label_set_markup(reading,text);
     }
     const double values[]={field ? field->snr_db : NAN,field ? field->line_hz : NAN,
                            field ? field->raster_hz : NAN};

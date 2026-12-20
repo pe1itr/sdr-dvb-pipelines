@@ -14,6 +14,10 @@ enum {
     FMATV_AUDIO_702=16, FMATV_AUDIO_722=32, FMATV_AUDIO_738=64, FMATV_AUDIO_756=128,
     FMATV_STACK=256, AMATV_CARRIER=512, AMATV_HYBRID=1024
 };
+/* Mode selector order and internal worker argument. */
+enum {
+    FM_SOUND_6, FM_SOUND_NICAM, FM_SOUND_PAIR1, FM_SOUND_PAIR2, FM_SOUND_OFF
+};
 typedef struct {
     uint16_t enabled;
     union {
@@ -23,6 +27,8 @@ typedef struct {
     };
     uint32_t detected;
     double snr_db, line_hz, raster_hz;
+    double rf_snr_db, nicam_valid_percent;
+    double lf_deviation_hz; /* Estimated PAL sync-to-white swing, peak-to-peak */
 } FmatvFieldInfo;
 unsigned fmatv_detectors(double rate, double bandwidth);
 int fmatv_worker(int argc, char **argv);

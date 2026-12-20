@@ -10,7 +10,7 @@ import numpy as np
 
 
 RATE = 16_000_000
-HEADER = struct.Struct('@HHIddd')
+HEADER = struct.Struct('@HHIdddddd')
 FIELD = HEADER.size + 640 * 288 * 4
 
 
@@ -67,7 +67,7 @@ def check(exe, secam, carrier, impulses=False, detector=None):
         assert len(locked) >= 6, (fields, run.stderr)
         if detector in ('synchronous','hybrid'):
             assert all(fields[i][2] & 512 for i in locked)
-        _, _, _, _, line, raster = fields[locked[-1]]
+        _, _, _, _, line, raster, _, _, _ = fields[locked[-1]]
         assert abs(line-15625) < 30 and abs(raster-50) < .3
         pixels = np.frombuffer(run.stdout, '<u4', 640*288, locked[-1]*FIELD+HEADER.size).reshape(288,640)
         red = ((pixels >> 16) & 255).astype(float)
